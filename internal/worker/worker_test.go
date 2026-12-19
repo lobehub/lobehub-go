@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/golang-jwt/jwt/v5"
+	bolt "go.etcd.io/bbolt"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -362,5 +363,48 @@ func TestReplayAcknowledgedStart(t *testing.T) {
 	}
 	if starts != 1 || h.attempts.Load() != 1 {
 		t.Fatalf("%d starts, %d attempts", starts, h.attempts.Load())
+	}
+}
+
+func TestRejectedOperationFreesCapacity(t *testing.T) {
+	for _, code := range []connect.Code{connect.CodeInvalidArgument, connect.CodeAlreadyExists, connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodePermissionDenied} {
+		if !definitive(code) {
+			t.Errorf("permanent rejection %s must not retry", code)
+		}
+	}
+	for _, code := range []connect.Code{connect.CodeUnavailable, connect.CodeAborted, connect.CodeDeadlineExceeded, connect.CodeResourceExhausted} {
+		if definitive(code) {
+			t.Errorf("transient failure %s dropped", code)
+		}
+	}
+	store, err := openJournal(filepath.Join(t.TempDir(), "dispatch.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.db.Close()
+	if err = store.enqueue(wake()); err != nil {
+		t.Fatal(err)
+	}
+	j, err := store.next(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Commit = []byte("sensitive")
+	if err = store.remove(j, "failed_precondition"); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.db.View(func(tx *bolt.Tx) error {
+		_, raw := tx.Bucket(rejected).Cursor().First()
+		if !bytes.Contains(raw, []byte("failed_precondition")) || bytes.Contains(raw, []byte("sensitive")) {
+			t.Fatal("invalid rejection evidence")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pending := wake()
+	pending.TurnId = "next"
+	if err = store.enqueue(pending); err != nil {
+		t.Fatalf("didn't free capacity: %v", err)
 	}
 }

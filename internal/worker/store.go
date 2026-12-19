@@ -21,6 +21,7 @@ var (
 	jobs        = []byte("turns.v1")
 	due         = []byte("due.v1")
 	meta        = []byte("meta.v1")
+	rejected    = []byte("rejected.v1")
 	workerKey   = []byte("worker")
 	errFull     = errors.New("queue full")
 	errMismatch = errors.New("wake conflicts with existing turn")
@@ -72,7 +73,7 @@ func openJournal(path string, capacity int) (*journal, error) {
 	}
 	s := &journal{db: db, capacity: capacity}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{meta, jobs, due} {
+		for _, b := range [][]byte{meta, jobs, due, rejected} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -171,11 +172,32 @@ func (s *journal) update(j *job, delay time.Duration) error {
 	return err
 }
 
-func (s *journal) remove(j *job) error {
+func (s *journal) remove(j *job, reason string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(jobs)
 		if b.Get(j.key()) == nil {
 			return nil
+		}
+		if reason != "" {
+			// Bounded, content-free audit trail. A permanently rejected
+			// settlement cannot consume a slot in the live retry queue.
+			q := tx.Bucket(rejected)
+			seq, err := q.NextSequence()
+			if err != nil {
+				return err
+			}
+			record, err := json.Marshal(map[string]any{"turn": j.Turn, "claim": j.ClaimID, "attempt": j.Attempt, "phase": j.Phase, "code": reason, "at": time.Now().UnixMilli()})
+			if err != nil {
+				return err
+			}
+			if err = q.Put(binary.BigEndian.AppendUint64(nil, seq), record); err != nil {
+				return err
+			}
+			if seq > 4096 {
+				if err = q.Delete(binary.BigEndian.AppendUint64(nil, seq-4096)); err != nil {
+					return err
+				}
+			}
 		}
 		if err := tx.Bucket(due).Delete(j.index()); err != nil {
 			return err

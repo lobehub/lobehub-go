@@ -173,8 +173,14 @@ func (s *Service) run(ctx context.Context) {
 				deadline, cancel := context.WithTimeout(ctx, s.cfg.TurnTimeout)
 				defer cancel()
 				err := s.advance(deadline, j)
-				if err == nil {
-					if err = s.store.remove(j); err != nil {
+				code := connect.CodeOf(err)
+				if err == nil || definitive(code) {
+					reason := ""
+					if err != nil {
+						reason = code.String()
+						slog.Warn("turn rejected by host", "turn", j.Turn, "phase", j.Phase, "code", reason)
+					}
+					if err = s.store.remove(j, reason); err != nil {
 						slog.Error("cannot remove settled job", "turn", j.Turn)
 					}
 					return
@@ -196,6 +202,15 @@ func (s *Service) run(ctx context.Context) {
 			delete(active, key)
 		case <-retry.C:
 		}
+	}
+}
+
+func definitive(code connect.Code) bool {
+	switch code {
+	case connect.CodeInvalidArgument, connect.CodeAlreadyExists, connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodePermissionDenied:
+		return true
+	default:
+		return false
 	}
 }
 

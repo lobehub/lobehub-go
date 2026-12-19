@@ -47,12 +47,6 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 	case claim:
 		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation}, s.cfg.ServiceToken))
 		if err != nil {
-			// The host is the authority on generation and ownership.
-			switch connect.CodeOf(err) {
-			case connect.CodeNotFound, connect.CodeAlreadyExists, connect.CodeAborted, connect.CodeFailedPrecondition:
-				slog.Warn("wake no longer claimable", "turn", j.Turn, "code", connect.CodeOf(err).String())
-				return nil
-			}
 			return err
 		}
 		turn := res.Msg
@@ -60,7 +54,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 			return nil
 		}
 		if turn.TurnId != j.Turn || turn.Epoch == 0 || turn.AcceptedSeq < j.Seen || turn.OperationId == "" || turn.UserId == "" || turn.AssistantMessageId == "" || turn.UserMessageId == "" {
-			return errors.New("incomplete or stale acquisition")
+			return connect.NewError(connect.CodeInvalidArgument, errors.New("incomplete or stale acquisition"))
 		}
 		j.Operation, j.User, j.Topic, j.Agent = turn.OperationId, turn.UserId, turn.TopicId, turn.AgentId
 		j.Seen, j.Epoch, j.Revision = turn.AcceptedSeq, turn.Epoch, turn.HistoryRev
@@ -115,12 +109,6 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 		}
 		reply, err := s.host.Commit(ctx, request(msg, s.cfg.ServiceToken))
 		if err != nil {
-			if connect.CodeOf(err) == connect.CodeFailedPrecondition {
-				// This epoch no longer owns settlement. Do not send an end
-				// event for a turn settled by a different owner.
-				slog.Warn("commit superseded by host", "turn", j.Turn)
-				return nil
-			}
 			return err
 		}
 		if reply.Msg.FinalEventId == "" {
