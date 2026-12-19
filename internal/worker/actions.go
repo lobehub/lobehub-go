@@ -6,7 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"github.com/lobehub/lobehub-go/internal/loop"
+	"google.golang.org/protobuf/proto"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -24,51 +28,104 @@ func (t *turn) definition(name string) *v1.ToolDefinition {
 	return nil
 }
 
+func (t *turn) definitions() map[string]*v1.ToolDefinition {
+	defs := make(map[string]*v1.ToolDefinition, len(t.input.Plan.Tools))
+	for _, def := range t.input.Plan.Tools {
+		defs[def.Name] = def
+	}
+	return defs
+}
+
 func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 	j := t.j
-	batch := &v1.RegisterRequest{TurnId: j.Turn, Epoch: j.Epoch, Versions: t.input.Plan.Versions, RegistrationId: "tools-" + run.AttemptId}
-	seen := map[string]bool{}
-	for i, call := range run.Response.ToolCalls {
-		def := t.definition(call.Name)
-		if def == nil || call.Id == "" || seen[call.Id] || !json.Valid([]byte(call.ArgumentsJson)) || len(call.ArgumentsJson) > 1<<20 {
-			return invalid("invalid tool call")
+	defs := t.definitions()
+	calls := run.Response.ToolCalls
+	keys, err := loop.Validate(calls, defs)
+	if err != nil {
+		return invalid("invalid tool group")
+	}
+	pending := map[string]string{}
+	for _, a := range t.input.Recovery.Actions {
+		if a.Status != "pending" || a.Proposal.OriginTurn != j.Turn {
+			continue
 		}
-		seen[call.Id] = true
+		p := a.Proposal
+		def := defs[p.Call.Name]
+		if def == nil || p.Target != def.Target || def.Version != p.DefinitionVersion {
+			continue
+		}
+		if key, err := loop.ActionKey(p.Call, def); err == nil {
+			pending[key] = p.ActionId
+		}
+	}
+	grouped := false
+	for _, c := range calls {
+		if len(c.DependsOn) > 0 {
+			grouped = true
+		}
+	}
+	batch := &v1.RegisterRequest{TurnId: j.Turn, Epoch: j.Epoch, Versions: t.input.Plan.Versions, RegistrationId: "tools-" + run.AttemptId}
+	ids := make([]string, len(calls))
+	for i, call := range calls {
+		def := defs[call.Name]
+		if t.compiled != nil {
+			frozen := false
+			for _, original := range t.compiled.Plan.Tools {
+				if original.Name == def.Name && original.Version == def.Version && original.Target == def.Target && original.Executor == def.Executor {
+					frozen = true
+					break
+				}
+			}
+			if !frozen {
+				return invalid("tool changed after model dispatch")
+			}
+		}
+		if !grouped && def.ApprovalRequired && pending[keys[i]] != "" {
+			ids[i] = pending[keys[i]]
+			continue
+		}
 		key := fingerprint([]byte(fmt.Sprintf("%s/%s/%d", j.Turn, run.AttemptId, i)))
 		deadline := run.FinishedAtMs + def.TimeoutMs
 		if def.TimeoutMs <= 0 {
-			deadline = run.FinishedAtMs + 120_000
+			deadline = run.FinishedAtMs + 120000
 		}
-		if maxTime := t.input.Plan.Budget.DeadlineMs; maxTime > 0 {
-			deadline = min(deadline, maxTime)
+		if end := t.input.Plan.Budget.DeadlineMs; end > 0 {
+			deadline = min(deadline, end)
 		}
-		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: "act_" + key, OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
+		ids[i] = "act_" + key
+		if def.ApprovalRequired {
+			pending[keys[i]] = ids[i]
+		}
+		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
 	}
-	response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
-	if err != nil {
-		return err
-	}
-	if len(response.Msg.Actions) != len(batch.Proposals) {
-		return errors.New("host did not confirm the group")
-	}
-	for i, a := range response.Msg.Actions {
-		p := batch.Proposals[i]
-		if a.GetProposal().GetActionId() != p.ActionId || a.Proposal.DispatchId != p.DispatchId || a.Proposal.GetCall().GetId() != p.Call.Id || !bytes.Equal(p.ArgsDigest, a.Proposal.ArgsDigest) {
-			return invalid("registered action mismatch")
+	if len(batch.Proposals) > 0 {
+		response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
+		if err != nil {
+			return err
+		}
+		if len(response.Msg.Actions) != len(batch.Proposals) {
+			return errors.New("host did not confirm the group")
+		}
+		for i, a := range response.Msg.Actions {
+			p := batch.Proposals[i]
+			if !proto.Equal(a.GetProposal(), p) || a.Version == 0 || a.Executor != defs[p.Call.Name].Executor {
+				return invalid("registered action mismatch")
+			}
+		}
+		for _, a := range response.Msg.Actions {
+			t.action(a)
+			t.view.action(ctx, t.pub, j, a)
 		}
 	}
-	for _, a := range response.Msg.Actions {
-		run.ActionIds = append(run.ActionIds, a.Proposal.ActionId)
-		t.action(a)
-		t.view.action(ctx, t.pub, j, a)
-	}
+	run.ActionIds = ids
 	return t.checkpoint(running)
 }
 
 func (t *turn) actionsStep(ctx context.Context) error {
-	j, d := t.j, t.state
+	d := t.state
+	var run *v1.RunRecord
 	if n := len(d.Runs); n > 0 {
-		run := d.Runs[n-1]
+		run = d.Runs[n-1]
 		if len(run.Response.GetToolCalls()) > 0 && len(run.ActionIds) == 0 {
 			if err := t.register(ctx, run); err != nil {
 				if definitive(connect.CodeOf(err)) {
@@ -79,89 +136,140 @@ func (t *turn) actionsStep(ctx context.Context) error {
 			}
 		}
 	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if t.store.target(t.j) > t.j.Seen || t.nextRenewal() <= 0 {
+			if err := t.sync(ctx); err != nil {
+				return err
+			}
+		}
+		if d.NextIntent == "stopped" {
+			return nil
+		}
+		budget := t.input.Plan.Budget
+		if reason := loop.Limit(budget, d, time.Now().UnixMilli()); reason != "" {
+			d.NextIntent = reason
+			return nil
+		}
+		batch, err := loop.Batch(t.input.Recovery.Actions, t.definitions(), time.Now().UnixMilli(), budget.MaxParallel)
+		if errors.Is(err, loop.ErrDependency) {
+			d.NextIntent = "dependency_failed"
+			return nil
+		}
+		if err != nil {
+			d.NextIntent = "invalid_tool"
+			return nil
+		}
+		if len(batch) == 0 {
+			break
+		}
+		if err = t.invokeBatch(ctx, batch); err != nil {
+			if !definitive(connect.CodeOf(err)) {
+				return err
+			}
+			d.NextIntent = "action_rejected"
+			return nil
+		}
+	}
+	return t.collect(run)
+}
+
+// Collect in provider order, even when concurrent calls return in reverse.
+// First report a pending placeholder at most once per provider call. Later
+// evidence is a separate notification bound to its action and version.
+func (t *turn) collect(run *v1.RunRecord) error {
+	d := t.state
 	var wait []string
 	var until int64
-	// Never append in completion order. Registration order is provider order.
-	var inputs []*v1.ModelMessage
-	var captured []*v1.Action
-	for i := range t.input.Recovery.Actions {
-		a := t.input.Recovery.Actions[i]
-		p := a.GetProposal()
-		if p.GetCall() == nil {
-			return invalid("invalid action recovery")
-		}
-		if a.Status == "approved" && a.Executor != "browser" && p.DeadlineMs > time.Now().UnixMilli() {
-			if err := t.invoke(ctx, a); err != nil {
-				if !definitive(connect.CodeOf(err)) {
-					return err
-				}
-				d.NextIntent = "action_rejected"
-				return nil
-			}
-			if d.NextIntent == "stopped" {
-				return nil
-			}
-			a = t.input.Recovery.Actions[i]
-		}
-		unsettled := a.Status == "pending" || a.Status == "approved" || a.Status == "claimed"
-		if unsettled && (a.WaitInTurn || a.Status != "pending") {
+	actions := t.input.Recovery.Actions
+	byID := make(map[string]*v1.Action, len(actions))
+	for _, a := range actions {
+		p := a.Proposal
+		byID[p.ActionId] = a
+		if a.Status == "claimed" || a.Status == "approved" || a.Status == "pending" && a.WaitInTurn {
 			wait = append(wait, p.ActionId)
 			if until == 0 || p.DeadlineMs < until {
 				until = p.DeadlineMs
 			}
-			continue
 		}
-		id := fmt.Sprintf("%s/%d", p.ActionId, a.Version)
-		if t.hasMessage(id) {
-			continue
-		}
-		role, callID := "tool", p.Call.Id
-		if p.OriginTurn != j.Turn || t.answered(p.Call.Id) {
-			// A pending placeholder has already answered the provider call. Later
-			// evidence is a new input; a second orphan tool_result would be invalid.
-			role, callID = "user", ""
-		}
-		content := actionContent(a)
-		if role == "user" {
-			content = "Tool update for " + p.Call.Name + " (" + p.Call.Id + "): " + content
-		}
-		inputs = append(inputs, &v1.ModelMessage{Role: role, Id: id, ToolCallId: callID, Name: p.Call.Name, Content: content})
-		captured = append(captured, a)
 	}
 	if len(wait) > 0 {
 		return t.park(wait, until)
 	}
-	for i, a := range captured {
-		t.traceTool(a, inputs[i])
+	var inputs []*v1.ModelMessage
+	var group []*v1.Action
+	reported := map[string]bool{}
+	if run != nil && len(run.ActionIds) > 0 {
+		if len(run.ActionIds) != len(run.Response.GetToolCalls()) {
+			return invalid("invalid group recovery")
+		}
+		for i, id := range run.ActionIds {
+			a := byID[id]
+			if a == nil {
+				return invalid("missing action")
+			}
+			call := run.Response.ToolCalls[i]
+			p := a.Proposal
+			msgID := fmt.Sprintf("%s/%d", id, a.Version)
+			if p.AttemptId != run.AttemptId || p.Call.Id != call.Id {
+				msgID = fmt.Sprintf("%s/reuse-%s-%d", id, run.AttemptId, i)
+			} else {
+				reported[id] = true
+			}
+			m := &v1.ModelMessage{Role: "tool", Id: msgID, ParentId: run.AttemptId, ToolCallId: call.Id, Name: call.Name, Content: actionContent(a)}
+			inputs = append(inputs, m)
+			group = append(group, a)
+			if reported[id] {
+				t.traceTool(a, m)
+			}
+		}
+	}
+	for _, a := range actions {
+		p := a.Proposal
+		if reported[p.ActionId] || t.delivered[p.ActionId] >= a.Version {
+			continue
+		}
+		id := fmt.Sprintf("%s/%d", p.ActionId, a.Version)
+		m := &v1.ModelMessage{Role: "user", Id: id, ParentId: p.AttemptId, Name: p.Call.Name, Content: "Tool update for " + p.Call.Name + " (" + p.Call.Id + "): " + actionContent(a)}
+		inputs = append(inputs, m)
+		t.traceTool(a, m)
 	}
 	d.Pending = append(inputs, d.Pending...)
+	t.observeMessages(inputs)
 	d.NextIntent = "model"
+	if len(group) > 0 {
+		keys, err := loop.Validate(run.Response.ToolCalls, t.definitions())
+		if err != nil {
+			d.NextIntent = "invalid_tool"
+		} else if loop.RecordProgress(d, keys, group, run.Inputs) {
+			d.NextIntent = "tool_call_repeat_limit"
+		}
+	}
 	if len(d.Pending) == 0 && len(d.Runs) > 0 {
 		d.NextIntent = "finish"
 	}
+	t.actionChange = false
 	return t.checkpoint(running)
 }
 
-func (t *turn) hasMessage(id string) bool {
-	for _, r := range t.state.Runs {
-		for _, m := range r.Inputs {
-			if m.Id == id {
-				return true
-			}
+func (t *turn) observeMessages(inputs []*v1.ModelMessage) {
+	if t.delivered == nil {
+		t.delivered = map[string]uint64{}
+	}
+	for _, m := range inputs {
+		if m.Role != "tool" && m.Name == "" {
+			continue
+		}
+		id, version, ok := strings.Cut(m.Id, "/")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseUint(version, 10, 64); err == nil {
+			t.delivered[id] = max(t.delivered[id], n)
 		}
 	}
-	return slices.ContainsFunc(t.state.Pending, func(m *v1.ModelMessage) bool { return m.Id == id })
-}
-
-func (t *turn) answered(callID string) bool {
-	for _, r := range t.state.Runs {
-		for _, m := range r.Inputs {
-			if m.ToolCallId == callID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func actionContent(a *v1.Action) string {
@@ -176,84 +284,118 @@ func actionContent(a *v1.Action) string {
 	return string(raw)
 }
 
-func (t *turn) invoke(ctx context.Context, a *v1.Action) error {
-	j, p := t.j, a.Proposal
-	claim, err := t.actions.Claim(ctx, request(&v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: a.Version, ClaimId: "claim-" + p.DispatchId, Executor: a.Executor, ArgsDigest: p.ArgsDigest, Target: p.Target}, t.cfg.ServiceToken))
-	if err != nil {
-		return err
-	}
-	c := claim.Msg
-	if c.DispatchId != p.DispatchId || c.Grant == "" || c.Action.GetProposal().GetActionId() != p.ActionId {
-		return invalid("invalid grant")
-	}
-	t.action(c.Action)
-	t.view.action(ctx, t.pub, j, c.Action)
-	// Persist a claimed action before any side effect. Following a crash the
-	// owner must observe the host receipt or expiry, never invoke it again.
-	if err = t.checkpoint(running); err != nil {
-		return err
-	}
-	if c.AlreadyDispatched {
-		return t.sync(ctx)
-	}
-	deadline := min(c.ExpiresAtMs, p.DeadlineMs)
-	input := &v1.InvokeToolRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, DispatchId: p.DispatchId, Grant: c.Grant, Call: p.Call, Target: p.Target, DefinitionVersion: p.DefinitionVersion, DeadlineMs: deadline}
-	child, cancel := context.WithDeadline(ctx, time.UnixMilli(deadline))
-	defer cancel()
-	result := make(chan *v1.Receipt, 1)
-	updates := make(chan string, 1)
-	if a.Executor == "device" {
-		def := t.definition(p.Call.Name)
-		if def == nil {
-			return invalid("device definition expired")
+type progressMessage struct{ actionID, message string }
+type actionResult struct {
+	claim   *v1.ClaimResponse
+	receipt *v1.Receipt
+}
+
+// Only the owner handles grants, commands, durable state, receipts and
+// progress. Executors receive immutable inputs and never write turn state.
+func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
+	j := t.j
+	work, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() { stop(); wg.Wait() }()
+	results := make(chan actionResult, len(batch))
+	updates := make(chan progressMessage, len(batch))
+	remaining := 0
+	for _, a := range batch {
+		if t.store.target(j) > j.Seen {
+			if err := t.sync(ctx); err != nil {
+				return err
+			}
+			if t.state.NextIntent == "stopped" {
+				return nil
+			}
 		}
-		go func() { result <- t.deviceCall(child, input, def) }()
-	} else {
-		go func() { result <- t.adapterCall(child, input, updates) }()
+		p := a.Proposal
+		def := t.definition(p.Call.Name)
+		if def == nil || def.Version != p.DefinitionVersion || def.Target != p.Target {
+			return invalid("expired definition")
+		}
+		claim, err := t.actions.Claim(ctx, request(&v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: a.Version, ClaimId: "claim-" + p.DispatchId, Executor: a.Executor, ArgsDigest: p.ArgsDigest, Target: p.Target}, t.cfg.ServiceToken))
+		if err != nil {
+			return err
+		}
+		c := claim.Msg
+		if c.DispatchId != p.DispatchId || c.Grant == "" || !proto.Equal(c.Action.GetProposal(), p) || c.Action.Executor != a.Executor || c.Action.Version <= a.Version {
+			return invalid("invalid grant")
+		}
+		t.action(c.Action)
+		t.view.action(ctx, t.pub, j, c.Action)
+		// A crash after this boundary can query an existing receipt but
+		// cannot turn a lost acknowledgement into a second invocation.
+		if err = t.checkpoint(running); err != nil {
+			return err
+		}
+		if c.AlreadyDispatched || c.Action.Status != "claimed" {
+			continue
+		}
+		deadline := min(c.ExpiresAtMs, p.DeadlineMs)
+		if deadline <= time.Now().UnixMilli() {
+			continue
+		}
+		input := &v1.InvokeToolRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, DispatchId: p.DispatchId, Grant: c.Grant, Call: p.Call, Target: p.Target, DefinitionVersion: p.DefinitionVersion, DeadlineMs: deadline}
+		remaining++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			child, cancel := context.WithDeadline(work, time.UnixMilli(deadline))
+			defer cancel()
+			var receipt *v1.Receipt
+			if a.Executor == "device" {
+				receipt = t.deviceCall(child, input, def)
+			} else {
+				receipt = t.adapterCall(child, input, updates)
+			}
+			results <- actionResult{claim: c, receipt: receipt}
+		}()
 	}
 	timer := time.NewTimer(t.nextRenewal())
 	defer timer.Stop()
-	for {
+	for remaining > 0 {
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-timer.C:
-			if err = t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+			if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
 				return err
 			}
 			timer.Reset(t.nextRenewal())
-		case <-child.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return t.sync(ctx)
 		case <-t.signal:
 			if t.store.target(j) > j.Seen {
-				if err = t.sync(ctx); err != nil {
+				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
 					return err
 				}
-				if t.state.NextIntent == "stopped" {
-					return nil
-				}
+				timer.Reset(t.nextRenewal())
 			}
-		case message := <-updates:
-			t.view.emit(ctx, t.pub, j, "action.progress", p.ActionId, j.ViewSeq+1, map[string]any{"actionId": p.ActionId, "message": message})
-		case receipt := <-result:
-			if receipt != nil {
-				if receipt.ActionId != p.ActionId || receipt.DispatchId != p.DispatchId || !bytes.Equal(sum([]byte(receipt.ResultJson)), receipt.ResultDigest) {
-					return invalid("unbound receipt")
-				}
-				_, err = t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: receipt}, t.cfg.ServiceToken))
-				if err != nil && !definitive(connect.CodeOf(err)) {
-					return err
-				}
+		case update := <-updates:
+			t.view.emit(ctx, t.pub, j, "action.progress", update.actionID, j.ViewSeq+1, map[string]any{"actionId": update.actionID, "message": update.message})
+		case result := <-results:
+			remaining--
+			if result.receipt == nil {
+				continue
 			}
-			// The host orders the receipt with stop, approval and steer. An
-			// unacknowledged device result remains claimed until a callback or expiry.
-			return t.sync(ctx)
+			c, r := result.claim, result.receipt
+			p := c.Action.Proposal
+			if r.ActionId != p.ActionId || r.DispatchId != p.DispatchId || !bytes.Equal(sum([]byte(r.ResultJson)), r.ResultDigest) {
+				return invalid("unbound receipt")
+			}
+			_, err := t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: r}, t.cfg.ServiceToken))
+			if err != nil && !definitive(connect.CodeOf(err)) {
+				return err
+			}
 		}
 	}
+	// Host ordering, not RPC return order, determines the final status.
+	if err := t.sync(ctx); err != nil {
+		return err
+	}
+	return t.checkpoint(running)
 }
 
-func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- string) *v1.Receipt {
+func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- progressMessage) *v1.Receipt {
 	stream, err := t.adapter.InvokeTool(ctx, request(input, t.cfg.ServiceToken))
 	if err != nil {
 		return nil
@@ -268,7 +410,7 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 		}
 		if msg.Progress != "" {
 			select {
-			case updates <- msg.Progress:
+			case updates <- progressMessage{input.ActionId, msg.Progress}:
 			default:
 			}
 		}
@@ -291,6 +433,12 @@ func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def 
 	if info.Online {
 		req := device.Request{Target: target, RouteVersion: info.RouteVersion, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: json.RawMessage(input.Call.ArgumentsJson), DeadlineMS: input.DeadlineMs}
 		res, err := client.Dispatch(ctx, req)
+		if ctx.Err() != nil {
+			cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
+			defer cancel()
+			_, _ = client.Cancel(cancelCtx, req)
+			return nil
+		}
 		if err != nil && ctx.Err() == nil {
 			res, err = client.Probe(ctx, req)
 		}

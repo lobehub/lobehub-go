@@ -41,7 +41,12 @@ type planHost struct {
 	parked, first, done, sealed   chan struct{}
 }
 
-func newPlanHost(t *testing.T, scenario string) (*planHost, *Service, func(uint64)) {
+type testEndpoints interface {
+	rpc.ActionServiceHandler
+	rpc.AdapterServiceHandler
+}
+
+func newPlanHost(t *testing.T, scenario string, override ...func(*planHost) testEndpoints) (*planHost, *Service, func(uint64)) {
 	t.Helper()
 	_, cfg, _ := fixture(t)
 	h := &planHost{t: t, scenario: scenario, done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}
@@ -49,8 +54,12 @@ func newPlanHost(t *testing.T, scenario string) (*planHost, *Service, func(uint6
 	h.plan.Features = []string{"turn.v1", "sync.v1", "actions.v1", "trace.v1"}
 	mux := http.NewServeMux()
 	mux.Handle(rpc.NewTurnServiceHandler(h))
-	mux.Handle(rpc.NewAdapterServiceHandler(h))
-	mux.Handle(rpc.NewActionServiceHandler(h))
+	var endpoints testEndpoints = h
+	if len(override) > 0 {
+		endpoints = override[0](h)
+	}
+	mux.Handle(rpc.NewAdapterServiceHandler(endpoints))
+	mux.Handle(rpc.NewActionServiceHandler(endpoints))
 	mux.Handle(rpc.NewTraceServiceHandler(h))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)

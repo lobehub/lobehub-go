@@ -43,6 +43,8 @@ type turn struct {
 	speed        loop.Speed
 	attemptPanel string
 	saved        progress
+	delivered    map[string]uint64
+	actionIndex  map[string]int
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -196,6 +198,21 @@ func (t *turn) restore() error {
 	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
 	j.PublicSeq = t.state.PublicViewSeq
 	t.contextJSON = t.state.ContextJson
+	t.actionIndex = map[string]int{}
+	for i, a := range r.Actions {
+		if a.GetProposal().GetCall() == nil || a.Proposal.ActionId == "" {
+			return invalid("invalid restored action")
+		}
+		if _, ok := t.actionIndex[a.Proposal.ActionId]; ok {
+			return invalid("duplicate restored action")
+		}
+		t.actionIndex[a.Proposal.ActionId] = i
+	}
+	for _, run := range t.state.Runs {
+		t.observeMessages(run.Inputs)
+	}
+	t.observeMessages(t.state.Pending)
+	r.Checkpoint, r.Digest = nil, nil
 	t.engine.AppendOnly = true
 	t.state.DispatchSeq = max(t.state.DispatchSeq, uint64(len(t.state.Runs)))
 	if err := t.apply(r.Commands, in.AcceptedSeq); err != nil {
@@ -302,15 +319,17 @@ func (t *turn) sync(ctx context.Context) error {
 
 func (t *turn) action(a *v1.Action) {
 	actions := t.input.Recovery.Actions
-	for i, prior := range actions {
-		if prior.Proposal.ActionId == a.Proposal.ActionId {
-			if a.Version > prior.Version {
-				actions[i] = a
-				t.saved.changed(i)
-			}
-			return
+	if i, ok := t.actionIndex[a.Proposal.ActionId]; ok {
+		if a.Version > actions[i].Version {
+			actions[i] = a
+			t.saved.changed(i)
 		}
+		return
 	}
+	if t.actionIndex == nil {
+		t.actionIndex = map[string]int{}
+	}
+	t.actionIndex[a.Proposal.ActionId] = len(actions)
 	t.saved.changed(len(actions))
 	t.input.Recovery.Actions = append(actions, a)
 }

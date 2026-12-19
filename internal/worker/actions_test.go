@@ -1,0 +1,207 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+)
+
+type parallelHost struct {
+	*planHost
+	byID     map[string]*v1.Action
+	finished []string
+	release  chan struct{}
+}
+
+func (h *parallelHost) Register(_ context.Context, r *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out v1.RegisterResponse
+	for _, p := range r.Msg.Proposals {
+		if h.byID[p.ActionId] != nil {
+			h.t.Error("duplicate registration")
+		}
+		a := &v1.Action{Proposal: p, Version: 1, Executor: "adapter", Status: "approved", WaitInTurn: true}
+		if h.scenario == "pending" || h.scenario == "midstream" {
+			a.Status = "pending"
+			a.WaitInTurn = false
+			h.action = a
+		}
+		h.byID[p.ActionId] = a
+		out.Actions = append(out.Actions, proto.CloneOf(a))
+	}
+	return connect.NewResponse(&out), nil
+}
+
+func (h *parallelHost) Claim(_ context.Context, r *connect.Request[v1.ClaimRequest]) (*connect.Response[v1.ClaimResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a := h.byID[r.Msg.ActionId]
+	h.grants++
+	if a.Status != "approved" || a.Version != r.Msg.Version || r.Msg.ClaimId != "claim-"+a.Proposal.DispatchId {
+		h.t.Error("unsafe grant")
+	}
+	if a.Proposal.Call.Id == "write" && len(h.finished) != 2 {
+		h.t.Error("write ran prematurely")
+	}
+	a.Status = "claimed"
+	a.Version++
+	return connect.NewResponse(&v1.ClaimResponse{Grant: "secret-grant", Action: proto.CloneOf(a), DispatchId: a.Proposal.DispatchId, ExpiresAtMs: a.Proposal.DeadlineMs}), nil
+}
+
+func (h *parallelHost) InvokeTool(ctx context.Context, r *connect.Request[v1.InvokeToolRequest], stream *connect.ServerStream[v1.InvokeToolResponse]) error {
+	h.mu.Lock()
+	h.invoked++
+	q := r.Msg
+	if h.byID[q.ActionId].Status != "claimed" {
+		h.t.Error("invoked before grant")
+	}
+	if h.scenario == "parallel" && len(h.byID) != 3 {
+		h.t.Error("partial registration")
+	}
+	h.mu.Unlock()
+	if h.scenario == "parallel" && q.Call.Id == "a" {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-h.release:
+		case <-time.After(3 * time.Second):
+			h.t.Error("independent calls serialized")
+		}
+	}
+	stamp := time.Now().UnixMilli()
+	body := fmt.Sprintf(`{"result":"%s"}`, q.Call.Id)
+	if h.scenario == "stalled" {
+		body = `{"result":"unchanged"}`
+	}
+	receipt := &v1.Receipt{ReceiptId: "rcpt-" + q.ActionId, ActionId: q.ActionId, DispatchId: q.DispatchId, Status: "completed", StartedAtMs: stamp, FinishedAtMs: stamp, ResultJson: body, ResultDigest: sum([]byte(body))}
+	return stream.Send(&v1.InvokeToolResponse{Seq: 1, DispatchId: q.DispatchId, Complete: true, Receipt: receipt})
+}
+
+func (h *parallelHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a := h.byID[r.Msg.ActionId]
+	if a.Status != "claimed" || r.Msg.Grant != "secret-grant" {
+		h.t.Error("invalid receipt")
+	}
+	a.Status = "completed"
+	a.Version++
+	a.Receipt = r.Msg.Receipt
+	id := a.Proposal.Call.Id
+	h.finished = append(h.finished, id)
+	if h.scenario == "parallel" && id == "b" {
+		close(h.release)
+	}
+	seq := uint64(2 + len(h.commands))
+	h.commands = append(h.commands, &v1.Command{CommandId: "inbox-" + r.Msg.ActionId, Kind: "receipt", Seq: seq, Action: proto.CloneOf(a)})
+	return connect.NewResponse(&v1.RecordReceiptResponse{AcceptedSeq: seq, Version: a.Version}), nil
+}
+
+func fakeCall(id string) *v1.ToolCall {
+	return &v1.ToolCall{Id: id, Name: "lookup", ArgumentsJson: `{"q":"one"}`}
+}
+func makeCalls(calls ...*v1.ToolCall) *v1.StreamModelResponse {
+	return &v1.StreamModelResponse{Complete: true, FinishReason: "tool_calls", ToolCalls: calls}
+}
+
+func TestToolGroups(t *testing.T) {
+	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			group := &parallelHost{byID: map[string]*v1.Action{}, release: make(chan struct{})}
+			h, _, wake := newPlanHost(t, scenario, func(ph *planHost) testEndpoints {
+				group.planHost = ph
+				ph.plan.Budget.MaxParallel = 4
+				ph.plan.Tools[0].ApprovalRequired = scenario == "pending" || scenario == "midstream"
+				write := proto.CloneOf(ph.plan.Tools[0])
+				write.ReadOnly = false
+				write.Name = "write"
+				ph.plan.Tools = append(ph.plan.Tools, write)
+				return group
+			})
+			h.provider = func(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+				switch scenario {
+				case "parallel":
+					if i == 1 {
+						w := fakeCall("write")
+						w.Name = "write"
+						w.DependsOn = []string{"a", "b"}
+						return makeCalls(fakeCall("a"), fakeCall("b"), w)
+					}
+				case "invalid":
+					return makeCalls(fakeCall("a"), fakeCall("a"))
+				case "pending":
+					if i <= 2 {
+						return makeCalls(fakeCall(fmt.Sprint(i)))
+					}
+				case "same-id":
+					if i <= 2 {
+						return makeCalls(fakeCall("same"))
+					}
+				case "stalled":
+					return makeCalls(fakeCall(fmt.Sprint(i)))
+				case "midstream":
+					if i == 1 {
+						return makeCalls(fakeCall("pending"))
+					}
+					if i == 2 {
+						h.mu.Lock()
+						h.action.Version++
+						h.action.Status = "approved"
+						h.commands = []*v1.Command{{Seq: 2, CommandId: "decision", Kind: "decision", Action: proto.CloneOf(h.action)}}
+						h.mu.Unlock()
+						wake(2)
+						time.Sleep(160 * time.Millisecond)
+					}
+				}
+				return nil
+			}
+			wake(1)
+			await(t, h.done)
+			await(t, h.sealed)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			result := h.submitted[0].GetResult()
+			switch scenario {
+			case "parallel":
+				if !slices.Equal(group.finished, []string{"b", "a", "write"}) || len(result.Runs) != 2 {
+					t.Fatal(group.finished, result.FinishReason)
+				}
+				for i, id := range []string{"a", "b", "write"} {
+					if result.Runs[1].Inputs[i].ToolCallId != id {
+						t.Error("wrong model order")
+					}
+				}
+			case "invalid":
+				if h.invoked != 0 || len(group.byID) > 0 || result.FinishReason != "invalid_tool" {
+					t.Fatal("ambiguous group executed")
+				}
+			case "pending":
+				if len(group.byID) != 1 || h.invoked != 0 || len(result.Runs) != 3 || result.Runs[2].Inputs[0].ToolCallId != "2" || !strings.Contains(result.Runs[2].Inputs[0].Content, "pending_approval") {
+					t.Fatal("lost pending identity", len(group.byID), len(result.Runs))
+				}
+			case "same-id":
+				if len(result.Runs) != 3 || len(group.byID) != 2 || result.Runs[2].Inputs[0].Role != "tool" {
+					t.Fatal("ID from prior attempt captured new call")
+				}
+			case "midstream":
+				if h.invoked != 1 || len(result.Runs) != 3 || h.submitted[0].SeenSeq != 3 || result.Runs[2].Inputs[0].Role != "user" {
+					t.Fatal("decision lost", h.invoked, len(result.Runs))
+				}
+			case "stalled":
+				if h.invoked != 3 || result.FinishReason != "tool_call_repeat_limit" {
+					t.Fatal("runaway tools", h.invoked, result.FinishReason)
+				}
+			}
+		})
+	}
+}
