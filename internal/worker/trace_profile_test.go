@@ -31,7 +31,42 @@ type traceProfileOutput struct {
 	RestoreNS, DrainNS    int64
 	Bytes, Steps, Batches int
 	Capture, Checkpoint   []int64
+	Projection            []int64
 	Recovery              []byte
+}
+
+// Simulate the adapter using only the current provider input. Profile this
+// separately from the real Go recorder. The actual adapter runs in TypeScript.
+func profileProjection(t *testing.T, short *v1.StreamModelRequest, cached *v1.ProjectionCursor) *v1.RequestEvidence {
+	t.Helper()
+	e := &v1.RequestEvidence{Digest: short.PlanDigest, Disposition: "sent"}
+	chain := fingerprint([]byte(`["loop.evidence.v1","p/m","m"]`))
+	count, start := 0, 0
+	if short.BaseDigest != "" {
+		if !short.AcceptEvidenceDelta || cached.GetRequestDigest() != short.BaseDigest || cached.Count != short.RetainPrefix {
+			t.Fatal("lost warm projection")
+		}
+		count, chain = int(cached.Count), cached.ProjectionDigest
+		e.MessageBaseDigest, e.RetainedMessages = cached.RequestDigest, cached.Count
+	}
+	for i, m := range short.Messages {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chain = fingerprint(append([]byte(chain), raw...))
+		count++
+		if c := short.EvidenceBase; short.AcceptEvidenceDelta && short.BaseDigest == "" && c.GetCount() == uint32(count) && c.ProjectionDigest == chain {
+			e.MessageBaseDigest, e.RetainedMessages, start = c.RequestDigest, c.Count, i+1
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"model": "m", "messages": short.Messages[start:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.RequestJson = string(raw)
+	e.ProjectionCursor = &v1.ProjectionCursor{Count: uint32(count), RequestDigest: e.Digest, ProjectionDigest: chain}
+	return e
 }
 
 func TestTraceWorkerProcess(t *testing.T) {
@@ -59,10 +94,10 @@ func TestTraceWorkerProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		out.RestoreNS = time.Since(before).Nanoseconds()
-		if len(tr.state.Runs) != in.Start || tr.traceList != "" || tr.tracePool != nil || len(tr.j.traceRecords) > 0 {
+		if len(tr.state.Runs) != in.Start || tr.tracePool != nil || len(tr.j.traceRecords) > 0 || len(tr.prefix) > 0 {
 			t.Fatal("not a cold handoff")
 		}
-		if in.Enabled && int(tr.j.TraceSeq) != in.Start {
+		if in.Enabled && (int(tr.j.TraceSeq) != in.Start || tr.traceList != fmt.Sprintf("list-%d", in.Start)) {
 			t.Fatal("lost sequence at handoff")
 		}
 	}
@@ -71,24 +106,26 @@ func TestTraceWorkerProcess(t *testing.T) {
 	}
 	// Freeze payload construction outside the capture timer. Each model adds
 	// one unique 4096-byte answer. The first call in a new process has no
-	// reusable adapter cache and consequently uses a complete projection.
+	// reusable adapter cache and must validate the prior rendered prefix.
 	padding := strings.Repeat("x", 4088)
+	var cached *v1.ProjectionCursor
 	for i := in.Start + 1; i <= in.End; i++ {
 		messages := tr.history()
 		id := fmt.Sprintf("request-%d", i)
 		req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: id, Messages: messages}
 		short := tr.compactRequest(req)
 		e := &v1.RequestEvidence{Digest: id, Disposition: "sent"}
+		var projection int64
 		if in.Enabled {
-			if short.AcceptEvidenceDelta {
-				e.MessageBaseDigest, e.RetainedMessages = short.BaseDigest, short.RetainPrefix
+			before := time.Now()
+			e = profileProjection(t, short, cached)
+			projection = time.Since(before).Nanoseconds()
+			if int(e.RetainedMessages) != i-1 || i > 1 && len(e.RequestJson) > 8192 {
+				t.Fatal("unexpected history resend", i, e.RetainedMessages, len(e.RequestJson))
 			}
-			raw, err := json.Marshal(map[string]any{"model": "m", "messages": short.Messages})
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.RequestJson = string(raw)
+			cached = e.ProjectionCursor
 		}
+		out.Projection = append(out.Projection, projection)
 		tr.prefix, tr.prefixDigest = messages, id
 		run := &v1.RunRecord{RunNo: uint32(i), AttemptId: id, RequestKey: id, Provider: "p", Model: "m", Digest: id, Response: &v1.ModelMessage{Id: id, Role: "assistant", Content: fmt.Sprintf("%08d%s", i, padding)}, FinishReason: "stop", StartedAtMs: int64(i) * 100, FinishedAtMs: int64(i)*100 + 5}
 		start := time.Now()
@@ -135,6 +172,9 @@ func TestTraceWorkerProcess(t *testing.T) {
 				out.Steps++
 				if s.Seq != uint64(in.Start+out.Steps) || !bytes.Equal(sum(s.Payload), s.Digest) {
 					t.Fatal("wrong payload or sequence")
+				}
+				if s.Seq > 1 && !bytes.Contains(s.Payload, []byte(fmt.Sprintf(`"base":"list-%d"`, s.Seq-1))) {
+					t.Fatal("missing evidence parent", s.Seq)
 				}
 			}
 			out.Batches++
@@ -184,6 +224,7 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 	}
 	seen := map[int]bool{}
 	var capture, checkpoint, restore, drain, total, hot, cold []int64
+	var projection, coldProjection, withProjection []int64
 	var recovery []byte
 	size, batches, transferred, epoch := 0, 0, 0, 0
 	for start := 0; start < steps; {
@@ -218,11 +259,14 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		}
 		seen[out.PID] = true
 		capture = append(capture, out.Capture...)
+		projection = append(projection, out.Projection...)
 		checkpoint = append(checkpoint, out.Checkpoint...)
 		for i, n := range out.Capture {
 			total = append(total, n+out.Checkpoint[i])
+			withProjection = append(withProjection, n+out.Checkpoint[i]+out.Projection[i])
 			if i == 0 {
 				cold = append(cold, n)
+				coldProjection = append(coldProjection, out.Projection[i])
 			} else {
 				hot = append(hot, n)
 			}
@@ -241,6 +285,7 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		t.Fatal("incomplete profile")
 	}
 	value := map[string]any{"steps": steps, "repetition": repetition, "enabled": enabled, "handoffs": epoch - 1,
+		"simulatedAdapterMs": sampleTimes(projection), "coldSimulatedAdapterMs": sampleTimes(coldProjection), "combinedMs": sampleTimes(withProjection),
 		"bytes": size, "batches": batches, "recoveryBytes": transferred, "captureMs": sampleTimes(capture), "checkpointMs": sampleTimes(checkpoint),
 		"totalMs": sampleTimes(total), "restoreMs": sampleTimes(restore), "drainMs": sampleTimes(drain), "warmCaptureMs": sampleTimes(hot), "coldCaptureMs": sampleTimes(cold)}
 	raw, err := json.Marshal(value)
