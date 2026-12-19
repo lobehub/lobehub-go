@@ -3,12 +3,49 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
 
 	"github.com/redis/go-redis/v9"
 )
+
+// The bounded discovery index can outlive a turn's cache. Scrapes only
+// request the state strings, never each turn's identity or replay payload.
+func (c *cluster) counts(parent context.Context) (uint64, uint64, error) {
+	ctx, stop := context.WithTimeout(parent, cacheDeadline)
+	defer stop()
+	ids, err := c.db.ZRevRange(ctx, c.prefix+"operations", 0, maxOperations-1).Result()
+	if err != nil {
+		return 0, 0, err
+	}
+	states := make([]*redis.StringCmd, len(ids))
+	_, err = c.db.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i, id := range ids {
+			states[i] = p.HGet(ctx, c.prefix+"view:{"+fingerprint(id)+"}", "status")
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return 0, 0, err
+	}
+	var retained, running uint64
+	for _, state := range states {
+		status, err := state.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		retained++
+		if status == "running" {
+			running++
+		}
+	}
+	return retained, running, nil
+}
 
 // The discovery index is not authoritative. Each row is confirmed against its
 // own hash tag. DC never receives a Redis address, publisher key or raw ticket.

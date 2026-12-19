@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -34,28 +36,37 @@ func (s *Server) wireAdmin() {
 	}
 	admin := http.NewServeMux()
 	admin.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
-		values := s.stats()
-		if s.cluster != nil && s.agentPeer == nil {
-			ops, err := s.clusterOperations(r.Context(), "")
-			if err != nil {
-				http.Error(w, "gateway unavailable", 503)
-				return
-			}
-			values["retained"] = uint64(len(ops))
-			for _, op := range ops {
-				if op.Status == "running" {
-					values["running"]++
-				}
+		values, err := s.adminStats(r.Context())
+		if err != nil {
+			http.Error(w, "gateway unavailable", 503)
+			return
+		}
+		agent, devices := "local", "disabled"
+		if s.agentPeer != nil {
+			agent = "edge"
+		} else if s.cluster != nil {
+			agent = "cluster"
+		}
+		if s.devicePeer != nil {
+			devices = "edge"
+		} else if s.devices != nil {
+			devices = "local"
+			if s.cluster != nil {
+				devices = "replica"
 			}
 		}
-		response := map[string]any{"engine": "go-v1", "startedAt": s.startedAt}
+		response := map[string]any{"engine": "go-v1", "startedAt": s.startedAt, "agentAuthority": agent, "deviceAuthority": devices}
 		for k, v := range values {
 			response[k] = v
 		}
 		reply(w, response)
 	})
-	admin.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		values := s.stats()
+	admin.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		values, err := s.adminStats(r.Context())
+		if err != nil {
+			http.Error(w, "gateway unavailable", 503)
+			return
+		}
 		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc", "bridge_streams", "bridge_connections", "bridge_idle", "bridge_pending", "bridge_bytes", "bridge_handshakes", "bridge_reconnects", "bridge_rejected", "bridge_sent_bytes"} {
 			typ, suffix := "gauge", ""
 			if k == "dispatches" || k == "receipts" || k == "forwarded" || k == "tail_reads" || k == "tail_repairs" || k == "dropped_notices" || k == "rejected" || k == "slow_windows" || k == "bridge_handshakes" || k == "bridge_reconnects" || k == "bridge_rejected" || k == "bridge_sent_bytes" {
@@ -89,6 +100,18 @@ func (s *Server) wireAdmin() {
 
 const observerAudience = ticketAudience + ":observer"
 
+func (s *Server) adminStats(ctx context.Context) (map[string]uint64, error) {
+	n := s.stats()
+	if s.cluster != nil && s.agentPeer == nil {
+		retained, running, err := s.cluster.counts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		n["retained"], n["running"] = retained, running
+	}
+	return n, nil
+}
+
 func (s *Server) issueObserver(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		ActorID string `json:"actorId"`
@@ -99,8 +122,34 @@ func (s *Server) issueObserver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if !validID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	secret := s.cfg.AdminToken
 	var match bool
-	if s.cluster != nil && s.agentPeer == nil {
+	if s.agentPeer != nil {
+		// Edge sessions are deliberately absent from the local replay cache.
+		// Ask only the operation's authority and reuse its existing peer socket.
+		ctx, cancel := context.WithTimeout(r.Context(), writeTimeout)
+		defer cancel()
+		stream, err := s.agentPeer.Acquire(id, request.UserID, rand.Text(), 1)
+		if err == nil {
+			defer stream.Close()
+			var decision struct {
+				Allowed bool `json:"allowed"`
+			}
+			err = stream.Call(ctx, "observe", map[string]string{"operationId": id, "actorId": request.ActorID}, &decision)
+			match = decision.Allowed
+		}
+		if err != nil {
+			http.Error(w, "gateway unavailable", 503)
+			return
+		}
+		// Only the browser-verification key is shared with the edge. The
+		// observer audience cannot act as a normal user or join a user hub.
+		secret = s.cfg.JWTSecret
+	} else if s.cluster != nil {
 		snap, err := s.cluster.read(r.Context(), id, "owner", 1<<53-1, nil)
 		if err != nil {
 			http.Error(w, "gateway unavailable", 503)
@@ -119,7 +168,7 @@ func (s *Server) issueObserver(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	auth := userClaims{RegisteredClaims: jwt.RegisteredClaims{Issuer: ticketIssuer, Audience: jwt.ClaimStrings{observerAudience}, Subject: request.UserID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute))}, OperationID: id}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth).SignedString([]byte(s.cfg.AdminToken))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth).SignedString([]byte(secret))
 	if err != nil {
 		http.Error(w, "cannot issue ticket", 500)
 		return

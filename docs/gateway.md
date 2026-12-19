@@ -79,9 +79,13 @@ go test -race ./cmd/gateway ./internal/gateway ./internal/device ./internal/brid
 LOOP_LOAD_IMAGE=redis:7-alpine scripts/gateway-load.sh
 ```
 
-When both trusted edge fixture checkouts are installed locally, point `LOOP_GATEWAY_FIXTURES` to their parent directory and run `go test -race -count=1 -run 'TestLocal(GatewayPeers|PeerRevoke)$' ./internal/gateway`. The test starts local fixture processes with temporary configuration, synthetic keys and local bindings only. No production routes or credentials are required.
+When both trusted edge fixture checkouts are installed locally, point `LOOP_GATEWAY_FIXTURES` to their parent directory and run `go test -race -count=1 -run 'TestLocal(GatewayPeers|PeerRevoke|IndependentGatewayRoles)$' ./internal/gateway`. The tests start local fixture processes with temporary configuration, synthetic keys and local bindings only. They cover both edge roles together and each in isolation, including revocation and scoped observation. No production routes or credentials are required.
 
 The admin bearer enables `/internal/v1/admin/stats`, `metrics`, `operations`, per-operation `events` and observer `ticket`, plus `devices` for local device ingress. Compare the task counters `active_publish_streams`, `active_rpc`, `device_pending` and `bridge_streams` with the independent window and device counts. Compare `bridge_connections`, `bridge_idle`, `bridge_pending` and `bridge_bytes` before and after idle expiry. `tail_repairs` and `dropped_notices` track reconciliation. These metrics contain no operation or device labels.
+
+`stats` identifies `agentAuthority` (local, cluster or edge) and `deviceAuthority` (local, replica, edge or disabled). Connections, subscriptions, devices and resource counters describe the responding replica. With shared tails, both JSON and Prometheus read `running` and `retained` from the latest 4,096 indexed operations with surviving cache entries. These gauges repeat across members. Use the maximum across replicas for this bounded view. Use the host's durable state for authoritative turn counts.
+
+Edge sessions cannot be enumerated by the Go proxy. For a known operation, DC first resolves the owner at the host. Go asks the agent authority via the scoped `observe` bridge request and returns a five-minute observer ticket for that operation only. Set the browser gateway to the edge ingress in this configuration. The edge uses the browser verification key and the distinct `urn:lobehub:loop:gateway:observer` audience. It checks ownership again at connection and subscription, excludes visitor sessions and never joins the user's hub. Keep the DC admin token solely on the Go side.
 
 ### Local results
 

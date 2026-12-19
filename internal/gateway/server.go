@@ -272,8 +272,8 @@ func (s *Server) authUser(token string) (string, bool) {
 
 type userClaims struct {
 	jwt.RegisteredClaims
-	Scope       string `json:"scope"`
-	OperationID string `json:"operationId"`
+	Scope       string `json:"scope,omitempty"`
+	OperationID string `json:"operationId,omitempty"`
 }
 
 func (s *Server) authClaims(token string) (userClaims, bool) {
