@@ -715,20 +715,23 @@ func (x *Material) GetRouteRef() string {
 }
 
 type Plan struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Versions      *Versions              `protobuf:"bytes,1,opt,name=versions,proto3" json:"versions,omitempty"`
-	Route         *Route                 `protobuf:"bytes,2,opt,name=route,proto3" json:"route,omitempty"`
-	Budget        *Budget                `protobuf:"bytes,3,opt,name=budget,proto3" json:"budget,omitempty"`
-	Tools         []*ToolDefinition      `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
-	Materials     []*Material            `protobuf:"bytes,5,rep,name=materials,proto3" json:"materials,omitempty"`
-	Alternatives  []*Route               `protobuf:"bytes,6,rep,name=alternatives,proto3" json:"alternatives,omitempty"`
-	Features      []string               `protobuf:"bytes,7,rep,name=features,proto3" json:"features,omitempty"`
-	TracePolicy   string                 `protobuf:"bytes,8,opt,name=trace_policy,json=tracePolicy,proto3" json:"trace_policy,omitempty"`
-	Generation    uint64                 `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
-	CauseId       string                 `protobuf:"bytes,10,opt,name=cause_id,json=causeId,proto3" json:"cause_id,omitempty"`
-	LeaseUntilMs  int64                  `protobuf:"varint,11,opt,name=lease_until_ms,json=leaseUntilMs,proto3" json:"lease_until_ms,omitempty"`
-	GroupId       string                 `protobuf:"bytes,12,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	ThreadId      string                 `protobuf:"bytes,13,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Versions     *Versions              `protobuf:"bytes,1,opt,name=versions,proto3" json:"versions,omitempty"`
+	Route        *Route                 `protobuf:"bytes,2,opt,name=route,proto3" json:"route,omitempty"`
+	Budget       *Budget                `protobuf:"bytes,3,opt,name=budget,proto3" json:"budget,omitempty"`
+	Tools        []*ToolDefinition      `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
+	Materials    []*Material            `protobuf:"bytes,5,rep,name=materials,proto3" json:"materials,omitempty"`
+	Alternatives []*Route               `protobuf:"bytes,6,rep,name=alternatives,proto3" json:"alternatives,omitempty"`
+	Features     []string               `protobuf:"bytes,7,rep,name=features,proto3" json:"features,omitempty"`
+	TracePolicy  string                 `protobuf:"bytes,8,opt,name=trace_policy,json=tracePolicy,proto3" json:"trace_policy,omitempty"`
+	Generation   uint64                 `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
+	CauseId      string                 `protobuf:"bytes,10,opt,name=cause_id,json=causeId,proto3" json:"cause_id,omitempty"`
+	LeaseUntilMs int64                  `protobuf:"varint,11,opt,name=lease_until_ms,json=leaseUntilMs,proto3" json:"lease_until_ms,omitempty"`
+	GroupId      string                 `protobuf:"bytes,12,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	ThreadId     string                 `protobuf:"bytes,13,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	// Only the host can supply the one authorized action for an external
+	// executor. It is never selected by a model or a client-supplied tool.
+	DelegatedCall *ToolCall `protobuf:"bytes,14,opt,name=delegated_call,json=delegatedCall,proto3" json:"delegated_call,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -852,6 +855,13 @@ func (x *Plan) GetThreadId() string {
 		return x.ThreadId
 	}
 	return ""
+}
+
+func (x *Plan) GetDelegatedCall() *ToolCall {
+	if x != nil {
+		return x.DelegatedCall
+	}
+	return nil
 }
 
 // An opaque content address of an ordered, sanitized adapter projection.
@@ -1368,7 +1378,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\x06tokens\x18\n" +
 	" \x01(\x04H\x00R\x06tokens\x88\x01\x01\x12\x1b\n" +
 	"\troute_ref\x18\v \x01(\tR\brouteRefB\t\n" +
-	"\a_tokens\"\xa0\x04\n" +
+	"\a_tokens\"\xe2\x04\n" +
 	"\x04Plan\x125\n" +
 	"\bversions\x18\x01 \x01(\v2\x19.lobehub.loop.v1.VersionsR\bversions\x12,\n" +
 	"\x05route\x18\x02 \x01(\v2\x16.lobehub.loop.v1.RouteR\x05route\x12/\n" +
@@ -1385,7 +1395,8 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	" \x01(\tR\acauseId\x12$\n" +
 	"\x0elease_until_ms\x18\v \x01(\x03R\fleaseUntilMs\x12\x19\n" +
 	"\bgroup_id\x18\f \x01(\tR\agroupId\x12\x1b\n" +
-	"\tthread_id\x18\r \x01(\tR\bthreadId\"|\n" +
+	"\tthread_id\x18\r \x01(\tR\bthreadId\x12@\n" +
+	"\x0edelegated_call\x18\x0e \x01(\v2\x19.lobehub.loop.v1.ToolCallR\rdelegatedCall\"|\n" +
 	"\x10ProjectionCursor\x12%\n" +
 	"\x0erequest_digest\x18\x01 \x01(\tR\rrequestDigest\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12+\n" +
@@ -1467,13 +1478,14 @@ var file_lobehub_loop_v1_plan_proto_depIdxs = []int32{
 	3, // 3: lobehub.loop.v1.Plan.tools:type_name -> lobehub.loop.v1.ToolDefinition
 	5, // 4: lobehub.loop.v1.Plan.materials:type_name -> lobehub.loop.v1.Material
 	1, // 5: lobehub.loop.v1.Plan.alternatives:type_name -> lobehub.loop.v1.Route
-	7, // 6: lobehub.loop.v1.RequestEvidence.projection_cursor:type_name -> lobehub.loop.v1.ProjectionCursor
-	9, // 7: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	4, // 6: lobehub.loop.v1.Plan.delegated_call:type_name -> lobehub.loop.v1.ToolCall
+	7, // 7: lobehub.loop.v1.RequestEvidence.projection_cursor:type_name -> lobehub.loop.v1.ProjectionCursor
+	9, // 8: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_plan_proto_init() }
