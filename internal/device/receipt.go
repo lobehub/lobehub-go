@@ -33,7 +33,7 @@ func (h *Hub) receive(s *session, m envelope) {
 		return
 	}
 	var result Result
-	err := h.update(m.RequestID, func(r *record) error {
+	err := h.update(s.Target, m.RequestID, func(r *record) error {
 		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch {
 			return errConflict
 		}
@@ -93,7 +93,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 	}
 	// Keep the original evidence before external I/O. A retry of the
 	// callback after an uncertain response uses the exact same dispatch ID.
-	err = h.update(r.DispatchID, func(rec *record) error {
+	err = h.update(s.Target, r.DispatchID, func(rec *record) error {
 		if rec.Outcome.Status == "completed" && !bytes.Equal(rec.Outcome.Result, m.Result) {
 			return errConflict
 		}
@@ -141,7 +141,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 		}
 	}
 	first := false
-	if h.update(r.DispatchID, func(rec *record) error {
+	if h.update(s.Target, r.DispatchID, func(rec *record) error {
 		first = rec.Receipt == ""
 		if first {
 			rec.Receipt = state

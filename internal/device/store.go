@@ -16,6 +16,7 @@ import (
 // Only dispatch evidence and the projected response are retained. Do not
 // persist device credentials, tool arguments, target URLs or raw prompts.
 type record struct {
+	Revision uint64
 	Request
 	Digest  string
 	Outcome Result
@@ -40,6 +41,7 @@ func open(path string) (*bolt.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.MaxBatchDelay = time.Millisecond
 	if err = db.Update(func(tx *bolt.Tx) error {
 		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled} {
 			if _, e := tx.CreateBucketIfNotExists(name); e != nil {
@@ -91,15 +93,10 @@ func load(tx *bolt.Tx, key []byte) (record, error) {
 
 // Register before the first byte leaves the gateway. An uncertain delivery
 // survives process restarts and must never be converted to a fresh dispatch.
-func (h *Hub) reserve(request Request) (record, bool, error) {
+func (h *Hub) reserveLocal(request Request, fingerprint string) (record, bool, error) {
 	var r record
 	created := false
-	raw, err := json.Marshal(request)
-	if err != nil {
-		return r, false, err
-	}
-	fingerprint := digest(raw)
-	err = h.db.Update(func(tx *bolt.Tx) error {
+	err := h.db.Update(func(tx *bolt.Tx) error {
 		id := []byte(request.DispatchID)
 		old, err := load(tx, id)
 		if err == nil {
@@ -132,7 +129,7 @@ func (h *Hub) reserve(request Request) (record, bool, error) {
 	return r, created, err
 }
 
-func (h *Hub) find(t Target, id, op, tool string) (record, error) {
+func (h *Hub) findLocal(t Target, id, op, tool string) (record, error) {
 	var r record
 	err := h.db.View(func(tx *bolt.Tx) error {
 		key := []byte(id)
@@ -155,15 +152,19 @@ func (h *Hub) find(t Target, id, op, tool string) (record, error) {
 	return r, err
 }
 
-func (h *Hub) update(id string, change func(*record) error) error {
+func (h *Hub) updateLocal(t Target, id string, change func(*record) error) error {
 	return h.db.Update(func(tx *bolt.Tx) error {
 		r, err := load(tx, []byte(id))
 		if err != nil {
 			return err
 		}
+		if r.Target != t {
+			return errMissing
+		}
 		if err = change(&r); err != nil {
 			return err
 		}
+		r.Revision++
 		return save(tx, r)
 	})
 }

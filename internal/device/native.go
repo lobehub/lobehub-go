@@ -1,13 +1,10 @@
 package device
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 // Offers carry no authority and no executable arguments. A native device must
@@ -57,21 +54,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session unavailable", 503)
 		return
 	}
-	var unresolved []Request
-	err = h.db.View(func(tx *bolt.Tx) error {
-		cursor := tx.Bucket(unsettled).Cursor()
-		prefix := indexKey(s.Target, "")
-		for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix) && len(unresolved) < 128; k, v = cursor.Next() {
-			rec, err := load(tx, v)
-			if err != nil {
-				return err
-			}
-			if rec.SessionEpoch != s.SessionEpoch {
-				unresolved = append(unresolved, rec.Request)
-			}
-		}
-		return nil
-	})
+	pending, err := h.journal(peerRequest{Method: "pending", Packet: packet{Request: Request{Target: s.Target, SessionEpoch: s.SessionEpoch}}})
 	if err != nil {
 		h.mu.Lock()
 		h.remove(s)
@@ -79,7 +62,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recovery unavailable", 503)
 		return
 	}
-	for _, rec := range unresolved {
+	for _, rec := range pending.Pending {
 		h.offer(s, rec, "probe")
 	}
 	answer(w, 201, map[string]any{"sessionId": s.id, "sessionEpoch": s.SessionEpoch, "heartbeatMs": lease.Milliseconds() / 3, "leaseMs": lease.Milliseconds()})
@@ -87,11 +70,12 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 
 // Session IDs are high-entropy bearer credentials and never appear in URLs.
 func (h *Hub) authorized(w http.ResponseWriter, r *http.Request) *session {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	epoch, err := strconv.ParseUint(r.Header.Get("X-Session-Epoch"), 10, 64)
+	h.mu.Lock()
 	s := h.native[bearer(r)]
-	if err != nil || s == nil || s.DeviceID != r.PathValue("id") || s.SessionEpoch != epoch || time.Now().After(s.until) {
+	valid := err == nil && s != nil && s.DeviceID == r.PathValue("id") && s.SessionEpoch == epoch && time.Now().Before(s.until)
+	h.mu.Unlock()
+	if !valid || !h.current(s, false) {
 		http.Error(w, "stale session", 401)
 		return nil
 	}
@@ -101,6 +85,10 @@ func (h *Hub) authorized(w http.ResponseWriter, r *http.Request) *session {
 func (h *Hub) nativeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	s := h.authorized(w, r)
 	if s == nil {
+		return
+	}
+	if !h.current(s, true) {
+		http.Error(w, "stale session", 409)
 		return
 	}
 	h.mu.Lock()
@@ -158,6 +146,9 @@ func (h *Hub) nativeTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(tasks) > 0 {
+			if !h.current(s, false) {
+				return
+			}
 			_ = stream.SetWriteDeadline(time.Now().Add(handshakeTimeout))
 			for _, t := range tasks {
 				if encoder.Encode(t) != nil {
@@ -201,7 +192,7 @@ func (h *Hub) nativeProgress(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid progress", 400)
 		return
 	}
-	if h.update(msg.DispatchID, func(rec *record) error {
+	if h.update(s.Target, msg.DispatchID, func(rec *record) error {
 		if rec.Target != s.Target || rec.SessionEpoch != s.SessionEpoch || rec.ActionID != msg.ActionID || rec.Outcome.Status == "completed" || s.ctx.Err() != nil {
 			return errConflict
 		}

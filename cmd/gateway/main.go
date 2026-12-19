@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -27,6 +28,7 @@ func main() {
 
 func run(ctx context.Context) error {
 	cfg := gateway.Config{
+		Mode:          os.Getenv("LOOP_GATEWAY_MODE"),
 		ServiceToken:  os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
 		JWTSecret:     os.Getenv("LOOP_GATEWAY_JWT_SECRET"),
 		AdminToken:    os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
@@ -34,8 +36,34 @@ func run(ctx context.Context) error {
 		ReceiptToken:  os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
 		HostURL:       os.Getenv("LOOP_HOST_URL"),
 	}
+	for name, target := range map[string]*uint64{"LOOP_AGENT_ROUTE_VERSION": &cfg.AgentRouteVersion, "LOOP_DEVICE_ROUTE_VERSION": &cfg.DeviceRouteVersion} {
+		if raw := os.Getenv(name); raw != "" {
+			n, err := strconv.ParseUint(raw, 10, 53)
+			if err != nil || n == 0 {
+				return errors.New("invalid " + name)
+			}
+			*target = n
+		}
+	}
+	for name, target := range map[string]*int{"LOOP_GATEWAY_MAX_WINDOWS": &cfg.MaxWindows, "LOOP_GATEWAY_MAX_PUBLISHERS": &cfg.MaxPublishers} {
+		if raw := os.Getenv(name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				return errors.New("invalid " + name)
+			}
+			*target = n
+		}
+	}
 	if origins := os.Getenv("LOOP_GATEWAY_ALLOWED_ORIGINS"); origins != "" {
 		cfg.AllowedOrigins = strings.Split(origins, ",")
+	}
+	redisURL, peers := os.Getenv("LOOP_GATEWAY_REDIS_URL"), os.Getenv("LOOP_GATEWAY_PEERS")
+	instanceID, peerToken := os.Getenv("LOOP_GATEWAY_INSTANCE_ID"), os.Getenv("LOOP_GATEWAY_PEER_TOKEN")
+	if redisURL != "" || peers != "" || instanceID != "" || peerToken != "" {
+		cfg.Cluster = &gateway.ClusterConfig{RedisURL: redisURL, DeploymentID: os.Getenv("LOOP_DEPLOYMENT_ID"), InstanceID: instanceID, PeerToken: peerToken}
+		if peers != "" && json.Unmarshal([]byte(peers), &cfg.Cluster.Peers) != nil {
+			return errors.New("LOOP_GATEWAY_PEERS must map instance IDs to internal origins")
+		}
 	}
 	for role, target := range map[string]**bridge.Config{"agent": &cfg.AgentBridge, "device": &cfg.DeviceBridge} {
 		prefix := "LOOP_" + strings.ToUpper(role) + "_BRIDGE_"
@@ -75,6 +103,11 @@ func run(ctx context.Context) error {
 		}
 		return err
 	case <-ctx.Done():
+		drain, finish := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := gw.Drain(drain); err != nil {
+			log.Print("Gateway drain deadline reached")
+		}
+		finish()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return server.Shutdown(shutdown)

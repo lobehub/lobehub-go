@@ -38,13 +38,15 @@ type Config struct {
 }
 
 type Pool struct {
-	cfg       Config
-	ctx       context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	wg        sync.WaitGroup
-	peers     map[key]*peer
-	forwarded atomic.Uint64
+	cfg                                     Config
+	ctx                                     context.Context
+	cancel                                  context.CancelFunc
+	mu                                      sync.Mutex
+	wg                                      sync.WaitGroup
+	peers                                   map[key]*peer
+	forwarded                               atomic.Uint64
+	handshakes, reconnects, busy, wireBytes atomic.Uint64
+	connected, inflight, pendingBytes       atomic.Int64
 }
 
 type key struct{ target, scope string }
@@ -59,6 +61,7 @@ type peer struct {
 }
 
 type socket struct {
+	pool    *Pool
 	ws      *websocket.Conn
 	cap     int
 	window  int
@@ -69,6 +72,8 @@ type socket struct {
 }
 
 type Stream struct {
+	life     context.Context
+	cancel   context.CancelFunc
 	pool     *Pool
 	peer     *peer
 	id       string
@@ -124,10 +129,29 @@ func New(cfg Config) (*Pool, error) {
 	return &Pool{cfg: cfg, ctx: ctx, cancel: cancel, peers: map[key]*peer{}}, nil
 }
 
+func (p *Pool) Version() uint64 { return p.cfg.Version }
+
 func (p *Pool) Stats() (uint64, uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return uint64(len(p.peers)), p.forwarded.Load()
+}
+
+type Budget struct {
+	Streams, Connections, Idle, Pending, Bytes, Handshakes, Reconnects, Rejected, Written uint64
+}
+
+func (p *Pool) Budget() Budget {
+	v := Budget{Connections: uint64(p.connected.Load()), Pending: uint64(p.inflight.Load()), Bytes: uint64(p.pendingBytes.Load()), Handshakes: p.handshakes.Load(), Reconnects: p.reconnects.Load(), Rejected: p.busy.Load(), Written: p.wireBytes.Load()}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, link := range p.peers {
+		v.Streams += uint64(link.refs)
+		if link.refs == 0 {
+			v.Idle++
+		}
+	}
+	return v
 }
 
 func (p *Pool) Close() {
@@ -160,12 +184,14 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 	link := p.peers[k]
 	if link == nil {
 		if len(p.peers) >= maxPeers {
+			p.busy.Add(1)
 			return nil, ErrBusy
 		}
 		link = &peer{key: k}
 		p.peers[k] = link
 	}
 	if link.refs >= maxConcurrent {
+		p.busy.Add(1)
 		return nil, ErrBusy
 	}
 	link.generation++
@@ -174,12 +200,14 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 		link.idle = nil
 	}
 	link.refs++
-	return &Stream{pool: p, peer: link, id: streamID, instance: rand.Text(), epoch: epoch}, nil
+	life, cancel := context.WithCancel(p.ctx)
+	return &Stream{life: life, cancel: cancel, pool: p, peer: link, id: streamID, instance: rand.Text(), epoch: epoch}, nil
 }
 
 // Release never starts a background dial. Only the last stream arms the idle
 // timer. Reuse invalidates an old timer even after its callback has started.
 func (s *Stream) Close() {
+	s.cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -262,13 +290,15 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		ws.CloseNow()
 		return nil, ErrProtocol
 	}
-	c := &socket{ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, done: make(chan struct{})}
+	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, done: make(chan struct{})}
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
 		p.mu.Unlock()
 		ws.CloseNow()
 		return nil, ErrUnavailable
 	}
+	p.connected.Add(1)
+	p.handshakes.Add(1)
 	p.wg.Go(func() { c.read(p.ctx) })
 	link.current = c
 	p.mu.Unlock()
@@ -283,6 +313,7 @@ func (c *socket) fail() {
 		return
 	default:
 		close(c.done)
+		c.pool.connected.Add(-1)
 	}
 	c.mu.Unlock()
 	_ = c.ws.CloseNow()
@@ -311,8 +342,13 @@ func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, er
 	c.mu.Lock()
 	if len(raw) > c.cap || c.bytes+len(raw) > c.window || len(c.pending) >= maxConcurrent {
 		c.mu.Unlock()
+		c.pool.busy.Add(1)
 		return reply{}, ErrBusy
 	}
+	c.pool.inflight.Add(1)
+	c.pool.pendingBytes.Add(int64(len(raw)))
+	defer c.pool.inflight.Add(-1)
+	defer c.pool.pendingBytes.Add(-int64(len(raw)))
 	c.bytes += len(raw)
 	c.pending[id] = ch
 	c.mu.Unlock()
@@ -328,6 +364,7 @@ func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, er
 		c.fail()
 		return reply{}, ErrUnavailable
 	}
+	c.pool.wireBytes.Add(uint64(len(raw)))
 	timer := time.NewTimer(responseLimit)
 	defer timer.Stop()
 	select {
@@ -342,21 +379,29 @@ func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, er
 	}
 }
 
-// Call retries only a lost transport with the same request ID and bytes.
+// Call retries replayable event frames on transport loss. Once a device
+// dispatch may have left this instance, reconnect to probe that dispatch only.
 // Logical rejection, authorization failure and an uncertain timeout never
 // switch to another route. Each stream has its own contiguous sequence.
 func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.life.Err() != nil {
 		return ErrUnavailable
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.life, cancel)
+	defer stop()
+	defer cancel()
 	request := frame{kind, rand.Text(), s.id, s.instance, s.epoch, s.seq + 1, payload}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	for range 2 {
+	for attempt := range 2 {
+		if attempt > 0 {
+			s.pool.reconnects.Add(1)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -369,6 +414,14 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 		}
 		ack, err := socket.exchange(ctx, request.ID, raw)
 		if errors.Is(err, ErrUnavailable) {
+			if s.pool.cfg.Role == "device" && request.Type == "dispatch" {
+				request.Type = "probe"
+				request.ID = rand.Text()
+				raw, err = json.Marshal(request)
+				if err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if err != nil {

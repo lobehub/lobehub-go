@@ -64,9 +64,16 @@ func (c *cache) forget(op *operation) {
 
 // Only a Worker may establish ownership. An early browser subscription can
 // never claim an operation or observe its contents before this check.
-func (s *Server) open(ws *websocket.Conn, init Init) string {
-	if init.Epoch == 0 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
+func (init Init) valid() bool {
+	if init.Epoch == 0 || init.Epoch > 1<<53-1 || init.RouteVersion > 1<<53-1 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
 		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) || init.Scope != "" && !validID(init.Scope) {
+		return false
+	}
+	return true
+}
+
+func (s *Server) open(ws *websocket.Conn, init Init) string {
+	if !init.valid() {
 		return "invalid_init"
 	}
 	s.mu.Lock()
@@ -129,31 +136,31 @@ func terminalStatus(e streamEvent) string {
 	}
 }
 
-func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
+// Validate and project the frame once for both local and replicated delivery.
+func prepare(init Init, f *frame) (view viewEvent, terminal string, code string) {
 	var event streamEvent
 	if !validID(f.EventID) || json.Unmarshal(f.Event, &event) != nil || event.Type == "" || event.Data == nil ||
 		(event.OperationID != "" && event.OperationID != init.OperationID) {
-		return "invalid_event"
+		return view, terminal, "invalid_event"
 	}
-	terminal := terminalStatus(event)
+	terminal = terminalStatus(event)
 	if (f.Type == "end") != (terminal != "") || event.Type == "agent_runtime_end" && terminal == "" {
-		return "invalid_terminal"
+		return view, terminal, "invalid_terminal"
 	}
 	// These are display events only. Execution, decisions and receipts
 	// require a separate authenticated claim at the host.
-	var view viewEvent
 	switch event.Type {
 	case "loop_view":
 		if event.OperationID != init.OperationID || json.Unmarshal(event.Data, &view) != nil || !view.valid(init, f.EventID) {
-			return "invalid_view"
+			return view, terminal, "invalid_view"
 		}
 	case "step_start", "stream_start", "stream_chunk", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error", "tool_start", "tool_end", "tool_progress", "tool_approval_required", "tool_approval_resolved", "reasoning_start", "reasoning_end":
 	default:
-		return "unsupported_event"
+		return view, terminal, "unsupported_event"
 	}
 	if init.Scope == "visitor" {
 		if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
-			return "invalid_visitor_event"
+			return view, terminal, "invalid_visitor_event"
 		}
 		if terminal != "" {
 			f.Event = encode(map[string]any{"operationId": init.OperationID, "type": "agent_runtime_end", "data": map[string]string{"status": terminal}})
@@ -161,9 +168,17 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 	}
 	if event.Type == "loop_view" && (view.Scope == "visitor" || view.Scope == "workspace") {
 		if (view.Scope == "visitor") != (init.Scope == "visitor") || !view.restricted(init) {
-			return "invalid_restricted_view"
+			return view, terminal, "invalid_restricted_view"
 		}
 		f.Event = encode(map[string]any{"operationId": init.OperationID, "type": "loop_view", "data": view})
+	}
+	return view, terminal, ""
+}
+
+func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
+	view, terminal, code := prepare(init, &f)
+	if code != "" {
+		return code
 	}
 	digest := sha256.Sum256(f.Event)
 	s.mu.Lock()
@@ -185,7 +200,7 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 		return "capacity"
 	}
 	target := op
-	if event.Type == "loop_view" {
+	if view.Scope != "" {
 		target = op.projection(view.Scope)
 		if target == nil {
 			return "scope_limit"

@@ -70,7 +70,7 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 			if init.RouteVersion == 0 {
 				init.RouteVersion = 1
 			}
-			if init.RouteVersion != s.cfg.AgentBridge.Version || !validID(init.UserID) || !validID(init.OperationID) || !validID(init.StreamID) {
+			if init.RouteVersion != s.cfg.AgentBridge.Version || !init.valid() {
 				err = bridge.ErrProtocol
 				break
 			}

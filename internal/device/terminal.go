@@ -18,6 +18,7 @@ import (
 // authorized, read-only attachments can replay the bounded output suffix.
 type terminal struct {
 	id, deviceToken, clientToken string
+	binding                      string
 	device                       *session
 	ctx                          context.Context
 	cancel                       context.CancelFunc
@@ -35,6 +36,9 @@ func (h *Hub) endTerminal(t *terminal) {
 		return
 	}
 	delete(h.terminals, t.id)
+	if h.replicas != nil && t.binding != "" {
+		h.replicas.discard(h.replicas.alias("terminal", t.id), t.binding)
+	}
 	t.cancel()
 }
 
@@ -63,6 +67,25 @@ func (h *Hub) openTerminal(w http.ResponseWriter, r *http.Request) {
 	t := &terminal{id: c.TerminalID, device: s, ctx: ctx, cancel: cancel, deviceToken: rand.Text(), clientToken: rand.Text(), ready: make(chan struct{}), changed: make(chan struct{}), until: time.Now().Add(30 * time.Second)}
 	h.terminals[t.id] = t
 	h.mu.Unlock()
+	if peers := h.replicas; peers != nil {
+		binding := peers.cfg.InstanceID + "|" + rand.Text()
+		timeout, stop := context.WithTimeout(ctx, routeTimeout)
+		created, err := peers.cfg.DB.SetNX(timeout, peers.alias("terminal", t.id), binding, time.Hour).Result()
+		stop()
+		current := err == nil && created && h.current(s, false)
+		h.mu.Lock()
+		if !current || h.terminals[t.id] != t {
+			h.endTerminal(t)
+			h.mu.Unlock()
+			if created {
+				peers.discard(peers.alias("terminal", t.id), binding)
+			}
+			http.Error(w, "terminal unavailable", 409)
+			return
+		}
+		t.binding = binding
+		h.mu.Unlock()
+	}
 
 	var key [32]byte
 	rand.Read(key[:])

@@ -11,16 +11,21 @@ import (
 )
 
 type subscription struct {
-	cursor uint64
+	cursor, serial  uint64
+	synced, pending bool
+	incarnation     string
 }
 
 type browser struct {
+	serial      uint64
 	userID      string
 	auth        userClaims
 	subs        map[string]subscription
 	queue       chan [][]byte
 	queuedBytes atomic.Int64
 	cancel      context.CancelFunc
+	slow        *atomic.Uint64
+	dropped     atomic.Bool
 }
 
 type request struct {
@@ -51,6 +56,9 @@ func (b *browser) enqueue(frames ...[]byte) {
 			return
 		default:
 		}
+	}
+	if b.dropped.CompareAndSwap(false, true) && b.slow != nil {
+		b.slow.Add(1)
 	}
 	b.cancel()
 }
@@ -87,7 +95,7 @@ func (s *Server) runBrowser(ctx context.Context, ws *websocket.Conn, auth userCl
 	ws.SetReadLimit(16 << 10)
 	b := &browser{
 		userID: userID, auth: auth, subs: make(map[string]subscription),
-		queue: make(chan [][]byte, 128), cancel: cancel,
+		queue: make(chan [][]byte, 128), cancel: cancel, slow: &s.gate.slowWindows,
 	}
 	b.enqueue(encode(map[string]any{
 		"type": "ready", "connectionId": rand.Text(), "protocol": 2, "userId": userID,
@@ -165,11 +173,17 @@ func (s *Server) subscribe(b *browser, r request) {
 		s.reject(b, id, "invalid")
 		return
 	}
+	b.serial++
+	sub.serial = b.serial
 	b.subs[id] = sub
 	if s.subscribers[id] == nil {
 		s.subscribers[id] = make(map[*browser]struct{})
 	}
 	s.subscribers[id][b] = struct{}{}
+	if s.cluster != nil {
+		s.cluster.signal(notice{ID: id})
+		return
+	}
 	if op := s.ops[id]; op != nil {
 		s.replayTo(b, op, sub)
 		return

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/lobehub/lobehub-go/internal/bridge"
 )
 
 // The admin API observes the gateway's bounded cache. It cannot settle or
@@ -32,8 +33,21 @@ func (s *Server) wireAdmin() {
 		return
 	}
 	admin := http.NewServeMux()
-	admin.HandleFunc("GET /stats", func(w http.ResponseWriter, _ *http.Request) {
+	admin.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
 		values := s.stats()
+		if s.cluster != nil && s.agentPeer == nil {
+			ops, err := s.clusterOperations(r.Context(), "")
+			if err != nil {
+				http.Error(w, "gateway unavailable", 503)
+				return
+			}
+			values["retained"] = uint64(len(ops))
+			for _, op := range ops {
+				if op.Status == "running" {
+					values["running"]++
+				}
+			}
+		}
 		response := map[string]any{"engine": "go-v1", "startedAt": s.startedAt}
 		for k, v := range values {
 			response[k] = v
@@ -42,9 +56,9 @@ func (s *Server) wireAdmin() {
 	})
 	admin.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		values := s.stats()
-		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded"} {
+		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc", "bridge_streams", "bridge_connections", "bridge_idle", "bridge_pending", "bridge_bytes", "bridge_handshakes", "bridge_reconnects", "bridge_rejected", "bridge_sent_bytes"} {
 			typ, suffix := "gauge", ""
-			if k == "dispatches" || k == "receipts" || k == "forwarded" {
+			if k == "dispatches" || k == "receipts" || k == "forwarded" || k == "tail_reads" || k == "tail_repairs" || k == "dropped_notices" || k == "rejected" || k == "slow_windows" || k == "bridge_handshakes" || k == "bridge_reconnects" || k == "bridge_rejected" || k == "bridge_sent_bytes" {
 				typ, suffix = "counter", "_total"
 			}
 			fmt.Fprintf(w, "# TYPE loop_gateway_%s%s %s\nloop_gateway_%s%s %d\n", k, suffix, typ, k, suffix, values[k])
@@ -85,10 +99,20 @@ func (s *Server) issueObserver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	s.mu.Lock()
-	op := s.ops[id]
-	match := op != nil && op.UserID == request.UserID
-	s.mu.Unlock()
+	var match bool
+	if s.cluster != nil && s.agentPeer == nil {
+		snap, err := s.cluster.read(r.Context(), id, "owner", 1<<53-1, nil)
+		if err != nil {
+			http.Error(w, "gateway unavailable", 503)
+			return
+		}
+		match = snap != nil && snap.Scope != "visitor" && snap.UserID == request.UserID
+	} else {
+		s.mu.Lock()
+		op := s.ops[id]
+		match = op != nil && op.Scope != "visitor" && op.UserID == request.UserID
+		s.mu.Unlock()
+	}
 	if !match {
 		http.NotFound(w, r)
 		return
@@ -123,6 +147,13 @@ func reply(w http.ResponseWriter, v any) {
 func (s *Server) stats() map[string]uint64 {
 	n := map[string]uint64{"connections": 0, "subscriptions": 0, "running": 0, "publishers": 0, "devices": 0, "terminals": 0, "dispatches": 0, "receipts": 0, "bridges": 0, "forwarded": 0}
 	s.mu.Lock()
+	n["rejected"] = s.gate.overload.Load()
+	n["slow_windows"] = s.gate.slowWindows.Load()
+	n["active_publish_streams"] = uint64(s.gate.publishers.Load())
+	n["active_rpc"] = uint64(s.gate.activeRPC.Load())
+	if s.gate.draining.Load() {
+		n["draining"] = 1
+	}
 	n["users"] = uint64(len(s.users))
 	n["retained"] = uint64(len(s.ops))
 	for _, bs := range s.users {
@@ -140,8 +171,15 @@ func (s *Server) stats() map[string]uint64 {
 		}
 	}
 	s.mu.Unlock()
+	if s.cluster != nil && s.agentPeer == nil {
+		n["publishers"] = uint64(s.cluster.publishers.Load())
+		n["tail_reads"] = s.cluster.reads.Load()
+		n["tail_repairs"] = s.cluster.repairs.Load()
+		n["dropped_notices"] = s.cluster.dropped.Load()
+	}
 	if s.devices != nil {
 		stats := s.devices.Stats()
+		n["device_pending"] = stats.Pending
 		n["devices"], n["terminals"], n["dispatches"], n["receipts"] = stats.Devices, stats.Terminals, stats.Dispatches, stats.Receipts
 	}
 	if s.agentPeer != nil {
@@ -152,6 +190,21 @@ func (s *Server) stats() map[string]uint64 {
 		n["bridges"] += peers
 		n["forwarded"] += frames
 	}
+	for _, p := range []*bridge.Pool{s.agentPeer, s.devicePeer} {
+		if p == nil {
+			continue
+		}
+		b := p.Budget()
+		n["bridge_streams"] += b.Streams
+		n["bridge_connections"] += b.Connections
+		n["bridge_idle"] += b.Idle
+		n["bridge_pending"] += b.Pending
+		n["bridge_bytes"] += b.Bytes
+		n["bridge_handshakes"] += b.Handshakes
+		n["bridge_reconnects"] += b.Reconnects
+		n["bridge_rejected"] += b.Rejected
+		n["bridge_sent_bytes"] += b.Written
+	}
 	return n
 }
 
@@ -160,6 +213,21 @@ func (s *Server) info(op *operation) opInfo {
 }
 
 func (s *Server) operations(w http.ResponseWriter, r *http.Request) {
+	if s.cluster != nil && s.agentPeer == nil {
+		id := r.PathValue("id")
+		ops, err := s.clusterOperations(r.Context(), id)
+		switch {
+		case err != nil:
+			http.Error(w, "gateway unavailable", 503)
+		case id == "":
+			reply(w, map[string]any{"operations": ops})
+		case len(ops) == 0:
+			http.NotFound(w, r)
+		default:
+			reply(w, ops[0])
+		}
+		return
+	}
 	s.mu.Lock()
 	if id := r.PathValue("id"); id != "" {
 		op := s.ops[id]
@@ -191,6 +259,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid cursor", http.StatusBadRequest)
 			return
 		}
+	}
+	if s.cluster != nil && s.agentPeer == nil {
+		s.clusterEvents(w, r, cursor)
+		return
 	}
 	s.mu.Lock()
 	op := s.ops[r.PathValue("id")]

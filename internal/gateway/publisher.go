@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,8 +117,16 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 	}
 	ws.SetReadLimit(maxFrameSize)
 	var init *Init
+	var publisher string
+	if s.cluster != nil {
+		publisher = rand.Text()
+	}
 	defer func() {
 		if init == nil {
+			return
+		}
+		if s.cluster != nil {
+			s.cluster.release(ctx, init.OperationID, publisher)
 			return
 		}
 		s.mu.Lock()
@@ -142,12 +151,27 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 		var code string
 		switch {
 		case init == nil && f.Type == "open" && f.Init != nil && f.EventID == "" && f.Event == nil:
-			code = s.open(ws, *f.Init)
+			if f.Init.RouteVersion == 0 {
+				f.Init.RouteVersion = 1
+			}
+			if f.Init.RouteVersion != s.cfg.AgentRouteVersion {
+				code = "stale_route"
+				break
+			}
+			if s.cluster != nil {
+				code = s.cluster.open(ctx, *f.Init, publisher)
+			} else {
+				code = s.open(ws, *f.Init)
+			}
 			if code == "" {
 				init = f.Init
 			}
 		case init != nil && (f.Type == "publish" || f.Type == "end") && f.Init == nil:
-			code = s.publish(ws, *init, f)
+			if s.cluster != nil {
+				code = s.cluster.publish(ctx, *init, f, publisher)
+			} else {
+				code = s.publish(ws, *init, f)
+			}
 		default:
 			code = "unexpected_frame"
 		}

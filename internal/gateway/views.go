@@ -24,7 +24,7 @@ type viewEvent struct {
 }
 
 func (v viewEvent) valid(init Init, key string) bool {
-	return validID(v.Scope) && validID(v.Turn) && v.Generation > 0 && v.Epoch == init.Epoch && v.ViewSeq > 0 && v.EventID == key &&
+	return validID(v.Scope) && validID(v.Turn) && v.Generation > 0 && v.Epoch == init.Epoch && v.ViewSeq > 0 && v.ViewSeq <= 1<<53-1 && v.EventID == key &&
 		validID(v.Entity) && validID(v.Kind) && v.Payload != nil
 }
 
@@ -91,6 +91,18 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || !validID(req.OperationID) || !validID(req.UserID) {
 		http.Error(w, "invalid revocation", 400)
+		return
+	}
+	if s.cluster != nil && s.agentPeer == nil {
+		v, err := s.cluster.tail(r.Context(), req.OperationID, "", "revoke", fingerprint(req.UserID), time.Now().Unix()).Text()
+		switch {
+		case err != nil || v == "capacity":
+			http.Error(w, "revocation unavailable", 503)
+		case v == "missing":
+			http.NotFound(w, r)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	s.mu.Lock()

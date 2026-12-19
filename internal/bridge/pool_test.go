@@ -19,6 +19,11 @@ import (
 
 func testPool(t *testing.T, handler func(*websocket.Conn)) (*Pool, *atomic.Int32) {
 	t.Helper()
+	return rolePool(t, "agent", handler)
+}
+
+func rolePool(t *testing.T, role string, handler func(*websocket.Conn)) (*Pool, *atomic.Int32) {
+	t.Helper()
 	var calls atomic.Int32
 	token := rand.Text() + rand.Text()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,13 +38,13 @@ func testPool(t *testing.T, handler func(*websocket.Conn)) (*Pool, *atomic.Int32
 			return
 		}
 		defer ws.CloseNow()
-		if wsjson.Write(t.Context(), ws, map[string]any{"type": "hello", "protocol": 1, "role": "agent", "routeVersion": 2, "maxFrameBytes": 4096, "windowBytes": 8192}) != nil {
+		if wsjson.Write(t.Context(), ws, map[string]any{"type": "hello", "protocol": 1, "role": role, "routeVersion": 2, "maxFrameBytes": 4096, "windowBytes": 8192}) != nil {
 			return
 		}
 		handler(ws)
 	}))
 	t.Cleanup(server.Close)
-	pool, err := New(Config{Role: "agent", Token: token, URL: strings.Replace(server.URL, "http", "ws", 1), Version: 2, Idle: 80 * time.Millisecond})
+	pool, err := New(Config{Role: role, Token: token, URL: strings.Replace(server.URL, "http", "ws", 1), Version: 2, Idle: 80 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

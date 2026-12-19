@@ -1,5 +1,5 @@
 // Package gateway serves the operations subset of the Agent Gateway v2
-// protocol. The single-replica gateway keeps a bounded replay cache. Only
+// protocol. A single gateway uses a local replay cache; replicas share a bounded tail. Only
 // TurnStore can commit a turn, revoke it or settle a charge.
 package gateway
 
@@ -41,6 +41,11 @@ const (
 )
 
 type Config struct {
+	// Empty infers standalone or hybrid from explicitly configured bridges.
+	Mode                                  string
+	AgentRouteVersion, DeviceRouteVersion uint64
+	MaxWindows, MaxPublishers             int
+	Cluster                               *ClusterConfig
 	// The Worker authenticates with a separate bearer credential. Only the
 	// host issuing short-lived browser tickets shares JWTSecret.
 	ServiceToken string
@@ -54,10 +59,12 @@ type Config struct {
 }
 
 type Server struct {
-	cfg    Config
-	mux    *http.ServeMux
-	ctx    context.Context
-	cancel context.CancelFunc
+	gate    admission
+	cluster *cluster
+	cfg     Config
+	mux     *http.ServeMux
+	ctx     context.Context
+	cancel  context.CancelFunc
 	// All state transitions, replay and non-blocking queue operations share
 	// one order. Network I/O and ticket verification happen outside this lock.
 	mu          sync.Mutex
@@ -74,6 +81,30 @@ type Server struct {
 }
 
 func New(cfg Config) (*Server, error) {
+	hybrid := cfg.AgentBridge != nil || cfg.DeviceBridge != nil
+	if cfg.Mode != "" && (cfg.Mode != "standalone" && cfg.Mode != "hybrid" || (cfg.Mode == "hybrid") != hybrid) {
+		return nil, errors.New("go-v1 requires a standalone Go Gateway or an explicit hybrid bridge")
+	}
+	for target, bridgeConfig := range map[*uint64]*bridge.Config{&cfg.AgentRouteVersion: cfg.AgentBridge, &cfg.DeviceRouteVersion: cfg.DeviceBridge} {
+		if *target == 0 {
+			*target = 1
+			if bridgeConfig != nil {
+				*target = bridgeConfig.Version
+			}
+		}
+		if *target == 0 || *target > 1<<53-1 || bridgeConfig != nil && bridgeConfig.Version != *target {
+			return nil, errors.New("gateway route version mismatch")
+		}
+	}
+	if cfg.MaxWindows == 0 {
+		cfg.MaxWindows = 32768
+	}
+	if cfg.MaxPublishers == 0 {
+		cfg.MaxPublishers = maxOperations
+	}
+	if cfg.MaxWindows < 1 || cfg.MaxPublishers < 1 {
+		return nil, errors.New("gateway admission limits must be positive")
+	}
 	if len(cfg.JWTSecret) < 32 || len(cfg.ServiceToken) < 32 || cfg.JWTSecret == cfg.ServiceToken ||
 		strings.TrimSpace(cfg.JWTSecret) != cfg.JWTSecret || strings.TrimSpace(cfg.ServiceToken) != cfg.ServiceToken {
 		return nil, errors.New("configure distinct gateway ticket and service secrets of at least 32 bytes")
@@ -104,15 +135,31 @@ func New(cfg Config) (*Server, error) {
 		_ = s.Close()
 		return nil, err
 	}
+	if cfg.Cluster != nil {
+		var err error
+		if s.cluster, err = newCluster(*cfg.Cluster); err != nil {
+			_ = s.Close()
+			return nil, err
+		}
+	}
 	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" {
 		var err error
-		s.devices, err = device.New(device.Config{Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
+		var peers *device.ClusterConfig
+		if cfg.Cluster != nil {
+			if slices.Contains([]string{cfg.ServiceToken, cfg.AdminToken, cfg.JWTSecret, cfg.ReceiptToken}, cfg.Cluster.PeerToken) || cfg.AgentBridge != nil && cfg.Cluster.PeerToken == cfg.AgentBridge.Token {
+				_ = s.Close()
+				return nil, errors.New("dedicated peer identity required")
+			}
+			peers = &device.ClusterConfig{DB: s.cluster.db, Namespace: s.cluster.prefix, Peers: cfg.Cluster.Peers, InstanceID: cfg.Cluster.InstanceID, PeerToken: cfg.Cluster.PeerToken}
+		}
+		s.devices, err = device.New(device.Config{RouteVersion: cfg.DeviceRouteVersion, Cluster: peers, Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
 		if err != nil {
 			_ = s.Close()
 			return nil, err
 		}
 		s.devices.Register(s.mux)
 	}
+	s.startReaders()
 	s.wireAdmin()
 	if s.agentPeer == nil {
 		s.mux.HandleFunc("GET "+browserPath, s.acceptBrowser)
@@ -121,7 +168,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /internal/v1/revoke", s.revoke)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if s.ctx.Err() != nil {
+		if !s.ready() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -133,6 +180,13 @@ func New(cfg Config) (*Server, error) {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	release, ok := s.admit(r, w)
+	if !ok {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -149,10 +203,14 @@ func (s *Server) Close() error {
 	if s.devicePeer != nil {
 		s.devicePeer.Close()
 	}
+	var err error
 	if s.devices != nil {
-		return s.devices.Close()
+		err = s.devices.Close()
 	}
-	return nil
+	if s.cluster != nil {
+		err = errors.Join(err, s.cluster.db.Close())
+	}
+	return err
 }
 
 func (s *Server) accept(w http.ResponseWriter, r *http.Request, handler func(context.Context, *websocket.Conn)) {

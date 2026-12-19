@@ -46,7 +46,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	c, valid := h.verify(msg.Token, deviceAudience)
 	t := c.target()
-	if msg.Type != "auth" || msg.TokenType != "jwt" || !valid || q.Get("deviceId") != t.DeviceID ||
+	if q.Get("engine") != "" && q.Get("engine") != "go-v1" || msg.Type != "auth" || msg.TokenType != "jwt" || !valid || q.Get("deviceId") != t.DeviceID ||
 		q.Get("workspaceId") != t.WorkspaceID || t.WorkspaceID == "" && q.Get("userId") != t.UserID ||
 		t.WorkspaceID != "" && q.Get("userId") != "" {
 		_ = send(h.ctx, ws, map[string]string{"type": "auth_failed", "reason": "invalid device ticket"})
@@ -71,6 +71,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		switch m.Type {
 		case "heartbeat":
+			if !h.current(s, true) {
+				return
+			}
 			if send(s.ctx, ws, map[string]string{"type": "heartbeat_ack"}) != nil {
 				return
 			}
@@ -102,6 +105,9 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			if !req.Target.valid() || p.Type != "lookup" && !req.valid() {
 				return response{Error: "invalid_target"}
 			}
+			if p.Type != "lookup" && max(1, req.RouteVersion) != pool.Version() {
+				return response{Error: "stale_route"}
+			}
 			switch p.Type {
 			case "lookup", "dispatch", "cancel", "probe":
 			default:
@@ -119,6 +125,12 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			var out response
 			if err = stream.Call(ctx, p.Type, req, &out); err != nil {
 				return response{Error: "bridge_rejected"}
+			}
+			if p.Type == "lookup" {
+				if out.Info.Target != req.Target {
+					return response{Error: "invalid_device_target"}
+				}
+				out.Info.RouteVersion = pool.Version()
 			}
 			return out
 		})
@@ -147,7 +159,7 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 	_ = send(ctx, ws, call(ctx, p))
 }
 
-func (h *Hub) handle(ctx context.Context, p packet) response {
+func (h *Hub) local(ctx context.Context, p packet) response {
 	r := p.Request
 	if !r.Target.valid() {
 		return response{Error: "invalid_target"}
@@ -156,7 +168,7 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 	current := h.online[r.Target]
 	h.mu.Unlock()
 	if p.Type == "lookup" {
-		if current == nil {
+		if current == nil || !h.current(current, false) {
 			return response{Info: Info{Target: r.Target}}
 		}
 		return response{Info: current.Info}
@@ -164,15 +176,21 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 	if !r.valid() {
 		return response{Error: "invalid_dispatch"}
 	}
+	if max(1, r.RouteVersion) != h.cfg.RouteVersion {
+		return response{Error: "stale_route"}
+	}
 	switch p.Type {
 	case "dispatch":
+		if h.draining.Load() {
+			return response{Error: "draining"}
+		}
 		return h.dispatch(ctx, current, r)
 	case "probe", "cancel":
 		rec, err := h.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
 		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch {
 			return response{Error: "unknown_dispatch"}
 		}
-		if p.Type == "cancel" && current != nil && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
+		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
 			// Cancellation is best effort. Only an executor receipt may
 			// establish whether a process actually stopped.
 			if current.socket != nil {
@@ -195,7 +213,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	if s == nil {
 		return response{Result: Result{Status: "offline"}}
 	}
-	if s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
+	if !h.current(s, false) || s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
 		return response{Error: "stale_session"}
 	}
 	h.mu.Lock()
@@ -226,8 +244,18 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	if ctx.Err() != nil || s.ctx.Err() != nil {
 		return response{Result: rec.Outcome}
 	}
+	release, ok := h.fence(ctx, s)
+	if !ok {
+		return response{Result: rec.Outcome}
+	}
+	remaining = time.Until(time.UnixMilli(r.DeadlineMS))
+	if remaining <= 0 || ctx.Err() != nil || s.ctx.Err() != nil {
+		release()
+		return response{Result: rec.Outcome}
+	}
 	h.dispatches.Add(1)
 	if s.socket == nil {
+		defer release()
 		if h.offer(s, r, "offer") {
 			return response{Result: Result{Status: "pending"}}
 		}
@@ -241,7 +269,9 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		"timeout":    max(1, remaining.Milliseconds()),
 		"toolCall":   map[string]any{"apiName": r.ToolName, "identifier": r.Identifier, "arguments": string(r.Arguments), "type": "tool"},
 	}
-	if send(s.ctx, s.socket, call) != nil {
+	writeErr := send(s.ctx, s.socket, call)
+	release()
+	if writeErr != nil {
 		return response{Result: rec.Outcome}
 	}
 	timeout := time.NewTimer(min(remaining, callTimeout))

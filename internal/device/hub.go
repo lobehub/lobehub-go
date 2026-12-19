@@ -30,13 +30,18 @@ const (
 )
 
 type Config struct {
+	RouteVersion                                            uint64
+	Cluster                                                 *ClusterConfig
 	Journal, HostURL, JWTSecret, ServiceToken, ReceiptToken string
 	AllowedOrigins                                          []string
 }
 
-type Stats struct{ Devices, Terminals, Dispatches, Receipts uint64 }
+type Stats struct{ Devices, Terminals, Dispatches, Receipts, Pending uint64 }
 
 type Hub struct {
+	draining             atomic.Bool
+	replicas             *replicas
+	routes               map[string]*session
 	cfg                  Config
 	db                   *bolt.DB
 	http                 *http.Client
@@ -87,6 +92,12 @@ func (h *Hub) verify(token, aud string) (claims, bool) {
 }
 
 func New(cfg Config) (*Hub, error) {
+	if cfg.RouteVersion == 0 {
+		cfg.RouteVersion = 1
+	}
+	if cfg.RouteVersion > 1<<53-1 {
+		return nil, errors.New("invalid device route version")
+	}
 	u, err := url.Parse(cfg.HostURL)
 	if cfg.Journal == "" || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("device journal and host base URL required")
@@ -97,13 +108,18 @@ func New(cfg Config) (*Hub, error) {
 			return nil, errors.New("configure distinct gateway, device receipt and JWT secrets of at least 32 bytes")
 		}
 	}
+	peers, err := newReplicas(cfg.Cluster)
+	if err != nil {
+		return nil, err
+	}
 	db, err := open(cfg.Journal)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, db: db, ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
+	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
 		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[string]chan Result), terminals: make(map[string]*terminal)}
+	h.startRoutes()
 	h.wg.Go(h.reap)
 	return h, nil
 }
@@ -119,6 +135,9 @@ func (h *Hub) Register(m *http.ServeMux) {
 		"POST /loop/v1/devices/{id}/receipt":   h.nativeReceipt,
 		"POST /api/exec/open":                  h.openTerminal,
 		"GET /loop/v1/terminals/{id}":          h.attachTerminal,
+	}
+	if h.replicas != nil {
+		routes["POST "+peerPath] = h.peer
 	}
 	for route, handler := range routes {
 		m.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +155,14 @@ func (h *Hub) Register(m *http.ServeMux) {
 				http.Error(w, "forbidden", 403)
 				return
 			}
+			if r.URL.Path == peerPath {
+				handler(w, r)
+				return
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxWire)
+			if h.forward(w, r) {
+				return
+			}
 			if r.Method == "POST" {
 				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(handshakeTimeout))
 			}
@@ -145,19 +171,24 @@ func (h *Hub) Register(m *http.ServeMux) {
 	}
 }
 
+func (h *Hub) Drain() { h.draining.Store(true) }
+
 func (h *Hub) Close() error {
 	h.mu.Lock()
 	h.cancel()
 	h.mu.Unlock()
 	h.wg.Wait()
 	h.http.CloseIdleConnections()
+	if h.replicas != nil {
+		h.replicas.transport.CloseIdleConnections()
+	}
 	return h.db.Close()
 }
 
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return Stats{uint64(len(h.online)), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load()}
+	return Stats{uint64(len(h.online)), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load(), uint64(len(h.pending))}
 }
 
 func (h *Hub) Devices() []Info {
@@ -177,22 +208,35 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 		return nil, errors.New("oversize capabilities")
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	old := h.online[t]
-	if h.ctx.Err() != nil || old == nil && len(h.online) >= maxSessions {
+	full := h.online[t] == nil && len(h.online) >= maxSessions
+	h.mu.Unlock()
+	if full || h.ctx.Err() != nil || h.draining.Load() {
 		return nil, errors.New("session limit")
 	}
-	var epoch uint64
-	if err := h.db.Update(func(tx *bolt.Tx) error {
-		n, err := tx.Bucket(sessions).NextSequence()
-		epoch = n
-		return err
-	}); err != nil {
-		return nil, err
+	res, err := h.journal(peerRequest{Method: "epoch", Packet: packet{Request: Request{Target: t}}})
+	if err != nil || res.Epoch == 0 || res.Epoch > 1<<53-1 {
+		return nil, errRouting
 	}
+	epoch := res.Epoch
 	ctx, cancel := context.WithCancel(h.ctx)
-	s := &session{Info: Info{Target: t, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
+	s := &session{Info: Info{Target: t, Online: true, RouteVersion: h.cfg.RouteVersion, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
+	if h.replicas != nil {
+		if err := h.replicas.take(s); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old := h.online[t]
+	if h.ctx.Err() != nil || old != nil && old.SessionEpoch >= epoch || old == nil && len(h.online) >= maxSessions {
+		cancel()
+		if h.replicas != nil {
+			h.replicas.discard(h.replicas.routeKey(t), h.replicas.location(s))
+		}
+		return nil, errRouting
+	}
 	if old != nil {
 		h.remove(old)
 		if old.socket != nil {
@@ -201,6 +245,9 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 		}
 	}
 	h.online[t] = s
+	if h.replicas != nil {
+		h.routes[routeID(t)] = s
+	}
 	if ws == nil {
 		h.native[s.id] = s
 		s.signal = make(chan struct{}, 1)
@@ -211,6 +258,13 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 func (h *Hub) remove(s *session) {
 	if h.online[s.Target] != s {
 		return
+	}
+	if c := h.replicas; c != nil {
+		delete(h.routes, routeID(s.Target))
+		c.discard(c.routeKey(s.Target), c.location(s))
+		if s.socket == nil {
+			c.discard(c.alias("session", s.id), c.cfg.InstanceID)
+		}
 	}
 	delete(h.online, s.Target)
 	delete(h.native, s.id)
