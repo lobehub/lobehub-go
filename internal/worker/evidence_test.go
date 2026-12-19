@@ -71,13 +71,59 @@ func TestEvidenceSuffixes(t *testing.T) {
 		msgs = append(msgs, run.Response)
 	}
 	t.Logf("diagnostic bytes for 815 suffixes: %d, mean %.1f", total, float64(total)/815)
-	// Reacquisition starts a full projection, without reading trace data.
+	// A pre-cursor adapter starts a full projection on reacquisition.
 	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
 	}
 	cold := reopenLocal(t, tr)
 	if cold.j.TraceSeq != 816 || cold.traceCount != 0 || cold.traceList != "" || cold.tracePool != nil {
 		t.Fatal("diagnostics leaked into execution checkpoint")
+	}
+}
+
+func TestRestoreEvidenceCursorAfterTool(t *testing.T) {
+	tr := localJournal(t)
+	tr.input.Plan.TracePolicy = "full"
+	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "first", Messages: tr.input.Messages}
+	run := &v1.RunRecord{RunNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant", Content: "next"}}
+	cursor := &v1.ProjectionCursor{RequestDigest: "first", Count: 1, ProjectionDigest: strings.Repeat("a", 64)}
+	tr.traceModel(req, run, &v1.RequestEvidence{Digest: "first", RequestJson: `{"messages":[{"role":"user","content":"one"}]}`, ProjectionCursor: cursor})
+	tr.state.Runs = append(tr.state.Runs, run)
+	tr.traceTool(&v1.Action{Proposal: &v1.Proposal{Call: &v1.ToolCall{Name: "tool"}, ActionId: "action", RunNo: 1}}, &v1.ModelMessage{Role: "tool", Content: "result"})
+	if err := tr.checkpoint(running); err != nil {
+		t.Fatal(err)
+	}
+	cold := reopenLocal(t, tr)
+	if cold.tracePool != nil || cold.traceList != "list-1" || cold.j.TraceSeq != 2 || cold.state.EvidenceSeq != 1 {
+		t.Fatal("wrong restored evidence head")
+	}
+	next := &v1.StreamModelRequest{Plan: cold.input.Plan, PlanDigest: "second", Messages: cold.history()}
+	sent := cold.compactRequest(next)
+	if !sent.AcceptEvidenceDelta || !proto.Equal(sent.EvidenceBase, cursor) || len(sent.Messages) != 2 || sent.BaseDigest != "" {
+		t.Fatal("handoff must send the full business input and separate cursor")
+	}
+	e := &v1.RequestEvidence{Digest: "second", RequestJson: `{"messages":[{"role":"assistant","content":"next"}]}`, RetainedMessages: 1, MessageBaseDigest: "first"}
+	cold.traceModel(next, &v1.RunRecord{RunNo: 2, Response: &v1.ModelMessage{}}, e)
+	if cold.j.TraceIncomplete || cold.state.EvidenceBase != nil || cold.traceList != "list-3" ||
+		len(cold.j.traceRecords) != 1 || !bytes.Contains(cold.j.traceRecords[0].data, []byte(`"base":"list-1"`)) {
+		t.Fatal("wrong base across intervening tool or unconfirmed cursor reused")
+	}
+}
+
+func TestForgetInvalidProjectionCursor(t *testing.T) {
+	tr := localJournal(t)
+	tr.input.Plan.TracePolicy = "full"
+	tr.j.TraceSeq = 2
+	for _, seq := range []uint64{0, 1, 3} {
+		tr.state.EvidenceBase = &v1.ProjectionCursor{RequestDigest: "req", Count: 1, ProjectionDigest: strings.Repeat("1", 64)}
+		tr.state.EvidenceSeq = seq
+		if seq == 1 {
+			tr.state.EvidenceBase.ProjectionDigest = strings.Repeat("z", 64)
+		}
+		tr.restoreProjection()
+		if tr.state.EvidenceBase != nil || tr.state.EvidenceSeq != 0 || tr.traceList != "" || tr.j.TraceIncomplete {
+			t.Fatal("invalid hint affected execution", seq)
+		}
 	}
 }
 

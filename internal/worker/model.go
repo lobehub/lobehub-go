@@ -217,6 +217,13 @@ func (t *turn) streamFrames(ctx context.Context, input *v1.StreamModelRequest) <
 // Prefix hits only reduce transport. The full request digest and all
 // authorization checks are identical, including after a cold-adapter miss.
 func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest {
+	// Keep the evidence cursor on the full request as well. A cold adapter
+	// (or cache miss retry) always receives every message, and may return a
+	// trace suffix only after checking the current sanitized projection.
+	if c := t.state.GetEvidenceBase(); c != nil && req.Plan.GetTracePolicy() == "full" &&
+		!t.j.TraceIncomplete && t.traceDigest == c.RequestDigest && t.traceCount == int(c.Count) {
+		req.EvidenceBase, req.AcceptEvidenceDelta = c, true
+	}
 	if t.prefixDigest == "" || len(t.prefix) == 0 {
 		return req
 	}
@@ -234,9 +241,8 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	out.RunNo, out.RequestKey, out.PlanDigest = req.RunNo, req.RequestKey, req.PlanDigest
 	out.Messages, out.Plan = req.Messages[n:], req.Plan
 	out.BaseDigest, out.RetainPrefix = t.prefixDigest, uint32(n)
-	// The adapter must opt back in on each request. A cold handoff,
-	// missing capture or replaced input renders the entire projection.
-	out.AcceptEvidenceDelta = n == len(t.prefix) && req.Plan.TracePolicy == "full" &&
+	out.EvidenceBase = req.EvidenceBase
+	out.AcceptEvidenceDelta = req.AcceptEvidenceDelta || n == len(t.prefix) && req.Plan.TracePolicy == "full" &&
 		t.traceDigest == t.prefixDigest && t.traceCount > 0 && !t.j.TraceIncomplete
 	return out
 }

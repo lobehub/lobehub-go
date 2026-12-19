@@ -212,6 +212,7 @@ func (t *turn) restore() error {
 		t.state.NextIntent = "actions"
 	}
 	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
+	t.restoreProjection()
 	j.PublicSeq = t.state.PublicViewSeq
 	t.contextJSON = t.state.ContextJson
 	t.actionIndex = map[string]int{}

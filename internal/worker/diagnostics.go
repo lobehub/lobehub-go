@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -67,15 +68,45 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 		t.j.TraceIncomplete = true
 	}
 	t.capture(step, fields, loop)
+	if d := t.state; d != nil {
+		d.EvidenceBase, d.EvidenceSeq = nil, 0
+		cursor := e.GetProjectionCursor()
+		if !t.j.TraceIncomplete && validProjection(cursor) &&
+			cursor.RequestDigest == t.traceDigest && int(cursor.Count) == t.traceCount {
+			d.EvidenceBase, d.EvidenceSeq = cursor, t.j.TraceSeq
+		}
+	}
 	if t.j.TraceIncomplete {
 		t.traceDigest, t.traceList, t.traceCount, t.tracePool = "", "", 0, nil
 	}
 }
 
+func validProjection(c *v1.ProjectionCursor) bool {
+	if c.GetCount() == 0 || c.RequestDigest == "" || len(c.RequestDigest) > 256 || len(c.ProjectionDigest) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(c.ProjectionDigest)
+	return err == nil
+}
+
+// A tool step can follow the last model list. Preserve its own sequence
+// rather than attaching a new list to the last tool's trace number.
+func (t *turn) restoreProjection() {
+	d := t.state
+	t.traceList, t.traceDigest, t.traceCount, t.tracePool = "", "", 0, nil
+	if t.input.Plan.TracePolicy != "full" || t.j.TraceIncomplete ||
+		d.EvidenceSeq == 0 || d.EvidenceSeq > t.j.TraceSeq || !validProjection(d.EvidenceBase) {
+		d.EvidenceBase, d.EvidenceSeq = nil, 0
+		return
+	}
+	t.traceList = fmt.Sprintf("list-%d", d.EvidenceSeq)
+	t.traceDigest, t.traceCount = d.EvidenceBase.RequestDigest, int(d.EvidenceBase.Count)
+}
+
 // A received suffix references a specific successful adapter projection,
 // including the preceding system message. Only the latest list ID, count and
-// digest are needed to extend it. After handoff a full list starts a new chain
-// without consulting historical diagnostics.
+// digest are needed to extend it. The adapter verifies a restored prefix
+// against the current request without consulting historical diagnostics.
 func (t *turn) contextEvidence(req *v1.StreamModelRequest, e *v1.RequestEvidence) (map[string]any, bool) {
 	var payload map[string]json.RawMessage
 	var messages []json.RawMessage
