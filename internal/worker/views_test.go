@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"google.golang.org/protobuf/proto"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,39 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
 )
+
+func TestVisitorCapabilityAndSnapshot(t *testing.T) {
+	s := &Service{}
+	j := &job{Generation: 1, Operation: "shared", User: "owner", Revision: 7, Epoch: 1}
+	input := &v1.AcquireResponse{Plan: &v1.Plan{Generation: 1, Route: &v1.Route{Model: "m", Provider: "p"}, Budget: &v1.Budget{}, Versions: &v1.Versions{}}, AcceptedSeq: 1, ViewScope: "visitor", ViewerUserId: proto.String("viewer")}
+	active := turn{Service: s, j: j, input: input}
+	if active.restore() == nil {
+		t.Fatal("visitor without capability")
+	}
+	input.Plan.Features = []string{"visitor.v1"}
+	input.ViewScope = ""
+	if active.restore() == nil {
+		t.Fatal("visitor capability downgraded to owner")
+	}
+	input.ViewScope = "visitor"
+	if err := active.restore(); err != nil {
+		t.Fatal(err)
+	}
+	view := s.newView(j)
+	view.text("private attempt", "private answer")
+	view.action(t.Context(), nil, j, &v1.Action{Proposal: &v1.Proposal{ActionId: "tool", Call: &v1.ToolCall{Id: "private"}}})
+	view.status(t.Context(), nil, j, "running")
+	for _, entry := range []struct {
+		user, scope string
+		allowed     bool
+	}{{"viewer", "visitor", true}, {"other", "visitor", false}, {"owner", "owner", false}, {"viewer", "workspace", false}} {
+		q := &v1.SnapshotRequest{OperationId: j.Operation, UserId: entry.user, Scope: entry.scope, Generation: 1, Epoch: 1, HistoryRev: 7}
+		res, err := s.GetSnapshot(t.Context(), request(q, ""))
+		if err != nil || res.Msg.Invalidated == entry.allowed || res.Msg.Text != "" || res.Msg.AttemptId != "" || len(res.Msg.Actions) != 0 || entry.allowed && res.Msg.ViewSeq != 1 {
+			t.Fatalf("invalid restricted snapshot %v: %v", res, err)
+		}
+	}
+}
 
 func TestLiveViewRequiresMatchingScopeRevisionAndEpoch(t *testing.T) {
 	_, cfg, _ := fixture(t)

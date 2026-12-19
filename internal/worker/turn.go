@@ -145,6 +145,9 @@ func (t *turn) restore() error {
 	}
 	j.Workspace, j.Assistant, j.Source = in.GetWorkspaceId(), in.AssistantMessageId, in.UserMessageId
 	j.Viewer, j.Scope = in.GetViewerUserId(), in.ViewScope
+	if (j.Scope == "visitor") != slices.Contains(plan.Features, "visitor.v1") {
+		return invalid("visitor requires negotiated restricted delivery")
+	}
 	switch j.Scope {
 	case "visitor":
 		if j.Viewer == "" {
@@ -229,6 +232,9 @@ func (t *turn) sync(ctx context.Context) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
 	}
 	if res.Plan != nil {
+		if (j.Scope == "visitor") != slices.Contains(res.Plan.Features, "visitor.v1") {
+			return invalid("view scope cannot change during execution")
+		}
 		if res.Plan.Generation != j.Generation || res.Plan.Route == nil || res.Plan.Versions == nil || res.Plan.Budget == nil {
 			return invalid("invalid replacement plan")
 		}
