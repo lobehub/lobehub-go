@@ -142,6 +142,10 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 		switch t.state.NextIntent {
 		case "model":
+			if t.actionChange {
+				t.state.NextIntent = "actions"
+				continue
+			}
 			if reason := loop.Limit(b, t.state, time.Now().UnixMilli()); reason != "" {
 				t.state.NextIntent = reason
 				continue

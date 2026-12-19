@@ -6,17 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lobehub/lobehub-go/internal/loop"
-	"google.golang.org/protobuf/proto"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/device"
+	"github.com/lobehub/lobehub-go/internal/loop"
 )
 
 func (t *turn) definition(name string) *v1.ToolDefinition {
@@ -188,7 +188,7 @@ func (t *turn) collect(run *v1.RunRecord) error {
 	for _, a := range actions {
 		p := a.Proposal
 		byID[p.ActionId] = a
-		if a.Status == "claimed" || a.Status == "approved" || a.Status == "pending" && a.WaitInTurn {
+		if (a.Status == "claimed" && !loop.BackgroundChild(a)) || a.Status == "approved" || a.Status == "pending" && a.WaitInTurn {
 			wait = append(wait, p.ActionId)
 			if until == 0 || p.DeadlineMs < until {
 				until = p.DeadlineMs
@@ -202,6 +202,15 @@ func (t *turn) collect(run *v1.RunRecord) error {
 	var group []*v1.Action
 	reported := map[string]bool{}
 	if run != nil && len(run.ActionIds) > 0 {
+		// A receipt can arrive between collecting the first tool response
+		// and dispatching the next model. Preserve that response and append
+		// an update, never a second result for the same provider tool ID.
+		answered := map[string]bool{}
+		for _, m := range d.Pending {
+			if m.Role == "tool" && m.ParentId == run.AttemptId {
+				answered[m.ToolCallId] = true
+			}
+		}
 		if len(run.ActionIds) != len(run.Response.GetToolCalls()) {
 			return invalid("invalid group recovery")
 		}
@@ -211,6 +220,9 @@ func (t *turn) collect(run *v1.RunRecord) error {
 				return invalid("missing action")
 			}
 			call := run.Response.ToolCalls[i]
+			if answered[call.Id] {
+				continue
+			}
 			p := a.Proposal
 			msgID := fmt.Sprintf("%s/%d", id, a.Version)
 			if p.AttemptId != run.AttemptId || p.Call.Id != call.Id {
@@ -221,7 +233,7 @@ func (t *turn) collect(run *v1.RunRecord) error {
 			m := &v1.ModelMessage{Role: "tool", Id: msgID, ParentId: run.AttemptId, ToolCallId: call.Id, Name: call.Name, Content: actionContent(a)}
 			inputs = append(inputs, m)
 			group = append(group, a)
-			if reported[id] {
+			if p.AttemptId == run.AttemptId && p.Call.Id == call.Id {
 				t.traceTool(a, m)
 			}
 		}
@@ -236,7 +248,13 @@ func (t *turn) collect(run *v1.RunRecord) error {
 		inputs = append(inputs, m)
 		t.traceTool(a, m)
 	}
-	d.Pending = append(inputs, d.Pending...)
+	// Preserve provider tool adjacency. A late update is always after the
+	// matching result, even if the next request has not started streaming.
+	if len(group) == 0 {
+		d.Pending = append(d.Pending, inputs...)
+	} else {
+		d.Pending = append(inputs, d.Pending...)
+	}
 	t.observeMessages(inputs)
 	d.NextIntent = "model"
 	if len(group) > 0 {
@@ -275,6 +293,10 @@ func (t *turn) observeMessages(inputs []*v1.ModelMessage) {
 func actionContent(a *v1.Action) string {
 	if a.Receipt != nil && json.Valid([]byte(a.Receipt.ResultJson)) {
 		return a.Receipt.ResultJson
+	}
+	if loop.BackgroundChild(a) {
+		raw, _ := json.Marshal(map[string]any{"state": "running", "actionId": a.Proposal.ActionId})
+		return string(raw)
 	}
 	status := a.Status
 	if status == "pending" {

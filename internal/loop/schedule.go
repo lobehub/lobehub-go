@@ -120,6 +120,12 @@ func Validate(calls []*v1.ToolCall, defs map[string]*v1.ToolDefinition) ([]strin
 
 func pair(a *v1.Action, id string) [2]string { return [2]string{a.Proposal.AttemptId, id} }
 
+// Only a host-accepted background child may continue after the parent
+// resumes. Its completion can still satisfy dependencies in this group.
+func BackgroundChild(a *v1.Action) bool {
+	return a.Executor == "child" && a.Status == "claimed" && !a.WaitInTurn
+}
+
 // Batch selects safe reads together in declaration order. A write is
 // exclusive unless a future manifest can prove resources are disjoint.
 // A device may have only one active RPC in this turn at a time.
@@ -139,7 +145,7 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 			return nil, ErrCalls
 		}
 		byCall[key] = a
-		if a.Status != "claimed" {
+		if a.Status != "claimed" || BackgroundChild(a) {
 			continue
 		}
 		active++
