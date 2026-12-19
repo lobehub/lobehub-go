@@ -24,7 +24,7 @@ import (
 
 // Optional real-peer integration. The fixtures contain local DO bindings and
 // migrations only. Do not inherit deployment configuration, secrets or routes.
-func startPeer(t *testing.T, root, role, jwks string) *bridge.Config {
+func startPeer(t *testing.T, root, role, jwks, ticketSecret string) *bridge.Config {
 	t.Helper()
 	dir := filepath.Join(root, role+"-gateway")
 	cfg, err := os.ReadFile(filepath.Join(dir, "test", "loop-fixture.json"))
@@ -45,6 +45,7 @@ func startPeer(t *testing.T, root, role, jwks string) *bridge.Config {
 		"LOOP_" + strings.ToUpper(role) + "_BRIDGE_TOKEN": token,
 		"SERVICE_TOKEN": rand.Text() + rand.Text(), "ADMIN_TOKEN": rand.Text() + rand.Text(),
 		"LOOP_DEVICE_RECEIPT_TOKEN": rand.Text() + rand.Text(),
+		"LOOP_GATEWAY_JWT_SECRET":   ticketSecret,
 		"LOOP_DEVICE_RECEIPT_URL":   "https://127.0.0.1:1/api/agent/device-tool-completion",
 		"LOBE_API_BASE_URL":         "http://127.0.0.1:1", "JWKS_PUBLIC_KEY": jwks,
 	}
@@ -133,9 +134,10 @@ func TestLocalGatewayPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent := startPeer(t, root, "agent", keys)
-	dev := startPeer(t, root, "device", keys)
-	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: rand.Text() + rand.Text(), AgentBridge: agent, DeviceBridge: dev}
+	ticketSecret := rand.Text() + rand.Text()
+	agent := startPeer(t, root, "agent", keys, ticketSecret)
+	dev := startPeer(t, root, "device", keys, ticketSecret)
+	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: ticketSecret, AgentBridge: agent, DeviceBridge: dev}
 	gw, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -153,14 +155,51 @@ func TestLocalGatewayPeers(t *testing.T) {
 		t.Cleanup(func() { ws.CloseNow() })
 		return ws
 	}
-	browser := dial(agent.URL + "/v2/ws?clientId=test&token=" + token)
+	sign := func(scope, operationID, subject string) string {
+		t.Helper()
+		auth := jwt.MapClaims{"aud": ticketAudience, "iss": ticketIssuer, "sub": subject, "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix()}
+		if scope != "" {
+			auth["scope"] = scope
+			auth["operationId"] = operationID
+		}
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth).SignedString([]byte(ticketSecret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	browser := dial(agent.URL + "/v2/ws?clientId=test&token=" + sign("", "", "alice"))
 	read(t, browser, "ready")
-	executor := dial(dev.URL + "/ws?deviceId=laptop&userId=alice&platform=test")
-	write(t, executor, map[string]string{"type": "auth", "token": token, "tokenType": "jwt"})
-	read(t, executor, "auth_success")
+	legacy := dial(dev.URL + "/ws?deviceId=laptop&userId=alice&platform=test")
+	write(t, legacy, map[string]string{"type": "auth", "token": token, "tokenType": "jwt"})
+	read(t, legacy, "auth_success")
 	if gw.stats()["bridges"] != 0 {
 		t.Fatal("online users opened a bridge")
 	}
+	client := device.Client{BaseURL: ts.URL, ServiceToken: cfg.ServiceToken}
+	target := device.Target{UserID: "alice", DeviceID: "laptop"}
+	if info, e := client.Lookup(ctx, target); e != nil || info.Online {
+		t.Fatal("legacy authentication must not authorize loop tools", e)
+	}
+	deviceTicket := func(kind string) string {
+		t.Helper()
+		claims := jwt.MapClaims{"aud": ticketIssuer + ":" + kind, "iss": ticketIssuer, "sub": "alice", "deviceId": "laptop",
+			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix()}
+		if kind == "terminal" {
+			claims["terminalId"] = "shell"
+			claims["access"] = "write"
+		}
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(ticketSecret))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	executor := dial(dev.URL + "/ws?engine=go-v1&deviceId=laptop&userId=alice&platform=test")
+	write(t, executor, map[string]string{"type": "auth", "token": deviceTicket("device"), "tokenType": "jwt"})
+	read(t, executor, "auth_success")
+	write(t, executor, map[string]string{"type": "heartbeat"})
+	read(t, executor, "heartbeat_ack")
 
 	init := Init{OperationID: "op_go_peer", StreamID: "s1", Epoch: 1, UserID: "alice", AgentID: "agent", TopicID: "topic", RouteVersion: 1}
 	p, err := Open(ctx, ts.URL, cfg.ServiceToken, init)
@@ -173,6 +212,14 @@ func TestLocalGatewayPeers(t *testing.T) {
 	}
 	publish(t, p, "delta", payload("stream_chunk"))
 	publish(t, p, "delta", payload("stream_chunk"))
+	publish(t, p, "history", json.RawMessage(`{"operationId":"op_go_peer","type":"loop_view","data":{"scope":"workspace","turn":"op_go_peer","generation":1,"epoch":1,"viewSeq":1,"eventId":"history","baseRev":2,"entity":"private","entityVersion":1,"kind":"history.committed","payload":{"historyRev":3,"args":"private"}}}`))
+	member := dial(agent.URL + "/v2/ws?clientId=member&token=" + sign("workspace", init.OperationID, "reader"))
+	read(t, member, "ready")
+	write(t, member, request{Type: "subscribe", OperationID: init.OperationID})
+	projected := string(encode(read(t, member, "agent_event")))
+	if strings.Contains(projected, "private") || !strings.Contains(projected, "historyRev") {
+		t.Fatalf("invalid workspace projection: %s", projected)
+	}
 	if err = p.End(ctx, "terminal", payload("agent_runtime_end")); err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +247,6 @@ func TestLocalGatewayPeers(t *testing.T) {
 	if events != 2 {
 		t.Fatalf("unexpected agent events %d", events)
 	}
-	client := device.Client{BaseURL: ts.URL, ServiceToken: cfg.ServiceToken}
-	target := device.Target{UserID: "alice", DeviceID: "laptop"}
 	info, err := client.Lookup(ctx, target)
 	if err != nil || !info.Online {
 		t.Fatal(info, err)
@@ -226,5 +271,43 @@ func TestLocalGatewayPeers(t *testing.T) {
 	}
 	if got, e := client.Probe(ctx, r); e != nil || got.Status != "completed" {
 		t.Fatal(got, e)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http"+strings.TrimPrefix(dev.URL, "ws")+"/api/exec/open", strings.NewReader(`{"deviceId":"laptop"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+deviceTicket("terminal"))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var opened struct{ SessionID, SessionToken, ClientToken, RelayPath string }
+	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&opened) != nil || opened.SessionID != "shell" || opened.RelayPath != "/loop/v1/terminals/shell" {
+		t.Fatalf("terminal session failed, status %d", res.StatusCode)
+	}
+	command := read(t, executor, "exec_session_open")
+	if opened.SessionToken == "" || command["sessionToken"] != opened.SessionToken {
+		t.Fatal("terminal handshake mismatch")
+	}
+	attach := func(role, token string) *websocket.Conn {
+		t.Helper()
+		ws, _, err := websocket.Dial(ctx, dev.URL+opened.RelayPath+"?role="+role, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		return ws
+	}
+	host := attach("device", command["deviceToken"].(string))
+	shell := attach("client", opened.ClientToken)
+	for _, pair := range [][2]*websocket.Conn{{shell, host}, {host, shell}} {
+		if err := pair[0].Write(ctx, websocket.MessageBinary, []byte{42}); err != nil {
+			t.Fatal(err)
+		}
+		if kind, data, e := pair[1].Read(ctx); e != nil || kind != websocket.MessageBinary || len(data) != 1 || data[0] != 42 {
+			t.Fatal("unexpected terminal payload", e)
+		}
 	}
 }
