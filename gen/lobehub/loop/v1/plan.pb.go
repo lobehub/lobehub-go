@@ -854,6 +854,68 @@ func (x *Plan) GetThreadId() string {
 	return ""
 }
 
+// An opaque content address of an ordered, sanitized adapter projection.
+// It is a trace hint, never a source of model input or authorization.
+type ProjectionCursor struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	RequestDigest    string                 `protobuf:"bytes,1,opt,name=request_digest,json=requestDigest,proto3" json:"request_digest,omitempty"`
+	Count            uint32                 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	ProjectionDigest string                 `protobuf:"bytes,3,opt,name=projection_digest,json=projectionDigest,proto3" json:"projection_digest,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ProjectionCursor) Reset() {
+	*x = ProjectionCursor{}
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectionCursor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectionCursor) ProtoMessage() {}
+
+func (x *ProjectionCursor) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectionCursor.ProtoReflect.Descriptor instead.
+func (*ProjectionCursor) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ProjectionCursor) GetRequestDigest() string {
+	if x != nil {
+		return x.RequestDigest
+	}
+	return ""
+}
+
+func (x *ProjectionCursor) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ProjectionCursor) GetProjectionDigest() string {
+	if x != nil {
+		return x.ProjectionDigest
+	}
+	return ""
+}
+
 type RequestEvidence struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Digest         string                 `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
@@ -870,15 +932,16 @@ type RequestEvidence struct {
 	// When set, request_json.messages and mapping_json.roles contain only
 	// the suffix. The retained count includes a system message, if present.
 	// All other input parameters are complete. No digest means a full list.
-	MessageBaseDigest string `protobuf:"bytes,11,opt,name=message_base_digest,json=messageBaseDigest,proto3" json:"message_base_digest,omitempty"`
-	RetainedMessages  uint32 `protobuf:"varint,12,opt,name=retained_messages,json=retainedMessages,proto3" json:"retained_messages,omitempty"`
+	MessageBaseDigest string            `protobuf:"bytes,11,opt,name=message_base_digest,json=messageBaseDigest,proto3" json:"message_base_digest,omitempty"`
+	RetainedMessages  uint32            `protobuf:"varint,12,opt,name=retained_messages,json=retainedMessages,proto3" json:"retained_messages,omitempty"`
+	ProjectionCursor  *ProjectionCursor `protobuf:"bytes,13,opt,name=projection_cursor,json=projectionCursor,proto3" json:"projection_cursor,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RequestEvidence) Reset() {
 	*x = RequestEvidence{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -890,7 +953,7 @@ func (x *RequestEvidence) String() string {
 func (*RequestEvidence) ProtoMessage() {}
 
 func (x *RequestEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -903,7 +966,7 @@ func (x *RequestEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEvidence.ProtoReflect.Descriptor instead.
 func (*RequestEvidence) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{7}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RequestEvidence) GetDigest() string {
@@ -986,6 +1049,237 @@ func (x *RequestEvidence) GetMessageBaseDigest() string {
 func (x *RequestEvidence) GetRetainedMessages() uint32 {
 	if x != nil {
 		return x.RetainedMessages
+	}
+	return 0
+}
+
+func (x *RequestEvidence) GetProjectionCursor() *ProjectionCursor {
+	if x != nil {
+		return x.ProjectionCursor
+	}
+	return nil
+}
+
+type ContextSection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Tokens        uint64                 `protobuf:"varint,3,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	Estimated     bool                   `protobuf:"varint,4,opt,name=estimated,proto3" json:"estimated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContextSection) Reset() {
+	*x = ContextSection{}
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextSection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextSection) ProtoMessage() {}
+
+func (x *ContextSection) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextSection.ProtoReflect.Descriptor instead.
+func (*ContextSection) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ContextSection) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ContextSection) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ContextSection) GetTokens() uint64 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *ContextSection) GetEstimated() bool {
+	if x != nil {
+		return x.Estimated
+	}
+	return false
+}
+
+type ContextEstimate struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OperationId    string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	HistoryRev     uint64                 `protobuf:"varint,2,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
+	Generation     uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	Model          string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Provider       string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
+	Window         uint64                 `protobuf:"varint,6,opt,name=window,proto3" json:"window,omitempty"`
+	Reserved       uint64                 `protobuf:"varint,7,opt,name=reserved,proto3" json:"reserved,omitempty"`
+	Input          uint64                 `protobuf:"varint,8,opt,name=input,proto3" json:"input,omitempty"`
+	Budget         uint64                 `protobuf:"varint,9,opt,name=budget,proto3" json:"budget,omitempty"`
+	Media          uint64                 `protobuf:"varint,10,opt,name=media,proto3" json:"media,omitempty"`
+	Unknown        []string               `protobuf:"bytes,11,rep,name=unknown,proto3" json:"unknown,omitempty"`
+	Sections       []*ContextSection      `protobuf:"bytes,12,rep,name=sections,proto3" json:"sections,omitempty"`
+	Estimator      string                 `protobuf:"bytes,13,opt,name=estimator,proto3" json:"estimator,omitempty"`
+	Compression    string                 `protobuf:"bytes,14,opt,name=compression,proto3" json:"compression,omitempty"`
+	PendingActions uint32                 `protobuf:"varint,15,opt,name=pending_actions,json=pendingActions,proto3" json:"pending_actions,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ContextEstimate) Reset() {
+	*x = ContextEstimate{}
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextEstimate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextEstimate) ProtoMessage() {}
+
+func (x *ContextEstimate) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextEstimate.ProtoReflect.Descriptor instead.
+func (*ContextEstimate) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ContextEstimate) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetHistoryRev() uint64 {
+	if x != nil {
+		return x.HistoryRev
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetWindow() uint64 {
+	if x != nil {
+		return x.Window
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetReserved() uint64 {
+	if x != nil {
+		return x.Reserved
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetInput() uint64 {
+	if x != nil {
+		return x.Input
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetBudget() uint64 {
+	if x != nil {
+		return x.Budget
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetMedia() uint64 {
+	if x != nil {
+		return x.Media
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetUnknown() []string {
+	if x != nil {
+		return x.Unknown
+	}
+	return nil
+}
+
+func (x *ContextEstimate) GetSections() []*ContextSection {
+	if x != nil {
+		return x.Sections
+	}
+	return nil
+}
+
+func (x *ContextEstimate) GetEstimator() string {
+	if x != nil {
+		return x.Estimator
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetCompression() string {
+	if x != nil {
+		return x.Compression
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetPendingActions() uint32 {
+	if x != nil {
+		return x.PendingActions
 	}
 	return 0
 }
@@ -1091,7 +1385,11 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	" \x01(\tR\acauseId\x12$\n" +
 	"\x0elease_until_ms\x18\v \x01(\x03R\fleaseUntilMs\x12\x19\n" +
 	"\bgroup_id\x18\f \x01(\tR\agroupId\x12\x1b\n" +
-	"\tthread_id\x18\r \x01(\tR\bthreadId\"\xbc\x03\n" +
+	"\tthread_id\x18\r \x01(\tR\bthreadId\"|\n" +
+	"\x10ProjectionCursor\x12%\n" +
+	"\x0erequest_digest\x18\x01 \x01(\tR\rrequestDigest\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\rR\x05count\x12+\n" +
+	"\x11projection_digest\x18\x03 \x01(\tR\x10projectionDigest\"\x8c\x04\n" +
 	"\x0fRequestEvidence\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12(\n" +
@@ -1108,7 +1406,33 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	" \x01(\tR\n" +
 	"errorClass\x12.\n" +
 	"\x13message_base_digest\x18\v \x01(\tR\x11messageBaseDigest\x12+\n" +
-	"\x11retained_messages\x18\f \x01(\rR\x10retainedMessagesB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"\x11retained_messages\x18\f \x01(\rR\x10retainedMessages\x12N\n" +
+	"\x11projection_cursor\x18\r \x01(\v2!.lobehub.loop.v1.ProjectionCursorR\x10projectionCursor\"l\n" +
+	"\x0eContextSection\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
+	"\x06tokens\x18\x03 \x01(\x04R\x06tokens\x12\x1c\n" +
+	"\testimated\x18\x04 \x01(\bR\testimated\"\xdf\x03\n" +
+	"\x0fContextEstimate\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
+	"\vhistory_rev\x18\x02 \x01(\x04R\n" +
+	"historyRev\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x04R\n" +
+	"generation\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x1a\n" +
+	"\bprovider\x18\x05 \x01(\tR\bprovider\x12\x16\n" +
+	"\x06window\x18\x06 \x01(\x04R\x06window\x12\x1a\n" +
+	"\breserved\x18\a \x01(\x04R\breserved\x12\x14\n" +
+	"\x05input\x18\b \x01(\x04R\x05input\x12\x16\n" +
+	"\x06budget\x18\t \x01(\x04R\x06budget\x12\x14\n" +
+	"\x05media\x18\n" +
+	" \x01(\x04R\x05media\x12\x18\n" +
+	"\aunknown\x18\v \x03(\tR\aunknown\x12;\n" +
+	"\bsections\x18\f \x03(\v2\x1f.lobehub.loop.v1.ContextSectionR\bsections\x12\x1c\n" +
+	"\testimator\x18\r \x01(\tR\testimator\x12 \n" +
+	"\vcompression\x18\x0e \x01(\tR\vcompression\x12'\n" +
+	"\x0fpending_actions\x18\x0f \x01(\rR\x0ependingActionsB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_plan_proto_rawDescOnce sync.Once
@@ -1122,16 +1446,19 @@ func file_lobehub_loop_v1_plan_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_plan_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_lobehub_loop_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_lobehub_loop_v1_plan_proto_goTypes = []any{
-	(*Versions)(nil),        // 0: lobehub.loop.v1.Versions
-	(*Route)(nil),           // 1: lobehub.loop.v1.Route
-	(*Budget)(nil),          // 2: lobehub.loop.v1.Budget
-	(*ToolDefinition)(nil),  // 3: lobehub.loop.v1.ToolDefinition
-	(*ToolCall)(nil),        // 4: lobehub.loop.v1.ToolCall
-	(*Material)(nil),        // 5: lobehub.loop.v1.Material
-	(*Plan)(nil),            // 6: lobehub.loop.v1.Plan
-	(*RequestEvidence)(nil), // 7: lobehub.loop.v1.RequestEvidence
+	(*Versions)(nil),         // 0: lobehub.loop.v1.Versions
+	(*Route)(nil),            // 1: lobehub.loop.v1.Route
+	(*Budget)(nil),           // 2: lobehub.loop.v1.Budget
+	(*ToolDefinition)(nil),   // 3: lobehub.loop.v1.ToolDefinition
+	(*ToolCall)(nil),         // 4: lobehub.loop.v1.ToolCall
+	(*Material)(nil),         // 5: lobehub.loop.v1.Material
+	(*Plan)(nil),             // 6: lobehub.loop.v1.Plan
+	(*ProjectionCursor)(nil), // 7: lobehub.loop.v1.ProjectionCursor
+	(*RequestEvidence)(nil),  // 8: lobehub.loop.v1.RequestEvidence
+	(*ContextSection)(nil),   // 9: lobehub.loop.v1.ContextSection
+	(*ContextEstimate)(nil),  // 10: lobehub.loop.v1.ContextEstimate
 }
 var file_lobehub_loop_v1_plan_proto_depIdxs = []int32{
 	0, // 0: lobehub.loop.v1.Plan.versions:type_name -> lobehub.loop.v1.Versions
@@ -1140,11 +1467,13 @@ var file_lobehub_loop_v1_plan_proto_depIdxs = []int32{
 	3, // 3: lobehub.loop.v1.Plan.tools:type_name -> lobehub.loop.v1.ToolDefinition
 	5, // 4: lobehub.loop.v1.Plan.materials:type_name -> lobehub.loop.v1.Material
 	1, // 5: lobehub.loop.v1.Plan.alternatives:type_name -> lobehub.loop.v1.Route
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	7, // 6: lobehub.loop.v1.RequestEvidence.projection_cursor:type_name -> lobehub.loop.v1.ProjectionCursor
+	9, // 7: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_plan_proto_init() }
@@ -1160,7 +1489,7 @@ func file_lobehub_loop_v1_plan_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_plan_proto_rawDesc), len(file_lobehub_loop_v1_plan_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
