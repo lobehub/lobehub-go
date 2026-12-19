@@ -116,12 +116,17 @@ type Route struct {
 	ContextWindow    uint64                 `protobuf:"varint,5,opt,name=context_window,json=contextWindow,proto3" json:"context_window,omitempty"`
 	ReservedOutput   uint64                 `protobuf:"varint,6,opt,name=reserved_output,json=reservedOutput,proto3" json:"reserved_output,omitempty"`
 	// Explicitly negotiated keys. A missing key means unsupported.
-	Capabilities  []string `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	Tokenizer     string   `protobuf:"bytes,8,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
-	Protocol      string   `protobuf:"bytes,9,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	OptionsJson   string   `protobuf:"bytes,10,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Capabilities         []string `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Tokenizer            string   `protobuf:"bytes,8,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
+	Protocol             string   `protobuf:"bytes,9,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	OptionsJson          string   `protobuf:"bytes,10,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	InputLimit           *uint64  `protobuf:"varint,11,opt,name=input_limit,json=inputLimit,proto3,oneof" json:"input_limit,omitempty"`
+	SafetyMargin         uint64   `protobuf:"varint,12,opt,name=safety_margin,json=safetyMargin,proto3" json:"safety_margin,omitempty"`
+	IndependentWindows   bool     `protobuf:"varint,13,opt,name=independent_windows,json=independentWindows,proto3" json:"independent_windows,omitempty"`
+	CompressionThreshold *uint64  `protobuf:"varint,14,opt,name=compression_threshold,json=compressionThreshold,proto3,oneof" json:"compression_threshold,omitempty"`
+	WindowEstimated      bool     `protobuf:"varint,15,opt,name=window_estimated,json=windowEstimated,proto3" json:"window_estimated,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Route) Reset() {
@@ -222,6 +227,41 @@ func (x *Route) GetOptionsJson() string {
 		return x.OptionsJson
 	}
 	return ""
+}
+
+func (x *Route) GetInputLimit() uint64 {
+	if x != nil && x.InputLimit != nil {
+		return *x.InputLimit
+	}
+	return 0
+}
+
+func (x *Route) GetSafetyMargin() uint64 {
+	if x != nil {
+		return x.SafetyMargin
+	}
+	return 0
+}
+
+func (x *Route) GetIndependentWindows() bool {
+	if x != nil {
+		return x.IndependentWindows
+	}
+	return false
+}
+
+func (x *Route) GetCompressionThreshold() uint64 {
+	if x != nil && x.CompressionThreshold != nil {
+		return *x.CompressionThreshold
+	}
+	return 0
+}
+
+func (x *Route) GetWindowEstimated() bool {
+	if x != nil {
+		return x.WindowEstimated
+	}
+	return false
 }
 
 type Budget struct {
@@ -942,7 +982,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\finstructions\x18\x03 \x01(\x04R\finstructions\x12\"\n" +
 	"\fcapabilities\x18\x04 \x01(\x04R\fcapabilities\x12$\n" +
 	"\rauthorization\x18\x05 \x01(\x04R\rauthorization\x12\x14\n" +
-	"\x05route\x18\x06 \x01(\x04R\x05route\"\xd4\x02\n" +
+	"\x05route\x18\x06 \x01(\x04R\x05route\"\xdf\x04\n" +
 	"\x05Route\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1b\n" +
@@ -954,7 +994,15 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\ttokenizer\x18\b \x01(\tR\ttokenizer\x12\x1a\n" +
 	"\bprotocol\x18\t \x01(\tR\bprotocol\x12!\n" +
 	"\foptions_json\x18\n" +
-	" \x01(\tR\voptionsJson\"\xda\x01\n" +
+	" \x01(\tR\voptionsJson\x12$\n" +
+	"\vinput_limit\x18\v \x01(\x04H\x00R\n" +
+	"inputLimit\x88\x01\x01\x12#\n" +
+	"\rsafety_margin\x18\f \x01(\x04R\fsafetyMargin\x12/\n" +
+	"\x13independent_windows\x18\r \x01(\bR\x12independentWindows\x128\n" +
+	"\x15compression_threshold\x18\x0e \x01(\x04H\x01R\x14compressionThreshold\x88\x01\x01\x12)\n" +
+	"\x10window_estimated\x18\x0f \x01(\bR\x0fwindowEstimatedB\x0e\n" +
+	"\f_input_limitB\x18\n" +
+	"\x16_compression_threshold\"\xda\x01\n" +
 	"\x06Budget\x12\x19\n" +
 	"\bmax_runs\x18\x01 \x01(\rR\amaxRuns\x12!\n" +
 	"\fmax_parallel\x18\x02 \x01(\rR\vmaxParallel\x12\x1d\n" +
@@ -1083,6 +1131,7 @@ func file_lobehub_loop_v1_plan_proto_init() {
 	if File_lobehub_loop_v1_plan_proto != nil {
 		return
 	}
+	file_lobehub_loop_v1_plan_proto_msgTypes[1].OneofWrappers = []any{}
 	file_lobehub_loop_v1_plan_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

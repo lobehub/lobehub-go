@@ -1,0 +1,48 @@
+package worker
+
+import (
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestPreviewIsReadOnlyAndDoesNotExposeSources(t *testing.T) {
+	h, s, _ := newPlanHost(t, "preview")
+	web := httptest.NewServer(s.Handler())
+	defer web.Close()
+	client := rpc.NewContextServiceClient(web.Client(), web.URL)
+	q := &v1.PreviewRequest{OperationId: "op", Plan: proto.CloneOf(h.plan), HistoryRev: 3, PendingActions: 2, Unknown: []string{"uncommitted_tail"}, Messages: []*v1.ModelMessage{{Role: "user", Content: "secret body", Parts: []*v1.Material{{Kind: "image", AttachmentRef: "secret object"}}}}}
+	if _, err := client.Preview(t.Context(), request(q, "wrong")); err == nil {
+		t.Fatal("anonymous preview")
+	}
+	var first *v1.ContextEstimate
+	for i := 0; i < 2; i++ {
+		reply, err := client.Preview(t.Context(), request(q, s.cfg.ServiceToken))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := reply.Msg
+		if got.OperationId != "op" || got.Generation != 1 || got.HistoryRev != 3 || got.PendingActions != 2 || got.Input == 0 || got.Budget != 7168 || got.Media != 1 || strings.Contains(got.String(), "secret") || !slices.Contains(got.Unknown, "uncommitted_tail") || !slices.Contains(got.Unknown, "media_tokens") {
+			t.Fatal(got)
+		}
+		if first != nil && !proto.Equal(first, got) {
+			t.Fatal("preview changed")
+		}
+		first = got
+	}
+	q.Plan.Features = append(q.Plan.Features, "visitor.v1")
+	if _, err := client.Preview(t.Context(), request(q, s.cfg.ServiceToken)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.acquisitions+h.grants+h.invoked+len(h.input)+len(h.traces)+len(h.submitted) != 0 {
+		t.Fatal("preview caused side effects")
+	}
+}

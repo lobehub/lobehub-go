@@ -108,6 +108,7 @@ func (s *Service) Handler() http.Handler {
 		}))
 	}
 	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
+	register(rpc.NewContextServiceHandler(s, connect.WithReadMaxBytes(16<<20)))
 	register(rpc.NewViewServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
 	return mux
 }

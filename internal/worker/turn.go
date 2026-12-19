@@ -67,6 +67,9 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		return err
 	}
 	t.view = s.newView(j)
+	t.view.mu.Lock()
+	t.view.data.ContextJson = t.contextJSON
+	t.view.mu.Unlock()
 	defer s.views.CompareAndDelete(j.Operation, t.view)
 	if j.Phase == claim {
 		j.Extended = true
@@ -173,6 +176,8 @@ func (t *turn) restore() error {
 		t.state.NextIntent = "actions"
 	}
 	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
+	j.PublicSeq = t.state.PublicViewSeq
+	t.contextJSON = t.state.ContextJson
 	if err := t.apply(r.Commands, in.AcceptedSeq); err != nil {
 		return err
 	}
@@ -183,6 +188,8 @@ func (t *turn) restore() error {
 func (t *turn) recovery() (*v1.Recovery, error) {
 	j := t.j
 	t.state.ViewSeq = j.ViewSeq
+	t.state.PublicViewSeq = j.PublicSeq
+	t.state.ContextJson = t.contextJSON
 	checkpoint, err := wire.Marshal(t.state)
 	if err != nil {
 		return nil, err

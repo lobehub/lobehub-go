@@ -27,6 +27,8 @@ const (
 	TurnServiceName = "lobehub.loop.v1.TurnService"
 	// AdapterServiceName is the fully-qualified name of the AdapterService service.
 	AdapterServiceName = "lobehub.loop.v1.AdapterService"
+	// ContextServiceName is the fully-qualified name of the ContextService service.
+	ContextServiceName = "lobehub.loop.v1.ContextService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -53,6 +55,8 @@ const (
 	// AdapterServiceStreamModelProcedure is the fully-qualified name of the AdapterService's
 	// StreamModel RPC.
 	AdapterServiceStreamModelProcedure = "/lobehub.loop.v1.AdapterService/StreamModel"
+	// ContextServicePreviewProcedure is the fully-qualified name of the ContextService's Preview RPC.
+	ContextServicePreviewProcedure = "/lobehub.loop.v1.ContextService/Preview"
 )
 
 // DispatchServiceClient is a client for the lobehub.loop.v1.DispatchService service.
@@ -367,4 +371,74 @@ func (UnimplementedAdapterServiceHandler) InvokeTool(context.Context, *connect.R
 
 func (UnimplementedAdapterServiceHandler) StreamModel(context.Context, *connect.Request[v1.StreamModelRequest], *connect.ServerStream[v1.StreamModelResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.AdapterService.StreamModel is not implemented"))
+}
+
+// ContextServiceClient is a client for the lobehub.loop.v1.ContextService service.
+type ContextServiceClient interface {
+	Preview(context.Context, *connect.Request[v1.PreviewRequest]) (*connect.Response[v1.ContextEstimate], error)
+}
+
+// NewContextServiceClient constructs a client for the lobehub.loop.v1.ContextService service. By
+// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
+// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
+// connect.WithGRPC() or connect.WithGRPCWeb() options.
+//
+// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
+// http://api.acme.com or https://acme.com/grpc).
+func NewContextServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ContextServiceClient {
+	baseURL = strings.TrimRight(baseURL, "/")
+	contextServiceMethods := v1.File_lobehub_loop_v1_loop_proto.Services().ByName("ContextService").Methods()
+	return &contextServiceClient{
+		preview: connect.NewClient[v1.PreviewRequest, v1.ContextEstimate](
+			httpClient,
+			baseURL+ContextServicePreviewProcedure,
+			connect.WithSchema(contextServiceMethods.ByName("Preview")),
+			connect.WithClientOptions(opts...),
+		),
+	}
+}
+
+// contextServiceClient implements ContextServiceClient.
+type contextServiceClient struct {
+	preview *connect.Client[v1.PreviewRequest, v1.ContextEstimate]
+}
+
+// Preview calls lobehub.loop.v1.ContextService.Preview.
+func (c *contextServiceClient) Preview(ctx context.Context, req *connect.Request[v1.PreviewRequest]) (*connect.Response[v1.ContextEstimate], error) {
+	return c.preview.CallUnary(ctx, req)
+}
+
+// ContextServiceHandler is an implementation of the lobehub.loop.v1.ContextService service.
+type ContextServiceHandler interface {
+	Preview(context.Context, *connect.Request[v1.PreviewRequest]) (*connect.Response[v1.ContextEstimate], error)
+}
+
+// NewContextServiceHandler builds an HTTP handler from the service implementation. It returns the
+// path on which to mount the handler and the handler itself.
+//
+// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
+// and JSON codecs. They also support gzip compression.
+func NewContextServiceHandler(svc ContextServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	contextServiceMethods := v1.File_lobehub_loop_v1_loop_proto.Services().ByName("ContextService").Methods()
+	contextServicePreviewHandler := connect.NewUnaryHandler(
+		ContextServicePreviewProcedure,
+		svc.Preview,
+		connect.WithSchema(contextServiceMethods.ByName("Preview")),
+		connect.WithHandlerOptions(opts...),
+	)
+	return "/lobehub.loop.v1.ContextService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case ContextServicePreviewProcedure:
+			contextServicePreviewHandler.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+// UnimplementedContextServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedContextServiceHandler struct{}
+
+func (UnimplementedContextServiceHandler) Preview(context.Context, *connect.Request[v1.PreviewRequest]) (*connect.Response[v1.ContextEstimate], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ContextService.Preview is not implemented"))
 }

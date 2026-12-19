@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
 func (t *turn) history() []*v1.ModelMessage {
@@ -26,54 +27,9 @@ func (t *turn) history() []*v1.ModelMessage {
 	return append(messages, t.state.Pending...)
 }
 
-func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, usage *v1.TokenUsage) {
-	plan := req.Plan
-	count := func(s string) int {
-		n := 0
-		for _, r := range s {
-			if r > 127 {
-				n += 4
-			} else {
-				n++
-			}
-		}
-		return (n + 3) / 4
-	}
-	section := func(id, label string, n int) map[string]any {
-		return map[string]any{"id": id, "label": label, "tokens": n, "estimated": true}
-	}
-	system, tools, history, results := count(req.SystemRole), 0, 0, 0
-	for _, tool := range plan.Tools {
-		tools += count(tool.Name) + count(tool.Description) + count(tool.SchemaJson)
-	}
-	for _, m := range req.Messages {
-		n := count(m.Content) + count(m.Reasoning) + 4
-		for _, c := range m.ToolCalls {
-			n += count(c.Name) + count(c.ArgumentsJson)
-		}
-		for _, part := range m.Parts {
-			if part.Tokens != nil {
-				n += int(part.GetTokens())
-			} else {
-				n += count(part.Text)
-			}
-		}
-		if m.Role == "tool" {
-			results += n
-		} else {
-			history += n
-		}
-	}
-	total := system + tools + history + results
-	measured := usage != nil && usage.InputTokens != nil
-	if measured {
-		total = int(usage.GetInputTokens())
-	}
-	panel := map[string]any{"estimated": !measured, "model": req.Model, "provider": req.Provider, "window": plan.Route.ContextWindow, "reserved": plan.Route.ReservedOutput,
-		"input": total, "remaining": int64(plan.Route.ContextWindow) - int64(plan.Route.ReservedOutput) - int64(total), "sections": []any{section("system", "Instructions", system), section("tools", "Tools", tools), section("history", "Messages", history), section("results", "Tool results", results)}}
-	if usage != nil {
-		panel["usage"] = map[string]any{"inputTokens": usage.InputTokens, "outputTokens": usage.OutputTokens, "reasoningTokens": usage.ReasoningTokens, "cacheRead": usage.CacheRead, "cacheWrite": usage.CacheWrite, "totalTokens": usage.TotalTokens, "source": usage.Source}
-	}
+func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string) {
+	estimate := compiler.Estimate(req.Plan, req.SystemRole, req.Messages)
+	panel := compiler.Panel(estimate, req.AttemptId, run.StartedAtMs, run.Usage, disposition)
 	raw, _ := json.Marshal(panel)
 	t.contextJSON = string(raw)
 	t.view.mu.Lock()
@@ -88,6 +44,9 @@ func (t *turn) model(ctx context.Context) error {
 	// Freeze this attempt's provider, policy and diagnostic evidence.
 	plan := proto.CloneOf(t.input.Plan)
 	route := plan.Route
+	if !compiler.Supports(route, "tools") {
+		plan.Tools = nil
+	}
 	no := uint32(len(d.Runs) + 1)
 	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, no)
 	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: t.input.SystemRole, Messages: t.history(), RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
@@ -106,7 +65,7 @@ func (t *turn) model(ctx context.Context) error {
 	if j.Scope != "visitor" {
 		_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
 	}
-	t.contextPanel(ctx, req, nil)
+	t.contextPanel(ctx, req, run, "prepared")
 	evidence := t.streamAttempt(ctx, req, run)
 	run.FinishedAtMs = max(now, time.Now().UnixMilli())
 	if run.Usage != nil {
@@ -115,8 +74,15 @@ func (t *turn) model(ctx context.Context) error {
 			used = run.Usage.GetInputTokens() + run.Usage.GetOutputTokens()
 		}
 		d.UsedTokens += used
-		t.contextPanel(ctx, req, run.Usage)
 	}
+	disposition := evidence.GetDisposition()
+	if disposition == "" {
+		disposition = "unknown"
+		if run.Response.Content != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil {
+			disposition = "sent"
+		}
+	}
+	t.contextPanel(ctx, req, run, disposition)
 	d.Runs = append(d.Runs, run)
 	if d.NextIntent != "stopped" {
 		switch {
@@ -306,6 +272,10 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			}
 			if f.Complete {
 				complete = true
+				if len(f.ToolCalls) > 0 && !compiler.Supports(req.Plan.Route, "tools") {
+					run.ErrorClass, run.FinishReason = "unsupported_tool_call", "error"
+					return evidence
+				}
 				run.Response.ToolCalls = f.ToolCalls
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""

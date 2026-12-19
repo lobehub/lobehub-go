@@ -43,7 +43,7 @@ func newPlanHost(t *testing.T, scenario string) (*planHost, *Service, func(uint6
 	t.Helper()
 	_, cfg, _ := fixture(t)
 	h := &planHost{t: t, scenario: scenario, done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}
-	h.plan = &v1.Plan{Generation: 1, Features: features(), CauseId: "origin", TracePolicy: "full", Route: &v1.Route{Model: "model", Provider: "provider", ContextWindow: 8192, ReservedOutput: 1024, RouteRef: "route"}, Versions: &v1.Versions{Route: 1}, Budget: &v1.Budget{MaxRuns: 8, DeadlineMs: time.Now().Add(time.Hour).UnixMilli()}, Tools: []*v1.ToolDefinition{{Name: "lookup", Namespace: "test", ApiName: "lookup", Version: 7, Executor: "adapter", Target: "test", ReadOnly: true, WaitInTurn: true, TimeoutMs: 60_000}}}
+	h.plan = &v1.Plan{Generation: 1, Features: features(), CauseId: "origin", TracePolicy: "full", Route: &v1.Route{Model: "model", Provider: "provider", Capabilities: []string{"text", "tools"}, ContextWindow: 8192, ReservedOutput: 1024, RouteRef: "route"}, Versions: &v1.Versions{Route: 1}, Budget: &v1.Budget{MaxRuns: 8, DeadlineMs: time.Now().Add(time.Hour).UnixMilli()}, Tools: []*v1.ToolDefinition{{Name: "lookup", Namespace: "test", ApiName: "lookup", Version: 7, Executor: "adapter", Target: "test", ReadOnly: true, WaitInTurn: true, TimeoutMs: 60_000}}}
 	h.plan.Features = []string{"turn.v1", "sync.v1", "actions.v1", "trace.v1"}
 	mux := http.NewServeMux()
 	mux.Handle(rpc.NewTurnServiceHandler(h))
