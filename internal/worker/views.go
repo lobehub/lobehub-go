@@ -1,0 +1,130 @@
+package worker
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect"
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/gateway"
+	"google.golang.org/protobuf/proto"
+)
+
+const protocol = "lobehub.loop.v1"
+
+func features() []string {
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1"}
+}
+
+func (s *Service) Capabilities(_ context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
+	if !s.ready.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
+	}
+	if r.Msg.Protocol != protocol || len(r.Msg.Required) > 128 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported protocol"))
+	}
+	result := &v1.CapabilitiesResponse{Supported: features(), Version: 1, Protocol: protocol}
+	for _, flag := range r.Msg.Required {
+		if !slices.Contains(result.Supported, flag) {
+			result.Missing = append(result.Missing, flag)
+		}
+	}
+	return connect.NewResponse(result), nil
+}
+
+// The live view has no provider requests, credentials, worker grants or tool
+// evidence. Authorization for a given scope is checked at the host first.
+type liveView struct {
+	mu              sync.RWMutex
+	user, workspace string
+	data            *v1.SnapshotResponse
+}
+
+func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
+	q := r.Msg
+	if q.OperationId == "" || q.UserId == "" || q.Scope == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("missing scope"))
+	}
+	invalid := connect.NewResponse(&v1.SnapshotResponse{OperationId: q.OperationId, Scope: q.Scope, Invalidated: true})
+	raw, ok := s.views.Load(q.OperationId)
+	if !ok {
+		return invalid, nil
+	}
+	v := raw.(*liveView)
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	d := v.data
+	if v.user != q.UserId || v.workspace != q.WorkspaceId || d.Scope != q.Scope || q.Generation != d.Generation || q.HistoryRev != d.HistoryRev || q.Epoch != d.Epoch || q.ViewSeq > d.ViewSeq {
+		return invalid, nil
+	}
+	return connect.NewResponse(proto.CloneOf(d)), nil
+}
+
+func (s *Service) newView(j *job) *liveView {
+	v := &liveView{user: j.User, workspace: j.Workspace, data: &v1.SnapshotResponse{OperationId: j.Operation, Scope: "owner", Generation: j.Generation, Epoch: j.Epoch, HistoryRev: j.Revision, ViewSeq: j.ViewSeq, Status: "running", MessageId: j.Assistant}}
+	s.views.Store(j.Operation, v)
+	return v
+}
+
+func (v *liveView) text(attempt, text string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.data.AttemptId = attempt
+	v.data.Text = text
+}
+
+func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) {
+	v.mu.Lock()
+	j.ViewSeq++
+	v.data.ViewSeq = j.ViewSeq
+	v.mu.Unlock()
+	if pub == nil {
+		return
+	}
+	key := fmt.Sprintf("v-%s-%d-%d", j.ClaimID, j.Epoch, j.ViewSeq)
+	body := map[string]any{"scope": "owner", "turn": j.Turn, "generation": j.Generation, "epoch": j.Epoch, "viewSeq": j.ViewSeq, "eventId": key, "baseRev": j.Revision, "entity": entity, "entityVersion": version, "kind": kind, "payload": payload}
+	_ = pub.Publish(ctx, key, event(j, "loop_view", body, time.Now().UnixMilli()))
+}
+
+func (v *liveView) status(ctx context.Context, pub *gateway.Publisher, j *job, status string) {
+	v.mu.Lock()
+	v.data.Status = status
+	v.mu.Unlock()
+	v.emit(ctx, pub, j, "turn.updated", j.Turn, j.ViewSeq+1, map[string]any{"status": status, "turnId": j.Turn, "operationId": j.Operation, "generation": j.Generation, "assistantMessageId": j.Assistant})
+}
+
+func (v *liveView) action(ctx context.Context, pub *gateway.Publisher, j *job, a *v1.Action) {
+	if a.GetProposal().GetCall() == nil {
+		return
+	}
+	proposal := a.Proposal
+	call := proposal.Call
+	v.mu.Lock()
+	item := proto.CloneOf(a)
+	if item.Receipt != nil {
+		item.Receipt.EvidenceRef = ""
+	}
+	item.Proposal.Call.Signature = ""
+	item.Proposal.DispatchId = ""
+	i := slices.IndexFunc(v.data.Actions, func(old *v1.Action) bool { return old.Proposal.ActionId == proposal.ActionId })
+	if i < 0 {
+		v.data.Actions = append(v.data.Actions, item)
+	} else if v.data.Actions[i].Version <= item.Version {
+		v.data.Actions[i] = item
+	} else {
+		v.mu.Unlock()
+		return
+	}
+	v.mu.Unlock()
+	data := map[string]any{"actionId": proposal.ActionId, "callId": call.Id, "name": call.Name, "arguments": call.ArgumentsJson, "version": a.Version, "argsDigest": hex.EncodeToString(proposal.ArgsDigest), "executor": a.Executor, "target": proposal.Target, "status": a.Status, "deadlineMs": proposal.DeadlineMs}
+	if result := a.GetReceipt().GetResultJson(); result != "" && json.Valid([]byte(result)) {
+		data["result"] = json.RawMessage(result)
+	}
+	v.emit(ctx, pub, j, "action.updated", proposal.ActionId, a.Version, data)
+}

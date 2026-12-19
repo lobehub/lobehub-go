@@ -20,6 +20,7 @@ import (
 var (
 	jobs        = []byte("turns.v1")
 	due         = []byte("due.v1")
+	targets     = []byte("inbox.v1")
 	meta        = []byte("meta.v1")
 	rejected    = []byte("rejected.v1")
 	workerKey   = []byte("worker")
@@ -34,19 +35,27 @@ const (
 	dispatched phase = "dispatched"
 	committing phase = "committing"
 	notifying  phase = "notifying"
+	running    phase = "running"
+	parking    phase = "parking"
+	parked     phase = "parked"
 )
 
 type job struct {
-	Turn, ClaimID                          string
-	Generation, Seen                       uint64
-	Phase                                  phase
-	Epoch, Revision                        uint64
-	Operation, User, Topic, Agent, Attempt string
-	Commit                                 []byte
-	FinalID, Reason                        string
-	EventTime                              int64
-	Retries                                uint32
-	Due                                    int64
+	Turn, ClaimID                              string
+	Generation, Seen                           uint64
+	Phase                                      phase
+	Epoch, Revision                            uint64
+	Operation, User, Topic, Agent, Attempt     string
+	Commit                                     []byte
+	FinalID, Reason                            string
+	EventTime                                  int64
+	Retries                                    uint32
+	Due                                        int64
+	WorkspaceKey, Workspace, Assistant, Source string
+	RouteVersion, ViewSeq, TraceSeq, Pending   uint64
+	Extended                                   bool
+	Resume, Park                               []byte
+	FinalRevision                              uint64
 }
 
 type journal struct {
@@ -73,7 +82,7 @@ func openJournal(path string, capacity int) (*journal, error) {
 	}
 	s := &journal{db: db, capacity: capacity}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{meta, jobs, due, rejected} {
+		for _, b := range [][]byte{meta, jobs, due, rejected, targets} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -99,15 +108,30 @@ func (j *job) index() []byte {
 }
 
 func (s *journal) enqueue(w *v1.WakeRequest) error {
-	j := job{Turn: w.TurnId, Generation: w.Generation, Seen: w.AcceptedSeq, ClaimID: newID(), Phase: claim, Due: time.Now().UnixNano()}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	_, err := s.enqueueTarget(w)
+	return err
+}
+
+// The inbox target is independent of the running job's last-applied sequence.
+// An in-flight checkpoint must never overwrite a concurrent wake.
+func (s *journal) enqueueTarget(w *v1.WakeRequest) (uint64, error) {
+	j := job{Turn: w.TurnId, Generation: w.Generation, Seen: w.AcceptedSeq, ClaimID: newID(), Phase: claim, Due: time.Now().UnixNano(), WorkspaceKey: w.WorkspaceKey, RouteVersion: w.RouteVersion}
+	highest := w.AcceptedSeq
+	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(jobs)
+		inbox := tx.Bucket(targets)
+		if current := inbox.Get(j.key()); len(current) == 8 {
+			highest = max(highest, binary.BigEndian.Uint64(current))
+		}
+		if err := inbox.Put(j.key(), binary.BigEndian.AppendUint64(nil, highest)); err != nil {
+			return err
+		}
 		if raw := b.Get(j.key()); raw != nil {
 			var existing job
 			if err := json.Unmarshal(raw, &existing); err != nil {
 				return err
 			}
-			if existing.Seen != j.Seen {
+			if existing.WorkspaceKey != "" && j.WorkspaceKey != "" && existing.WorkspaceKey != j.WorkspaceKey {
 				return errMismatch
 			}
 			return nil
@@ -120,6 +144,18 @@ func (s *journal) enqueue(w *v1.WakeRequest) error {
 		}
 		return save(tx, &j)
 	})
+	return highest, err
+}
+
+func (s *journal) target(j *job) uint64 {
+	var seq uint64
+	_ = s.db.View(func(tx *bolt.Tx) error {
+		if raw := tx.Bucket(targets).Get(j.key()); len(raw) == 8 {
+			seq = binary.BigEndian.Uint64(raw)
+		}
+		return nil
+	})
+	return seq
 }
 
 func save(tx *bolt.Tx, j *job) error {
@@ -200,6 +236,13 @@ func (s *journal) remove(j *job, reason string) error {
 			}
 		}
 		if err := tx.Bucket(due).Delete(j.index()); err != nil {
+			return err
+		}
+		inbox := tx.Bucket(targets)
+		if raw := inbox.Get(j.key()); j.Phase == parked && len(raw) == 8 && binary.BigEndian.Uint64(raw) > j.Seen {
+			return save(tx, &job{Turn: j.Turn, Generation: j.Generation, Seen: binary.BigEndian.Uint64(raw), WorkspaceKey: j.WorkspaceKey, RouteVersion: j.RouteVersion, ClaimID: newID(), Phase: claim, Due: time.Now().UnixNano()})
+		}
+		if err := inbox.Delete(j.key()); err != nil {
 			return err
 		}
 		if err := b.Delete(j.key()); err != nil {

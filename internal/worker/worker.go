@@ -32,6 +32,10 @@ type Service struct {
 	store   *journal
 	host    rpc.TurnServiceClient
 	adapter rpc.AdapterServiceClient
+	actions rpc.ActionServiceClient
+	traces  rpc.TraceServiceClient
+	views   sync.Map // operation ID -> *liveView
+	signals sync.Map // durable job key -> chan struct{}
 	notify  chan struct{}
 	stop    chan struct{}
 	once    sync.Once
@@ -74,6 +78,8 @@ func New(cfg Config) (*Service, error) {
 		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
 		host:    rpc.NewTurnServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
 		adapter: rpc.NewAdapterServiceClient(client, cfg.AdapterURL, connect.WithReadMaxBytes(4<<20)),
+		actions: rpc.NewActionServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
+		traces:  rpc.NewTraceServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
 	}
 	s.ready.Store(true)
 	s.wg.Add(1)
@@ -91,14 +97,17 @@ func (s *Service) Handler() http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	path, h := rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10))
-	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte("Bearer "+s.cfg.ServiceToken), []byte(r.Header.Get("Authorization"))) != 1 {
-			http.Error(w, "unauthenticated", http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	}))
+	register := func(path string, h http.Handler) {
+		mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if subtle.ConstantTimeCompare([]byte("Bearer "+s.cfg.ServiceToken), []byte(r.Header.Get("Authorization"))) != 1 {
+				http.Error(w, "unauthenticated", http.StatusUnauthorized)
+				return
+			}
+			h.ServeHTTP(w, r)
+		}))
+	}
+	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
+	register(rpc.NewViewServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
 	return mux
 }
 
@@ -127,10 +136,16 @@ func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) 
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
 	}
 	r := req.Msg
-	if strings.TrimSpace(r.TurnId) == "" || len(r.TurnId) > 256 || r.EventId == "" || len(r.EventId) > 256 || r.Generation == 0 || r.AcceptedSeq == 0 || (r.Kind != "" && r.Kind != "start") {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid start request"))
+	if strings.TrimSpace(r.TurnId) == "" || len(r.TurnId) > 256 || r.EventId == "" || len(r.EventId) > 256 || r.Generation == 0 || r.AcceptedSeq == 0 || len(r.WorkspaceKey) > 256 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid wake request"))
 	}
-	if err := s.store.enqueue(r); err != nil {
+	switch r.Kind {
+	case "", "start", "command", "receipt", "resume", "final", "expire":
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid wake kind"))
+	}
+	highest, err := s.store.enqueueTarget(r)
+	if err != nil {
 		switch {
 		case errors.Is(err, errFull):
 			return nil, connect.NewError(connect.CodeResourceExhausted, err)
@@ -140,11 +155,18 @@ func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) 
 			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot persist wake"))
 		}
 	}
+	key := string((&job{Turn: r.TurnId, Generation: r.Generation}).key())
+	if signal, ok := s.signals.Load(key); ok {
+		select {
+		case signal.(chan struct{}) <- struct{}{}:
+		default:
+		}
+	}
 	select {
 	case s.notify <- struct{}{}:
 	default:
 	}
-	return connect.NewResponse(&v1.WakeResponse{AcceptedSeq: r.AcceptedSeq}), nil
+	return connect.NewResponse(&v1.WakeResponse{AcceptedSeq: highest}), nil
 }
 
 func (s *Service) run(ctx context.Context) {
