@@ -51,9 +51,17 @@ type Hub struct {
 	mu                   sync.Mutex
 	online               map[Target]*session
 	native               map[string]*session
-	pending              map[string]chan Result
+	pending              map[pendingDispatch]chan Result
 	terminals            map[string]*terminal
 	dispatches, receipts atomic.Uint64
+}
+
+// Different journal shards may legitimately contain equal dispatch IDs.
+// Route synchronous results with the authenticated socket's full identity.
+type pendingDispatch struct {
+	Target
+	Epoch uint64
+	ID    string
 }
 
 type session struct {
@@ -119,7 +127,7 @@ func New(cfg Config) (*Hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout,
 		Transport: &http.Transport{MaxConnsPerHost: 32, MaxIdleConns: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: handshakeTimeout}},
-		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[string]chan Result), terminals: make(map[string]*terminal)}
+		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]chan Result), terminals: make(map[string]*terminal)}
 	h.startRoutes()
 	h.wg.Go(h.reap)
 	return h, nil

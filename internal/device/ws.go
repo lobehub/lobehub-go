@@ -105,7 +105,7 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			if !req.Target.valid() || p.Type != "lookup" && !req.valid() {
 				return response{Error: "invalid_target"}
 			}
-			if p.Type != "lookup" && max(1, req.RouteVersion) != pool.Version() {
+			if p.Type != "lookup" && p.Type != "probe" && max(1, req.RouteVersion) != pool.Version() {
 				return response{Error: "stale_route"}
 			}
 			switch p.Type {
@@ -176,7 +176,7 @@ func (h *Hub) local(ctx context.Context, p packet) response {
 	if !r.valid() {
 		return response{Error: "invalid_dispatch"}
 	}
-	if max(1, r.RouteVersion) != h.cfg.RouteVersion {
+	if p.Type != "probe" && max(1, r.RouteVersion) != h.cfg.RouteVersion {
 		return response{Error: "stale_route"}
 	}
 	switch p.Type {
@@ -187,7 +187,10 @@ func (h *Hub) local(ctx context.Context, p packet) response {
 		return h.dispatch(ctx, current, r)
 	case "probe", "cancel":
 		rec, err := h.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
-		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch {
+		// A read-only probe can inspect the original journal after cutover.
+		// Changing the route on the request never retargets an earlier action.
+		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch ||
+			max(1, rec.RouteVersion) != max(1, r.RouteVersion) {
 			return response{Error: "unknown_dispatch"}
 		}
 		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
@@ -226,13 +229,14 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		return response{Error: "busy"}
 	}
 	done := make(chan Result, 1)
-	if h.pending[r.DispatchID] != nil {
+	key := pendingDispatch{s.Target, s.SessionEpoch, r.DispatchID}
+	if h.pending[key] != nil {
 		h.mu.Unlock()
 		return response{Error: "dispatch_in_progress"}
 	}
-	h.pending[r.DispatchID] = done
+	h.pending[key] = done
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.pending, r.DispatchID); h.mu.Unlock() }()
+	defer func() { h.mu.Lock(); delete(h.pending, key); h.mu.Unlock() }()
 
 	rec, fresh, err := h.reserve(r)
 	if err != nil {

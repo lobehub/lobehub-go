@@ -49,8 +49,12 @@ func (h *Hub) receive(s *session, m envelope) {
 	if err != nil {
 		return
 	}
+	h.resolve(pendingDispatch{s.Target, s.SessionEpoch, m.RequestID}, result)
+}
+
+func (h *Hub) resolve(key pendingDispatch, result Result) {
 	h.mu.Lock()
-	if ch := h.pending[m.RequestID]; ch != nil {
+	if ch := h.pending[key]; ch != nil {
 		select {
 		case ch <- result:
 		default:
@@ -106,6 +110,10 @@ func (h *Hub) complete(s *session, m envelope) string {
 	if err != nil {
 		return "retry"
 	}
+	// The completion may precede (or replace) the synchronous reply.
+	// Release any waiting call once the journal owns the evidence. The host
+	// independently deduplicates the callback against a direct response.
+	h.resolve(pendingDispatch{r.Target, r.SessionEpoch, r.DispatchID}, Result{Status: "completed", Result: m.Result})
 	payload, err := json.Marshal(struct {
 		Target
 		Engine      string          `json:"engine"`
