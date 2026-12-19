@@ -28,6 +28,9 @@ type WakeRequest struct {
 	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
 	AcceptedSeq   uint64                 `protobuf:"varint,4,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
 	Kind          string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	WorkspaceKey  string                 `protobuf:"bytes,6,opt,name=workspace_key,json=workspaceKey,proto3" json:"workspace_key,omitempty"`
+	FinalEventId  string                 `protobuf:"bytes,7,opt,name=final_event_id,json=finalEventId,proto3" json:"final_event_id,omitempty"`
+	RouteVersion  uint64                 `protobuf:"varint,8,opt,name=route_version,json=routeVersion,proto3" json:"route_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -97,6 +100,27 @@ func (x *WakeRequest) GetKind() string {
 	return ""
 }
 
+func (x *WakeRequest) GetWorkspaceKey() string {
+	if x != nil {
+		return x.WorkspaceKey
+	}
+	return ""
+}
+
+func (x *WakeRequest) GetFinalEventId() string {
+	if x != nil {
+		return x.FinalEventId
+	}
+	return ""
+}
+
+func (x *WakeRequest) GetRouteVersion() uint64 {
+	if x != nil {
+		return x.RouteVersion
+	}
+	return 0
+}
+
 type WakeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Highest durably queued input, not confirmation of execution.
@@ -148,6 +172,7 @@ type AcquireRequest struct {
 	ClaimId       string                 `protobuf:"bytes,2,opt,name=claim_id,json=claimId,proto3" json:"claim_id,omitempty"`
 	WorkerId      string                 `protobuf:"bytes,3,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	Capabilities  []string               `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -210,10 +235,28 @@ func (x *AcquireRequest) GetGeneration() uint64 {
 	return 0
 }
 
+func (x *AcquireRequest) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
 type ModelMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
 	Content       string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	Id            string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	ParentId      string                 `protobuf:"bytes,4,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
+	ToolCalls     []*ToolCall            `protobuf:"bytes,5,rep,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
+	ToolCallId    string                 `protobuf:"bytes,6,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
+	Name          string                 `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	Parts         []*Material            `protobuf:"bytes,8,rep,name=parts,proto3" json:"parts,omitempty"`
+	Reasoning     string                 `protobuf:"bytes,9,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Signature     string                 `protobuf:"bytes,10,opt,name=signature,proto3" json:"signature,omitempty"`
+	Provider      string                 `protobuf:"bytes,11,opt,name=provider,proto3" json:"provider,omitempty"`
+	RouteRef      string                 `protobuf:"bytes,12,opt,name=route_ref,json=routeRef,proto3" json:"route_ref,omitempty"`
+	Version       string                 `protobuf:"bytes,13,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -262,6 +305,83 @@ func (x *ModelMessage) GetContent() string {
 	return ""
 }
 
+func (x *ModelMessage) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetParentId() string {
+	if x != nil {
+		return x.ParentId
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetToolCalls() []*ToolCall {
+	if x != nil {
+		return x.ToolCalls
+	}
+	return nil
+}
+
+func (x *ModelMessage) GetToolCallId() string {
+	if x != nil {
+		return x.ToolCallId
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetParts() []*Material {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *ModelMessage) GetReasoning() string {
+	if x != nil {
+		return x.Reasoning
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetRouteRef() string {
+	if x != nil {
+		return x.RouteRef
+	}
+	return ""
+}
+
+func (x *ModelMessage) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
 type AcquireResponse struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	TurnId             string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
@@ -280,7 +400,9 @@ type AcquireResponse struct {
 	Messages           []*ModelMessage        `protobuf:"bytes,14,rep,name=messages,proto3" json:"messages,omitempty"`
 	WorkspaceId        *string                `protobuf:"bytes,15,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
 	// A duplicate wake of a terminal turn must never start another attempt.
-	Settled       bool `protobuf:"varint,16,opt,name=settled,proto3" json:"settled,omitempty"`
+	Settled       bool      `protobuf:"varint,16,opt,name=settled,proto3" json:"settled,omitempty"`
+	Plan          *Plan     `protobuf:"bytes,17,opt,name=plan,proto3" json:"plan,omitempty"`
+	Recovery      *Recovery `protobuf:"bytes,18,opt,name=recovery,proto3" json:"recovery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -427,6 +549,20 @@ func (x *AcquireResponse) GetSettled() bool {
 	return false
 }
 
+func (x *AcquireResponse) GetPlan() *Plan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+func (x *AcquireResponse) GetRecovery() *Recovery {
+	if x != nil {
+		return x.Recovery
+	}
+	return nil
+}
+
 type StreamModelRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
@@ -436,6 +572,12 @@ type StreamModelRequest struct {
 	Provider      string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
 	Messages      []*ModelMessage        `protobuf:"bytes,6,rep,name=messages,proto3" json:"messages,omitempty"`
 	SystemRole    string                 `protobuf:"bytes,7,opt,name=system_role,json=systemRole,proto3" json:"system_role,omitempty"`
+	Plan          *Plan                  `protobuf:"bytes,8,opt,name=plan,proto3" json:"plan,omitempty"`
+	RunNo         uint32                 `protobuf:"varint,9,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	RequestKey    string                 `protobuf:"bytes,10,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
+	BaseDigest    string                 `protobuf:"bytes,11,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
+	RetainPrefix  uint32                 `protobuf:"varint,12,opt,name=retain_prefix,json=retainPrefix,proto3" json:"retain_prefix,omitempty"`
+	PlanDigest    string                 `protobuf:"bytes,13,opt,name=plan_digest,json=planDigest,proto3" json:"plan_digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -519,15 +661,63 @@ func (x *StreamModelRequest) GetSystemRole() string {
 	return ""
 }
 
+func (x *StreamModelRequest) GetPlan() *Plan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+func (x *StreamModelRequest) GetRunNo() uint32 {
+	if x != nil {
+		return x.RunNo
+	}
+	return 0
+}
+
+func (x *StreamModelRequest) GetRequestKey() string {
+	if x != nil {
+		return x.RequestKey
+	}
+	return ""
+}
+
+func (x *StreamModelRequest) GetBaseDigest() string {
+	if x != nil {
+		return x.BaseDigest
+	}
+	return ""
+}
+
+func (x *StreamModelRequest) GetRetainPrefix() uint32 {
+	if x != nil {
+		return x.RetainPrefix
+	}
+	return 0
+}
+
+func (x *StreamModelRequest) GetPlanDigest() string {
+	if x != nil {
+		return x.PlanDigest
+	}
+	return ""
+}
+
 type TokenUsage struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	InputTokens  *uint64                `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3,oneof" json:"input_tokens,omitempty"`
 	OutputTokens *uint64                `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3,oneof" json:"output_tokens,omitempty"`
 	TotalTokens  *uint64                `protobuf:"varint,3,opt,name=total_tokens,json=totalTokens,proto3,oneof" json:"total_tokens,omitempty"`
 	// Provider-specific usage counters. No credentials, headers or raw prompts.
-	UsageJson     *string `protobuf:"bytes,4,opt,name=usage_json,json=usageJson,proto3,oneof" json:"usage_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	UsageJson       *string `protobuf:"bytes,4,opt,name=usage_json,json=usageJson,proto3,oneof" json:"usage_json,omitempty"`
+	CacheRead       *uint64 `protobuf:"varint,5,opt,name=cache_read,json=cacheRead,proto3,oneof" json:"cache_read,omitempty"`
+	CacheWrite      *uint64 `protobuf:"varint,6,opt,name=cache_write,json=cacheWrite,proto3,oneof" json:"cache_write,omitempty"`
+	ReasoningTokens *uint64 `protobuf:"varint,7,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`
+	Source          string  `protobuf:"bytes,8,opt,name=source,proto3" json:"source,omitempty"`
+	EvidenceVersion uint64  `protobuf:"varint,9,opt,name=evidence_version,json=evidenceVersion,proto3" json:"evidence_version,omitempty"`
+	CostMicros      *uint64 `protobuf:"varint,10,opt,name=cost_micros,json=costMicros,proto3,oneof" json:"cost_micros,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TokenUsage) Reset() {
@@ -588,19 +778,65 @@ func (x *TokenUsage) GetUsageJson() string {
 	return ""
 }
 
+func (x *TokenUsage) GetCacheRead() uint64 {
+	if x != nil && x.CacheRead != nil {
+		return *x.CacheRead
+	}
+	return 0
+}
+
+func (x *TokenUsage) GetCacheWrite() uint64 {
+	if x != nil && x.CacheWrite != nil {
+		return *x.CacheWrite
+	}
+	return 0
+}
+
+func (x *TokenUsage) GetReasoningTokens() uint64 {
+	if x != nil && x.ReasoningTokens != nil {
+		return *x.ReasoningTokens
+	}
+	return 0
+}
+
+func (x *TokenUsage) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *TokenUsage) GetEvidenceVersion() uint64 {
+	if x != nil {
+		return x.EvidenceVersion
+	}
+	return 0
+}
+
+func (x *TokenUsage) GetCostMicros() uint64 {
+	if x != nil && x.CostMicros != nil {
+		return *x.CostMicros
+	}
+	return 0
+}
+
 type StreamModelResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Contiguous, starting at 1. An EOF without a terminal frame is an error.
-	Seq            uint64      `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	AttemptId      string      `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	TextDelta      string      `protobuf:"bytes,3,opt,name=text_delta,json=textDelta,proto3" json:"text_delta,omitempty"`
-	ReasoningDelta string      `protobuf:"bytes,4,opt,name=reasoning_delta,json=reasoningDelta,proto3" json:"reasoning_delta,omitempty"`
-	ErrorMessage   string      `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	Complete       bool        `protobuf:"varint,6,opt,name=complete,proto3" json:"complete,omitempty"`
-	FinishReason   string      `protobuf:"bytes,7,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
-	Usage          *TokenUsage `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	Seq                uint64           `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	AttemptId          string           `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	TextDelta          string           `protobuf:"bytes,3,opt,name=text_delta,json=textDelta,proto3" json:"text_delta,omitempty"`
+	ReasoningDelta     string           `protobuf:"bytes,4,opt,name=reasoning_delta,json=reasoningDelta,proto3" json:"reasoning_delta,omitempty"`
+	ErrorMessage       string           `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	Complete           bool             `protobuf:"varint,6,opt,name=complete,proto3" json:"complete,omitempty"`
+	FinishReason       string           `protobuf:"bytes,7,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
+	Usage              *TokenUsage      `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
+	ToolCalls          []*ToolCall      `protobuf:"bytes,9,rep,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
+	Evidence           *RequestEvidence `protobuf:"bytes,10,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	ReasoningSignature string           `protobuf:"bytes,11,opt,name=reasoning_signature,json=reasoningSignature,proto3" json:"reasoning_signature,omitempty"`
+	ResponseId         string           `protobuf:"bytes,12,opt,name=response_id,json=responseId,proto3" json:"response_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *StreamModelResponse) Reset() {
@@ -689,6 +925,34 @@ func (x *StreamModelResponse) GetUsage() *TokenUsage {
 	return nil
 }
 
+func (x *StreamModelResponse) GetToolCalls() []*ToolCall {
+	if x != nil {
+		return x.ToolCalls
+	}
+	return nil
+}
+
+func (x *StreamModelResponse) GetEvidence() *RequestEvidence {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
+func (x *StreamModelResponse) GetReasoningSignature() string {
+	if x != nil {
+		return x.ReasoningSignature
+	}
+	return ""
+}
+
+func (x *StreamModelResponse) GetResponseId() string {
+	if x != nil {
+		return x.ResponseId
+	}
+	return ""
+}
+
 type ModelResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
@@ -697,6 +961,11 @@ type ModelResult struct {
 	ErrorMessage  string                 `protobuf:"bytes,4,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	FinishReason  string                 `protobuf:"bytes,5,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
 	Usage         *TokenUsage            `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
+	Runs          []*RunRecord           `protobuf:"bytes,7,rep,name=runs,proto3" json:"runs,omitempty"`
+	Actions       []*Action              `protobuf:"bytes,8,rep,name=actions,proto3" json:"actions,omitempty"`
+	TraceSeq      uint64                 `protobuf:"varint,9,opt,name=trace_seq,json=traceSeq,proto3" json:"trace_seq,omitempty"`
+	ContextJson   string                 `protobuf:"bytes,10,opt,name=context_json,json=contextJson,proto3" json:"context_json,omitempty"`
+	CauseId       string                 `protobuf:"bytes,11,opt,name=cause_id,json=causeId,proto3" json:"cause_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -771,6 +1040,41 @@ func (x *ModelResult) GetUsage() *TokenUsage {
 		return x.Usage
 	}
 	return nil
+}
+
+func (x *ModelResult) GetRuns() []*RunRecord {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+func (x *ModelResult) GetActions() []*Action {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *ModelResult) GetTraceSeq() uint64 {
+	if x != nil {
+		return x.TraceSeq
+	}
+	return 0
+}
+
+func (x *ModelResult) GetContextJson() string {
+	if x != nil {
+		return x.ContextJson
+	}
+	return ""
+}
+
+func (x *ModelResult) GetCauseId() string {
+	if x != nil {
+		return x.CauseId
+	}
+	return ""
 }
 
 type CommitRequest struct {
@@ -924,6 +1228,8 @@ type CommitResponse struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	CommittedRevision uint64                 `protobuf:"varint,1,opt,name=committed_revision,json=committedRevision,proto3" json:"committed_revision,omitempty"`
 	FinalEventId      string                 `protobuf:"bytes,2,opt,name=final_event_id,json=finalEventId,proto3" json:"final_event_id,omitempty"`
+	PendingCount      uint64                 `protobuf:"varint,3,opt,name=pending_count,json=pendingCount,proto3" json:"pending_count,omitempty"`
+	Epoch             uint64                 `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -970,6 +1276,20 @@ func (x *CommitResponse) GetFinalEventId() string {
 		return x.FinalEventId
 	}
 	return ""
+}
+
+func (x *CommitResponse) GetPendingCount() uint64 {
+	if x != nil {
+		return x.PendingCount
+	}
+	return 0
+}
+
+func (x *CommitResponse) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
 }
 
 type ConflictDetail struct {
@@ -1032,11 +1352,259 @@ func (x *ConflictDetail) GetHistoryRev() uint64 {
 	return 0
 }
 
+type RunRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunNo         uint32                 `protobuf:"varint,1,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	Provider      string                 `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Response      *ModelMessage          `protobuf:"bytes,5,opt,name=response,proto3" json:"response,omitempty"`
+	Usage         *TokenUsage            `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
+	FinishReason  string                 `protobuf:"bytes,7,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
+	ActionIds     []string               `protobuf:"bytes,8,rep,name=action_ids,json=actionIds,proto3" json:"action_ids,omitempty"`
+	StartedAtMs   int64                  `protobuf:"varint,9,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
+	FinishedAtMs  int64                  `protobuf:"varint,10,opt,name=finished_at_ms,json=finishedAtMs,proto3" json:"finished_at_ms,omitempty"`
+	ErrorClass    string                 `protobuf:"bytes,11,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
+	RequestKey    string                 `protobuf:"bytes,12,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
+	Digest        string                 `protobuf:"bytes,13,opt,name=digest,proto3" json:"digest,omitempty"`
+	Inputs        []*ModelMessage        `protobuf:"bytes,14,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunRecord) Reset() {
+	*x = RunRecord{}
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunRecord) ProtoMessage() {}
+
+func (x *RunRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunRecord.ProtoReflect.Descriptor instead.
+func (*RunRecord) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RunRecord) GetRunNo() uint32 {
+	if x != nil {
+		return x.RunNo
+	}
+	return 0
+}
+
+func (x *RunRecord) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *RunRecord) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *RunRecord) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *RunRecord) GetResponse() *ModelMessage {
+	if x != nil {
+		return x.Response
+	}
+	return nil
+}
+
+func (x *RunRecord) GetUsage() *TokenUsage {
+	if x != nil {
+		return x.Usage
+	}
+	return nil
+}
+
+func (x *RunRecord) GetFinishReason() string {
+	if x != nil {
+		return x.FinishReason
+	}
+	return ""
+}
+
+func (x *RunRecord) GetActionIds() []string {
+	if x != nil {
+		return x.ActionIds
+	}
+	return nil
+}
+
+func (x *RunRecord) GetStartedAtMs() int64 {
+	if x != nil {
+		return x.StartedAtMs
+	}
+	return 0
+}
+
+func (x *RunRecord) GetFinishedAtMs() int64 {
+	if x != nil {
+		return x.FinishedAtMs
+	}
+	return 0
+}
+
+func (x *RunRecord) GetErrorClass() string {
+	if x != nil {
+		return x.ErrorClass
+	}
+	return ""
+}
+
+func (x *RunRecord) GetRequestKey() string {
+	if x != nil {
+		return x.RequestKey
+	}
+	return ""
+}
+
+func (x *RunRecord) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *RunRecord) GetInputs() []*ModelMessage {
+	if x != nil {
+		return x.Inputs
+	}
+	return nil
+}
+
+type RecoveryDelta struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Runs          []*RunRecord           `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	Pending       []*ModelMessage        `protobuf:"bytes,2,rep,name=pending,proto3" json:"pending,omitempty"`
+	Provider      string                 `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	NextIntent    string                 `protobuf:"bytes,5,opt,name=next_intent,json=nextIntent,proto3" json:"next_intent,omitempty"`
+	HistoryRev    uint64                 `protobuf:"varint,6,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
+	UsedTokens    uint64                 `protobuf:"varint,7,opt,name=used_tokens,json=usedTokens,proto3" json:"used_tokens,omitempty"`
+	ViewSeq       uint64                 `protobuf:"varint,8,opt,name=view_seq,json=viewSeq,proto3" json:"view_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecoveryDelta) Reset() {
+	*x = RecoveryDelta{}
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoveryDelta) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoveryDelta) ProtoMessage() {}
+
+func (x *RecoveryDelta) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecoveryDelta.ProtoReflect.Descriptor instead.
+func (*RecoveryDelta) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RecoveryDelta) GetRuns() []*RunRecord {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+func (x *RecoveryDelta) GetPending() []*ModelMessage {
+	if x != nil {
+		return x.Pending
+	}
+	return nil
+}
+
+func (x *RecoveryDelta) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *RecoveryDelta) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *RecoveryDelta) GetNextIntent() string {
+	if x != nil {
+		return x.NextIntent
+	}
+	return ""
+}
+
+func (x *RecoveryDelta) GetHistoryRev() uint64 {
+	if x != nil {
+		return x.HistoryRev
+	}
+	return 0
+}
+
+func (x *RecoveryDelta) GetUsedTokens() uint64 {
+	if x != nil {
+		return x.UsedTokens
+	}
+	return 0
+}
+
+func (x *RecoveryDelta) GetViewSeq() uint64 {
+	if x != nil {
+		return x.ViewSeq
+	}
+	return 0
+}
+
 var File_lobehub_loop_v1_loop_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\n" +
-	"\x1alobehub/loop/v1/loop.proto\x12\x0flobehub.loop.v1\"\x98\x01\n" +
+	"\x1alobehub/loop/v1/loop.proto\x12\x0flobehub.loop.v1\x1a\x1clobehub/loop/v1/action.proto\x1a\x1dlobehub/loop/v1/control.proto\x1a\x1alobehub/loop/v1/plan.proto\"\x88\x02\n" +
 	"\vWakeRequest\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x17\n" +
 	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x1e\n" +
@@ -1044,19 +1612,37 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"generation\x18\x03 \x01(\x04R\n" +
 	"generation\x12!\n" +
 	"\faccepted_seq\x18\x04 \x01(\x04R\vacceptedSeq\x12\x12\n" +
-	"\x04kind\x18\x05 \x01(\tR\x04kind\"1\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12#\n" +
+	"\rworkspace_key\x18\x06 \x01(\tR\fworkspaceKey\x12$\n" +
+	"\x0efinal_event_id\x18\a \x01(\tR\ffinalEventId\x12#\n" +
+	"\rroute_version\x18\b \x01(\x04R\frouteVersion\"1\n" +
 	"\fWakeResponse\x12!\n" +
-	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\x81\x01\n" +
+	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\xa5\x01\n" +
 	"\x0eAcquireRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x19\n" +
 	"\bclaim_id\x18\x02 \x01(\tR\aclaimId\x12\x1b\n" +
 	"\tworker_id\x18\x03 \x01(\tR\bworkerId\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x04 \x01(\x04R\n" +
-	"generation\"<\n" +
+	"generation\x12\"\n" +
+	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\"\x99\x03\n" +
 	"\fModelMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\tR\acontent\"\xb1\x04\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x1b\n" +
+	"\tparent_id\x18\x04 \x01(\tR\bparentId\x128\n" +
+	"\n" +
+	"tool_calls\x18\x05 \x03(\v2\x19.lobehub.loop.v1.ToolCallR\ttoolCalls\x12 \n" +
+	"\ftool_call_id\x18\x06 \x01(\tR\n" +
+	"toolCallId\x12\x12\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x12/\n" +
+	"\x05parts\x18\b \x03(\v2\x19.lobehub.loop.v1.MaterialR\x05parts\x12\x1c\n" +
+	"\treasoning\x18\t \x01(\tR\treasoning\x12\x1c\n" +
+	"\tsignature\x18\n" +
+	" \x01(\tR\tsignature\x12\x1a\n" +
+	"\bprovider\x18\v \x01(\tR\bprovider\x12\x1b\n" +
+	"\troute_ref\x18\f \x01(\tR\brouteRef\x12\x18\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"\x93\x05\n" +
 	"\x0fAcquireResponse\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
@@ -1076,8 +1662,10 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"systemRole\x129\n" +
 	"\bmessages\x18\x0e \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\bmessages\x12&\n" +
 	"\fworkspace_id\x18\x0f \x01(\tH\x00R\vworkspaceId\x88\x01\x01\x12\x18\n" +
-	"\asettled\x18\x10 \x01(\bR\asettledB\x0f\n" +
-	"\r_workspace_id\"\xf0\x01\n" +
+	"\asettled\x18\x10 \x01(\bR\asettled\x12)\n" +
+	"\x04plan\x18\x11 \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x125\n" +
+	"\brecovery\x18\x12 \x01(\v2\x19.lobehub.loop.v1.RecoveryR\brecoveryB\x0f\n" +
+	"\r_workspace_id\"\xba\x03\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +
@@ -1087,18 +1675,42 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\bprovider\x18\x05 \x01(\tR\bprovider\x129\n" +
 	"\bmessages\x18\x06 \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\bmessages\x12\x1f\n" +
 	"\vsystem_role\x18\a \x01(\tR\n" +
-	"systemRole\"\xed\x01\n" +
+	"systemRole\x12)\n" +
+	"\x04plan\x18\b \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x12\x15\n" +
+	"\x06run_no\x18\t \x01(\rR\x05runNo\x12\x1f\n" +
+	"\vrequest_key\x18\n" +
+	" \x01(\tR\n" +
+	"requestKey\x12\x1f\n" +
+	"\vbase_digest\x18\v \x01(\tR\n" +
+	"baseDigest\x12#\n" +
+	"\rretain_prefix\x18\f \x01(\rR\fretainPrefix\x12\x1f\n" +
+	"\vplan_digest\x18\r \x01(\tR\n" +
+	"planDigest\"\x94\x04\n" +
 	"\n" +
 	"TokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x04H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
 	"\routput_tokens\x18\x02 \x01(\x04H\x01R\foutputTokens\x88\x01\x01\x12&\n" +
 	"\ftotal_tokens\x18\x03 \x01(\x04H\x02R\vtotalTokens\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"usage_json\x18\x04 \x01(\tH\x03R\tusageJson\x88\x01\x01B\x0f\n" +
+	"usage_json\x18\x04 \x01(\tH\x03R\tusageJson\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"cache_read\x18\x05 \x01(\x04H\x04R\tcacheRead\x88\x01\x01\x12$\n" +
+	"\vcache_write\x18\x06 \x01(\x04H\x05R\n" +
+	"cacheWrite\x88\x01\x01\x12.\n" +
+	"\x10reasoning_tokens\x18\a \x01(\x04H\x06R\x0freasoningTokens\x88\x01\x01\x12\x16\n" +
+	"\x06source\x18\b \x01(\tR\x06source\x12)\n" +
+	"\x10evidence_version\x18\t \x01(\x04R\x0fevidenceVersion\x12$\n" +
+	"\vcost_micros\x18\n" +
+	" \x01(\x04H\aR\n" +
+	"costMicros\x88\x01\x01B\x0f\n" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x0f\n" +
 	"\r_total_tokensB\r\n" +
-	"\v_usage_json\"\xa7\x02\n" +
+	"\v_usage_jsonB\r\n" +
+	"\v_cache_readB\x0e\n" +
+	"\f_cache_writeB\x13\n" +
+	"\x11_reasoning_tokensB\x0e\n" +
+	"\f_cost_micros\"\xf1\x03\n" +
 	"\x13StreamModelResponse\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1d\n" +
 	"\n" +
@@ -1109,7 +1721,14 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\x12\x1a\n" +
 	"\bcomplete\x18\x06 \x01(\bR\bcomplete\x12#\n" +
 	"\rfinish_reason\x18\a \x01(\tR\ffinishReason\x121\n" +
-	"\x05usage\x18\b \x01(\v2\x1b.lobehub.loop.v1.TokenUsageR\x05usage\"\xe8\x01\n" +
+	"\x05usage\x18\b \x01(\v2\x1b.lobehub.loop.v1.TokenUsageR\x05usage\x128\n" +
+	"\n" +
+	"tool_calls\x18\t \x03(\v2\x19.lobehub.loop.v1.ToolCallR\ttoolCalls\x12<\n" +
+	"\bevidence\x18\n" +
+	" \x01(\v2 .lobehub.loop.v1.RequestEvidenceR\bevidence\x12/\n" +
+	"\x13reasoning_signature\x18\v \x01(\tR\x12reasoningSignature\x12\x1f\n" +
+	"\vresponse_id\x18\f \x01(\tR\n" +
+	"responseId\"\xa6\x03\n" +
 	"\vModelResult\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x1f\n" +
@@ -1118,7 +1737,13 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\treasoning\x18\x03 \x01(\tR\treasoning\x12#\n" +
 	"\rerror_message\x18\x04 \x01(\tR\ferrorMessage\x12#\n" +
 	"\rfinish_reason\x18\x05 \x01(\tR\ffinishReason\x121\n" +
-	"\x05usage\x18\x06 \x01(\v2\x1b.lobehub.loop.v1.TokenUsageR\x05usage\"\xb4\x02\n" +
+	"\x05usage\x18\x06 \x01(\v2\x1b.lobehub.loop.v1.TokenUsageR\x05usage\x12.\n" +
+	"\x04runs\x18\a \x03(\v2\x1a.lobehub.loop.v1.RunRecordR\x04runs\x121\n" +
+	"\aactions\x18\b \x03(\v2\x17.lobehub.loop.v1.ActionR\aactions\x12\x1b\n" +
+	"\ttrace_seq\x18\t \x01(\x04R\btraceSeq\x12!\n" +
+	"\fcontext_json\x18\n" +
+	" \x01(\tR\vcontextJson\x12\x19\n" +
+	"\bcause_id\x18\v \x01(\tR\acauseId\"\xb4\x02\n" +
 	"\rCommitRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x1b\n" +
 	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12\x14\n" +
@@ -1130,21 +1755,59 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\finline_delta\x18\a \x01(\fH\x00R\vinlineDelta\x12\x1d\n" +
 	"\tdelta_ref\x18\b \x01(\tH\x00R\bdeltaRef\x126\n" +
 	"\x06result\x18\t \x01(\v2\x1c.lobehub.loop.v1.ModelResultH\x00R\x06resultB\a\n" +
-	"\x05delta\"e\n" +
+	"\x05delta\"\xa0\x01\n" +
 	"\x0eCommitResponse\x12-\n" +
 	"\x12committed_revision\x18\x01 \x01(\x04R\x11committedRevision\x12$\n" +
-	"\x0efinal_event_id\x18\x02 \x01(\tR\ffinalEventId\"l\n" +
+	"\x0efinal_event_id\x18\x02 \x01(\tR\ffinalEventId\x12#\n" +
+	"\rpending_count\x18\x03 \x01(\x04R\fpendingCount\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\"l\n" +
 	"\x0eConflictDetail\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12!\n" +
 	"\faccepted_seq\x18\x02 \x01(\x04R\vacceptedSeq\x12\x1f\n" +
 	"\vhistory_rev\x18\x03 \x01(\x04R\n" +
-	"historyRev2V\n" +
+	"historyRev\"\x80\x04\n" +
+	"\tRunRecord\x12\x15\n" +
+	"\x06run_no\x18\x01 \x01(\rR\x05runNo\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x1a\n" +
+	"\bprovider\x18\x03 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x129\n" +
+	"\bresponse\x18\x05 \x01(\v2\x1d.lobehub.loop.v1.ModelMessageR\bresponse\x121\n" +
+	"\x05usage\x18\x06 \x01(\v2\x1b.lobehub.loop.v1.TokenUsageR\x05usage\x12#\n" +
+	"\rfinish_reason\x18\a \x01(\tR\ffinishReason\x12\x1d\n" +
+	"\n" +
+	"action_ids\x18\b \x03(\tR\tactionIds\x12\"\n" +
+	"\rstarted_at_ms\x18\t \x01(\x03R\vstartedAtMs\x12$\n" +
+	"\x0efinished_at_ms\x18\n" +
+	" \x01(\x03R\ffinishedAtMs\x12\x1f\n" +
+	"\verror_class\x18\v \x01(\tR\n" +
+	"errorClass\x12\x1f\n" +
+	"\vrequest_key\x18\f \x01(\tR\n" +
+	"requestKey\x12\x16\n" +
+	"\x06digest\x18\r \x01(\tR\x06digest\x125\n" +
+	"\x06inputs\x18\x0e \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\x06inputs\"\xa8\x02\n" +
+	"\rRecoveryDelta\x12.\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1a.lobehub.loop.v1.RunRecordR\x04runs\x127\n" +
+	"\apending\x18\x02 \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\apending\x12\x1a\n" +
+	"\bprovider\x18\x03 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x1f\n" +
+	"\vnext_intent\x18\x05 \x01(\tR\n" +
+	"nextIntent\x12\x1f\n" +
+	"\vhistory_rev\x18\x06 \x01(\x04R\n" +
+	"historyRev\x12\x1f\n" +
+	"\vused_tokens\x18\a \x01(\x04R\n" +
+	"usedTokens\x12\x19\n" +
+	"\bview_seq\x18\b \x01(\x04R\aviewSeq2V\n" +
 	"\x0fDispatchService\x12C\n" +
-	"\x04Wake\x12\x1c.lobehub.loop.v1.WakeRequest\x1a\x1d.lobehub.loop.v1.WakeResponse2\xa6\x01\n" +
+	"\x04Wake\x12\x1c.lobehub.loop.v1.WakeRequest\x1a\x1d.lobehub.loop.v1.WakeResponse2\xb0\x02\n" +
 	"\vTurnService\x12L\n" +
-	"\aAcquire\x12\x1f.lobehub.loop.v1.AcquireRequest\x1a .lobehub.loop.v1.AcquireResponse\x12I\n" +
-	"\x06Commit\x12\x1e.lobehub.loop.v1.CommitRequest\x1a\x1f.lobehub.loop.v1.CommitResponse2l\n" +
-	"\x0eAdapterService\x12Z\n" +
+	"\aAcquire\x12\x1f.lobehub.loop.v1.AcquireRequest\x1a .lobehub.loop.v1.AcquireResponse\x12C\n" +
+	"\x04Sync\x12\x1c.lobehub.loop.v1.SyncRequest\x1a\x1d.lobehub.loop.v1.SyncResponse\x12C\n" +
+	"\x04Park\x12\x1c.lobehub.loop.v1.ParkRequest\x1a\x1d.lobehub.loop.v1.ParkResponse\x12I\n" +
+	"\x06Commit\x12\x1e.lobehub.loop.v1.CommitRequest\x1a\x1f.lobehub.loop.v1.CommitResponse2\xc5\x01\n" +
+	"\x0eAdapterService\x12W\n" +
+	"\n" +
+	"InvokeTool\x12\".lobehub.loop.v1.InvokeToolRequest\x1a#.lobehub.loop.v1.InvokeToolResponse0\x01\x12Z\n" +
 	"\vStreamModel\x12#.lobehub.loop.v1.StreamModelRequest\x1a$.lobehub.loop.v1.StreamModelResponse0\x01B:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
@@ -1159,7 +1822,7 @@ func file_lobehub_loop_v1_loop_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_loop_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*WakeRequest)(nil),         // 0: lobehub.loop.v1.WakeRequest
 	(*WakeResponse)(nil),        // 1: lobehub.loop.v1.WakeResponse
@@ -1173,26 +1836,60 @@ var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*CommitRequest)(nil),       // 9: lobehub.loop.v1.CommitRequest
 	(*CommitResponse)(nil),      // 10: lobehub.loop.v1.CommitResponse
 	(*ConflictDetail)(nil),      // 11: lobehub.loop.v1.ConflictDetail
+	(*RunRecord)(nil),           // 12: lobehub.loop.v1.RunRecord
+	(*RecoveryDelta)(nil),       // 13: lobehub.loop.v1.RecoveryDelta
+	(*ToolCall)(nil),            // 14: lobehub.loop.v1.ToolCall
+	(*Material)(nil),            // 15: lobehub.loop.v1.Material
+	(*Plan)(nil),                // 16: lobehub.loop.v1.Plan
+	(*Recovery)(nil),            // 17: lobehub.loop.v1.Recovery
+	(*RequestEvidence)(nil),     // 18: lobehub.loop.v1.RequestEvidence
+	(*Action)(nil),              // 19: lobehub.loop.v1.Action
+	(*SyncRequest)(nil),         // 20: lobehub.loop.v1.SyncRequest
+	(*ParkRequest)(nil),         // 21: lobehub.loop.v1.ParkRequest
+	(*InvokeToolRequest)(nil),   // 22: lobehub.loop.v1.InvokeToolRequest
+	(*SyncResponse)(nil),        // 23: lobehub.loop.v1.SyncResponse
+	(*ParkResponse)(nil),        // 24: lobehub.loop.v1.ParkResponse
+	(*InvokeToolResponse)(nil),  // 25: lobehub.loop.v1.InvokeToolResponse
 }
 var file_lobehub_loop_v1_loop_proto_depIdxs = []int32{
-	3,  // 0: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
-	3,  // 1: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	6,  // 2: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
-	6,  // 3: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
-	8,  // 4: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
-	0,  // 5: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
-	2,  // 6: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
-	9,  // 7: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
-	5,  // 8: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
-	1,  // 9: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
-	4,  // 10: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
-	10, // 11: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
-	7,  // 12: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
-	9,  // [9:13] is the sub-list for method output_type
-	5,  // [5:9] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	14, // 0: lobehub.loop.v1.ModelMessage.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	15, // 1: lobehub.loop.v1.ModelMessage.parts:type_name -> lobehub.loop.v1.Material
+	3,  // 2: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
+	16, // 3: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
+	17, // 4: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
+	3,  // 5: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
+	16, // 6: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
+	6,  // 7: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
+	14, // 8: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	18, // 9: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
+	6,  // 10: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
+	12, // 11: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
+	19, // 12: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
+	8,  // 13: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
+	3,  // 14: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
+	6,  // 15: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
+	3,  // 16: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
+	12, // 17: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
+	3,  // 18: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
+	0,  // 19: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
+	2,  // 20: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
+	20, // 21: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
+	21, // 22: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
+	9,  // 23: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
+	22, // 24: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
+	5,  // 25: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
+	1,  // 26: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
+	4,  // 27: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
+	23, // 28: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
+	24, // 29: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
+	10, // 30: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
+	25, // 31: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
+	7,  // 32: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
+	26, // [26:33] is the sub-list for method output_type
+	19, // [19:26] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_loop_proto_init() }
@@ -1200,6 +1897,9 @@ func file_lobehub_loop_v1_loop_proto_init() {
 	if File_lobehub_loop_v1_loop_proto != nil {
 		return
 	}
+	file_lobehub_loop_v1_action_proto_init()
+	file_lobehub_loop_v1_control_proto_init()
+	file_lobehub_loop_v1_plan_proto_init()
 	file_lobehub_loop_v1_loop_proto_msgTypes[4].OneofWrappers = []any{}
 	file_lobehub_loop_v1_loop_proto_msgTypes[6].OneofWrappers = []any{}
 	file_lobehub_loop_v1_loop_proto_msgTypes[9].OneofWrappers = []any{
@@ -1213,7 +1913,7 @@ func file_lobehub_loop_v1_loop_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_loop_proto_rawDesc), len(file_lobehub_loop_v1_loop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

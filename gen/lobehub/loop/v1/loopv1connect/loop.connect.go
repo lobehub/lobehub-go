@@ -41,8 +41,15 @@ const (
 	DispatchServiceWakeProcedure = "/lobehub.loop.v1.DispatchService/Wake"
 	// TurnServiceAcquireProcedure is the fully-qualified name of the TurnService's Acquire RPC.
 	TurnServiceAcquireProcedure = "/lobehub.loop.v1.TurnService/Acquire"
+	// TurnServiceSyncProcedure is the fully-qualified name of the TurnService's Sync RPC.
+	TurnServiceSyncProcedure = "/lobehub.loop.v1.TurnService/Sync"
+	// TurnServiceParkProcedure is the fully-qualified name of the TurnService's Park RPC.
+	TurnServiceParkProcedure = "/lobehub.loop.v1.TurnService/Park"
 	// TurnServiceCommitProcedure is the fully-qualified name of the TurnService's Commit RPC.
 	TurnServiceCommitProcedure = "/lobehub.loop.v1.TurnService/Commit"
+	// AdapterServiceInvokeToolProcedure is the fully-qualified name of the AdapterService's InvokeTool
+	// RPC.
+	AdapterServiceInvokeToolProcedure = "/lobehub.loop.v1.AdapterService/InvokeTool"
 	// AdapterServiceStreamModelProcedure is the fully-qualified name of the AdapterService's
 	// StreamModel RPC.
 	AdapterServiceStreamModelProcedure = "/lobehub.loop.v1.AdapterService/StreamModel"
@@ -121,6 +128,8 @@ func (UnimplementedDispatchServiceHandler) Wake(context.Context, *connect.Reques
 // TurnServiceClient is a client for the lobehub.loop.v1.TurnService service.
 type TurnServiceClient interface {
 	Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error)
+	Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error)
+	Park(context.Context, *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error)
 	Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error)
 }
 
@@ -141,6 +150,18 @@ func NewTurnServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(turnServiceMethods.ByName("Acquire")),
 			connect.WithClientOptions(opts...),
 		),
+		sync: connect.NewClient[v1.SyncRequest, v1.SyncResponse](
+			httpClient,
+			baseURL+TurnServiceSyncProcedure,
+			connect.WithSchema(turnServiceMethods.ByName("Sync")),
+			connect.WithClientOptions(opts...),
+		),
+		park: connect.NewClient[v1.ParkRequest, v1.ParkResponse](
+			httpClient,
+			baseURL+TurnServiceParkProcedure,
+			connect.WithSchema(turnServiceMethods.ByName("Park")),
+			connect.WithClientOptions(opts...),
+		),
 		commit: connect.NewClient[v1.CommitRequest, v1.CommitResponse](
 			httpClient,
 			baseURL+TurnServiceCommitProcedure,
@@ -153,12 +174,24 @@ func NewTurnServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 // turnServiceClient implements TurnServiceClient.
 type turnServiceClient struct {
 	acquire *connect.Client[v1.AcquireRequest, v1.AcquireResponse]
+	sync    *connect.Client[v1.SyncRequest, v1.SyncResponse]
+	park    *connect.Client[v1.ParkRequest, v1.ParkResponse]
 	commit  *connect.Client[v1.CommitRequest, v1.CommitResponse]
 }
 
 // Acquire calls lobehub.loop.v1.TurnService.Acquire.
 func (c *turnServiceClient) Acquire(ctx context.Context, req *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
 	return c.acquire.CallUnary(ctx, req)
+}
+
+// Sync calls lobehub.loop.v1.TurnService.Sync.
+func (c *turnServiceClient) Sync(ctx context.Context, req *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
+	return c.sync.CallUnary(ctx, req)
+}
+
+// Park calls lobehub.loop.v1.TurnService.Park.
+func (c *turnServiceClient) Park(ctx context.Context, req *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
+	return c.park.CallUnary(ctx, req)
 }
 
 // Commit calls lobehub.loop.v1.TurnService.Commit.
@@ -169,6 +202,8 @@ func (c *turnServiceClient) Commit(ctx context.Context, req *connect.Request[v1.
 // TurnServiceHandler is an implementation of the lobehub.loop.v1.TurnService service.
 type TurnServiceHandler interface {
 	Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error)
+	Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error)
+	Park(context.Context, *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error)
 	Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error)
 }
 
@@ -185,6 +220,18 @@ func NewTurnServiceHandler(svc TurnServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(turnServiceMethods.ByName("Acquire")),
 		connect.WithHandlerOptions(opts...),
 	)
+	turnServiceSyncHandler := connect.NewUnaryHandler(
+		TurnServiceSyncProcedure,
+		svc.Sync,
+		connect.WithSchema(turnServiceMethods.ByName("Sync")),
+		connect.WithHandlerOptions(opts...),
+	)
+	turnServiceParkHandler := connect.NewUnaryHandler(
+		TurnServiceParkProcedure,
+		svc.Park,
+		connect.WithSchema(turnServiceMethods.ByName("Park")),
+		connect.WithHandlerOptions(opts...),
+	)
 	turnServiceCommitHandler := connect.NewUnaryHandler(
 		TurnServiceCommitProcedure,
 		svc.Commit,
@@ -195,6 +242,10 @@ func NewTurnServiceHandler(svc TurnServiceHandler, opts ...connect.HandlerOption
 		switch r.URL.Path {
 		case TurnServiceAcquireProcedure:
 			turnServiceAcquireHandler.ServeHTTP(w, r)
+		case TurnServiceSyncProcedure:
+			turnServiceSyncHandler.ServeHTTP(w, r)
+		case TurnServiceParkProcedure:
+			turnServiceParkHandler.ServeHTTP(w, r)
 		case TurnServiceCommitProcedure:
 			turnServiceCommitHandler.ServeHTTP(w, r)
 		default:
@@ -210,12 +261,21 @@ func (UnimplementedTurnServiceHandler) Acquire(context.Context, *connect.Request
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Acquire is not implemented"))
 }
 
+func (UnimplementedTurnServiceHandler) Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Sync is not implemented"))
+}
+
+func (UnimplementedTurnServiceHandler) Park(context.Context, *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Park is not implemented"))
+}
+
 func (UnimplementedTurnServiceHandler) Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Commit is not implemented"))
 }
 
 // AdapterServiceClient is a client for the lobehub.loop.v1.AdapterService service.
 type AdapterServiceClient interface {
+	InvokeTool(context.Context, *connect.Request[v1.InvokeToolRequest]) (*connect.ServerStreamForClient[v1.InvokeToolResponse], error)
 	StreamModel(context.Context, *connect.Request[v1.StreamModelRequest]) (*connect.ServerStreamForClient[v1.StreamModelResponse], error)
 }
 
@@ -230,6 +290,12 @@ func NewAdapterServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 	baseURL = strings.TrimRight(baseURL, "/")
 	adapterServiceMethods := v1.File_lobehub_loop_v1_loop_proto.Services().ByName("AdapterService").Methods()
 	return &adapterServiceClient{
+		invokeTool: connect.NewClient[v1.InvokeToolRequest, v1.InvokeToolResponse](
+			httpClient,
+			baseURL+AdapterServiceInvokeToolProcedure,
+			connect.WithSchema(adapterServiceMethods.ByName("InvokeTool")),
+			connect.WithClientOptions(opts...),
+		),
 		streamModel: connect.NewClient[v1.StreamModelRequest, v1.StreamModelResponse](
 			httpClient,
 			baseURL+AdapterServiceStreamModelProcedure,
@@ -241,7 +307,13 @@ func NewAdapterServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 
 // adapterServiceClient implements AdapterServiceClient.
 type adapterServiceClient struct {
+	invokeTool  *connect.Client[v1.InvokeToolRequest, v1.InvokeToolResponse]
 	streamModel *connect.Client[v1.StreamModelRequest, v1.StreamModelResponse]
+}
+
+// InvokeTool calls lobehub.loop.v1.AdapterService.InvokeTool.
+func (c *adapterServiceClient) InvokeTool(ctx context.Context, req *connect.Request[v1.InvokeToolRequest]) (*connect.ServerStreamForClient[v1.InvokeToolResponse], error) {
+	return c.invokeTool.CallServerStream(ctx, req)
 }
 
 // StreamModel calls lobehub.loop.v1.AdapterService.StreamModel.
@@ -251,6 +323,7 @@ func (c *adapterServiceClient) StreamModel(ctx context.Context, req *connect.Req
 
 // AdapterServiceHandler is an implementation of the lobehub.loop.v1.AdapterService service.
 type AdapterServiceHandler interface {
+	InvokeTool(context.Context, *connect.Request[v1.InvokeToolRequest], *connect.ServerStream[v1.InvokeToolResponse]) error
 	StreamModel(context.Context, *connect.Request[v1.StreamModelRequest], *connect.ServerStream[v1.StreamModelResponse]) error
 }
 
@@ -261,6 +334,12 @@ type AdapterServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAdapterServiceHandler(svc AdapterServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	adapterServiceMethods := v1.File_lobehub_loop_v1_loop_proto.Services().ByName("AdapterService").Methods()
+	adapterServiceInvokeToolHandler := connect.NewServerStreamHandler(
+		AdapterServiceInvokeToolProcedure,
+		svc.InvokeTool,
+		connect.WithSchema(adapterServiceMethods.ByName("InvokeTool")),
+		connect.WithHandlerOptions(opts...),
+	)
 	adapterServiceStreamModelHandler := connect.NewServerStreamHandler(
 		AdapterServiceStreamModelProcedure,
 		svc.StreamModel,
@@ -269,6 +348,8 @@ func NewAdapterServiceHandler(svc AdapterServiceHandler, opts ...connect.Handler
 	)
 	return "/lobehub.loop.v1.AdapterService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case AdapterServiceInvokeToolProcedure:
+			adapterServiceInvokeToolHandler.ServeHTTP(w, r)
 		case AdapterServiceStreamModelProcedure:
 			adapterServiceStreamModelHandler.ServeHTTP(w, r)
 		default:
@@ -279,6 +360,10 @@ func NewAdapterServiceHandler(svc AdapterServiceHandler, opts ...connect.Handler
 
 // UnimplementedAdapterServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAdapterServiceHandler struct{}
+
+func (UnimplementedAdapterServiceHandler) InvokeTool(context.Context, *connect.Request[v1.InvokeToolRequest], *connect.ServerStream[v1.InvokeToolResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.AdapterService.InvokeTool is not implemented"))
+}
 
 func (UnimplementedAdapterServiceHandler) StreamModel(context.Context, *connect.Request[v1.StreamModelRequest], *connect.ServerStream[v1.StreamModelResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.AdapterService.StreamModel is not implemented"))
