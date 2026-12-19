@@ -26,6 +26,7 @@ const (
 func (s *Service) open(ctx context.Context, j *job) (*gateway.Publisher, error) {
 	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, gateway.Init{
 		OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
+		RouteVersion: j.RouteVersion,
 	})
 }
 
@@ -37,6 +38,9 @@ func event(j *job, kind string, data any, at int64) json.RawMessage {
 // Each persisted phase is a recovery boundary. Only claim may initiate an
 // attempt. In particular, a lost Commit response must not lead back to Acquire.
 func (s *Service) advance(ctx context.Context, j *job) error {
+	if j.Extended {
+		return s.executePlan(ctx, j, nil)
+	}
 	var pub *gateway.Publisher
 	defer func() {
 		if pub != nil {
@@ -45,7 +49,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 	}()
 	switch j.Phase {
 	case claim:
-		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation}, s.cfg.ServiceToken))
+		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation, Capabilities: features()}, s.cfg.ServiceToken))
 		if err != nil {
 			return err
 		}
@@ -59,6 +63,9 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 		j.Operation, j.User, j.Topic, j.Agent = turn.OperationId, turn.UserId, turn.TopicId, turn.AgentId
 		j.Seen, j.Epoch, j.Revision = turn.AcceptedSeq, turn.Epoch, turn.HistoryRev
 		j.Attempt = "attempt-" + j.ClaimID
+		if turn.Plan != nil {
+			return s.executePlan(ctx, j, turn)
+		}
 		pub, err = s.open(ctx, j)
 		if err != nil {
 			return err
@@ -143,7 +150,7 @@ func (s *Service) prepareCommit(j *job, result *v1.ModelResult) error {
 	if result.ErrorMessage != "" {
 		j.Reason = "error"
 	}
-	if result.FinishReason == "interrupted" {
+	if result.FinishReason == "interrupted" || result.FinishReason == "stopped" {
 		j.Reason = "interrupted"
 	}
 	wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(result)

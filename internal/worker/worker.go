@@ -63,7 +63,7 @@ func New(cfg Config) (*Service, error) {
 		cfg.QueueLimit = 4096
 	}
 	if cfg.TurnTimeout == 0 {
-		cfg.TurnTimeout = 10 * time.Minute
+		cfg.TurnTimeout = 24 * time.Hour
 	}
 	if cfg.Path == "" || cfg.Concurrency < 1 || cfg.Concurrency > 4096 || cfg.QueueLimit < 1 || cfg.TurnTimeout < time.Second {
 		return nil, errors.New("invalid journal path or worker limits")
@@ -77,12 +77,13 @@ func New(cfg Config) (*Service, error) {
 	s := &Service{
 		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
 		host:    rpc.NewTurnServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
-		adapter: rpc.NewAdapterServiceClient(client, cfg.AdapterURL, connect.WithReadMaxBytes(4<<20)),
+		adapter: rpc.NewAdapterServiceClient(client, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
 		actions: rpc.NewActionServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
 		traces:  rpc.NewTraceServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
 	}
 	s.ready.Store(true)
-	s.wg.Add(1)
+	s.wg.Add(2)
+	go s.shipDiagnostics(ctx)
 	go s.run(ctx)
 	return s, nil
 }

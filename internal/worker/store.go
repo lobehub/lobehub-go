@@ -56,6 +56,8 @@ type job struct {
 	Extended                                   bool
 	Resume, Park                               []byte
 	FinalRevision                              uint64
+	TraceIncomplete                            bool
+	traceRecords                               [][]byte
 }
 
 type journal struct {
@@ -82,7 +84,7 @@ func openJournal(path string, capacity int) (*journal, error) {
 	}
 	s := &journal{db: db, capacity: capacity}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{meta, jobs, due, rejected, targets} {
+		for _, b := range [][]byte{meta, jobs, due, rejected, targets, traceDue, traceLoss} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -200,10 +202,15 @@ func (s *journal) update(j *job, delay time.Duration) error {
 		if err := tx.Bucket(due).Delete(old); err != nil {
 			return err
 		}
+		if err := putDiagnostics(tx, j); err != nil {
+			return err
+		}
 		return save(tx, j)
 	})
 	if err != nil {
 		j.Due = int64(binary.BigEndian.Uint64(old))
+	} else {
+		j.traceRecords = nil
 	}
 	return err
 }

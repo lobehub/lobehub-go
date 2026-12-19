@@ -1,0 +1,399 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/gateway"
+)
+
+// A turn has exactly one writer. Provider and tool streams deliver frames to
+// this owner so an inbox transition cannot race with a terminal decision.
+type turn struct {
+	*Service
+	tracePool    map[string]bool
+	traceRefs    []string
+	traceList    string
+	j            *job
+	input        *v1.AcquireResponse
+	state        *v1.RecoveryDelta
+	signal       chan struct{}
+	pub          *gateway.Publisher
+	view         *liveView
+	contextJSON  string
+	prefix       []*v1.ModelMessage
+	prefixDigest string
+}
+
+var wire = proto.MarshalOptions{Deterministic: true}
+
+func sum(b []byte) []byte         { d := sha256.Sum256(b); return d[:] }
+func fingerprint(b []byte) string { return hex.EncodeToString(sum(b)) }
+func invalid(reason string) error {
+	return connect.NewError(connect.CodeInvalidArgument, errors.New(reason))
+}
+
+func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResponse) error {
+	t := &turn{Service: s, j: j, signal: make(chan struct{}, 1)}
+	key := string(j.key())
+	s.signals.Store(key, t.signal)
+	defer s.signals.Delete(key)
+	defer func() {
+		if t.pub != nil {
+			_ = t.pub.Close()
+		}
+	}()
+	if j.Phase == notifying {
+		return t.notifyEnd(ctx)
+	}
+	if input == nil {
+		input = &v1.AcquireResponse{}
+		if err := proto.Unmarshal(j.Resume, input); err != nil {
+			return err
+		}
+	}
+	t.input = input
+	if err := t.restore(); err != nil {
+		return err
+	}
+	t.view = s.newView(j)
+	defer s.views.CompareAndDelete(j.Operation, t.view)
+	if j.Phase == claim {
+		j.Extended = true
+		if err := t.checkpoint(running); err != nil {
+			return err
+		}
+	}
+	if j.Phase == dispatched {
+		// A dispatch with no locally durable response is uncertain. Never replay it.
+		t.state.NextIntent = "interrupted"
+		if err := t.checkpoint(running); err != nil {
+			return err
+		}
+	}
+	if j.Phase == parking || j.Phase == committing {
+		if err := t.boundary(ctx); err != nil || j.Phase != running {
+			return err
+		}
+	}
+	var err error
+	t.pub, err = s.open(ctx, j)
+	if err != nil {
+		return err
+	}
+	t.view.status(ctx, t.pub, j, "running")
+	for _, a := range input.Recovery.Actions {
+		t.view.action(ctx, t.pub, j, a)
+	}
+	for j.Phase == running {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if s.store.target(j) > j.Seen || t.nextRenewal() <= 0 {
+			if err = t.sync(ctx); err != nil {
+				return err
+			}
+		}
+		b := input.Plan.Budget
+		if b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
+			t.state.NextIntent = "deadline"
+		}
+		switch t.state.NextIntent {
+		case "model":
+			if (b.MaxRuns > 0 && uint32(len(t.state.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && t.state.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
+				t.state.NextIntent = "budget"
+				continue
+			}
+			err = t.model(ctx)
+		case "actions":
+			err = t.actionsStep(ctx)
+		default:
+			err = t.seal(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		if j.Phase == parking || j.Phase == committing {
+			if err = t.boundary(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (t *turn) restore() error {
+	j, in := t.j, t.input
+	plan := in.Plan
+	if plan.GetRoute().GetModel() == "" || plan.Route.Provider == "" || plan.Budget == nil || plan.Versions == nil || plan.Generation != j.Generation {
+		return invalid("invalid plan")
+	}
+	for _, feature := range plan.Features {
+		if !slices.Contains(features(), feature) {
+			return invalid("unsupported plan capability")
+		}
+	}
+	j.Workspace, j.Assistant, j.Source = in.GetWorkspaceId(), in.AssistantMessageId, in.UserMessageId
+	t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+	if in.Recovery == nil {
+		in.Recovery = &v1.Recovery{LastApplied: 1}
+	}
+	r := in.Recovery
+	if len(r.Checkpoint) > 0 {
+		if !bytes.Equal(sum(r.Checkpoint), r.Digest) || proto.Unmarshal(r.Checkpoint, t.state) != nil || t.state.HistoryRev != j.Revision {
+			return invalid("invalid continuation")
+		}
+	} else if len(r.Actions) > 0 {
+		t.state.NextIntent = "actions"
+	}
+	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
+	if err := t.apply(r.Commands, in.AcceptedSeq); err != nil {
+		return err
+	}
+	r.Commands = nil
+	return nil
+}
+
+func (t *turn) recovery() (*v1.Recovery, error) {
+	j := t.j
+	t.state.ViewSeq = j.ViewSeq
+	checkpoint, err := wire.Marshal(t.state)
+	if err != nil {
+		return nil, err
+	}
+	return &v1.Recovery{NextRun: uint32(len(t.state.Runs) + 1), LastApplied: j.Seen, TraceSeq: j.TraceSeq, Checkpoint: checkpoint, Digest: sum(checkpoint), CauseId: t.input.Plan.CauseId}, nil
+}
+
+func (t *turn) checkpoint(next phase) error {
+	j := t.j
+	r, err := t.recovery()
+	if err != nil {
+		return err
+	}
+	r.Actions = t.input.Recovery.Actions
+	t.input.Recovery = r
+	t.input.AcceptedSeq = j.Seen
+	j.Resume, err = wire.Marshal(t.input)
+	if err != nil {
+		return err
+	}
+	j.Retries, j.Phase = 0, next
+	return t.store.update(j, 0)
+}
+
+func (t *turn) nextRenewal() time.Duration {
+	lease := t.input.Plan.LeaseUntilMs
+	if lease == 0 {
+		return 5 * time.Minute
+	}
+	return time.Until(time.UnixMilli(lease).Add(-5 * time.Minute))
+}
+
+func (t *turn) sync(ctx context.Context) error {
+	j := t.j
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	response, err := t.host.Sync(call, request(&v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}, t.cfg.ServiceToken))
+	if err != nil {
+		return err
+	}
+	res := response.Msg
+	if res.Revoked {
+		t.state.NextIntent = "stopped"
+		return nil
+	}
+	if res.HistoryRev != j.Revision {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
+	}
+	if res.Plan != nil {
+		if res.Plan.Generation != j.Generation || res.Plan.Route == nil || res.Plan.Versions == nil || res.Plan.Budget == nil {
+			return invalid("invalid replacement plan")
+		}
+		t.input.Plan = res.Plan
+		t.prefix = nil
+		t.prefixDigest = ""
+	}
+	t.input.Plan.LeaseUntilMs = res.LeaseUntilMs
+	if err = t.apply(res.Commands, res.AcceptedSeq); err != nil {
+		return err
+	}
+	for _, cmd := range res.Commands {
+		if cmd.Action != nil {
+			t.view.action(ctx, t.pub, j, cmd.Action)
+		}
+		t.view.emit(ctx, t.pub, j, "command.applied", cmd.CommandId, cmd.Seq, map[string]any{"commandId": cmd.CommandId, "kind": cmd.Kind, "seq": cmd.Seq})
+	}
+	return nil
+}
+
+func (t *turn) action(a *v1.Action) {
+	actions := t.input.Recovery.Actions
+	for i, prior := range actions {
+		if prior.Proposal.ActionId == a.Proposal.ActionId {
+			if a.Version > prior.Version {
+				actions[i] = a
+			}
+			return
+		}
+	}
+	t.input.Recovery.Actions = append(actions, a)
+}
+
+func (t *turn) apply(commands []*v1.Command, high uint64) error {
+	for _, cmd := range commands {
+		if cmd.Seq <= t.j.Seen {
+			continue
+		}
+		if cmd.Seq != t.j.Seen+1 {
+			return errors.New("non-contiguous inbox")
+		}
+		if cmd.Action != nil {
+			if cmd.Action.GetProposal().GetCall() == nil {
+				return invalid("empty action")
+			}
+			t.action(cmd.Action)
+		}
+		if t.state.NextIntent != "stopped" {
+			switch cmd.Kind {
+			case "stop":
+				t.state.NextIntent = "stopped"
+			case "steer":
+				t.state.Pending = append(t.state.Pending, &v1.ModelMessage{Id: cmd.MessageId, Role: "user", Content: cmd.Text})
+				if t.state.NextIntent == "finish" {
+					t.state.NextIntent = "model"
+				}
+			case "decision", "receipt", "expire":
+				if t.state.NextIntent == "finish" {
+					t.state.NextIntent = "actions"
+				}
+			case "switch", "followUp", "start":
+				// The host owns switched routes and the successor for a follow-up.
+			default:
+				return invalid("unsupported inbox command")
+			}
+		}
+		t.j.Seen = cmd.Seq
+	}
+	if t.j.Seen != high {
+		return errors.New("missing inbox command")
+	}
+	return nil
+}
+
+func (t *turn) park(wait []string, until int64) error {
+	j := t.j
+	r, err := t.recovery()
+	if err != nil {
+		return err
+	}
+	req := &v1.ParkRequest{TurnId: j.Turn, ParkId: fmt.Sprintf("park-%s-%d", j.ClaimID, j.Seen), Epoch: j.Epoch, SeenSeq: j.Seen, HistoryRev: j.Revision, Recovery: r, WaitFor: wait, DeadlineMs: until, Reason: "action"}
+	j.Park, err = wire.Marshal(req)
+	if err != nil {
+		return err
+	}
+	return t.checkpoint(parking)
+}
+
+func (t *turn) seal(ctx context.Context) error {
+	j, d := t.j, t.state
+	result := &v1.ModelResult{AttemptId: j.Attempt, Runs: d.Runs, Actions: t.input.Recovery.Actions, CauseId: t.input.Plan.CauseId, TraceSeq: j.TraceSeq, ContextJson: t.contextJSON}
+	if len(d.Runs) > 0 {
+		last := d.Runs[len(d.Runs)-1]
+		result.AttemptId = last.AttemptId
+		result.OutputText, result.Reasoning = last.Response.GetContent(), last.Response.GetReasoning()
+		result.FinishReason, result.Usage = last.FinishReason, last.Usage
+	}
+	if d.NextIntent != "finish" {
+		result.FinishReason = d.NextIntent
+		if d.NextIntent != "stopped" {
+			result.ErrorMessage = "Turn ended: " + d.NextIntent
+		}
+	}
+	if err := t.checkpoint(running); err != nil {
+		return err
+	}
+	return t.prepareCommit(j, result)
+}
+
+// On INBOX_AHEAD the host did not seal. Reconcile the accepted commands
+// against the saved output. Transport failure retries only the original RPC.
+func (t *turn) boundary(ctx context.Context) error {
+	j := t.j
+	var err error
+	switch j.Phase {
+	case parking:
+		msg := &v1.ParkRequest{}
+		if err = proto.Unmarshal(j.Park, msg); err != nil {
+			return err
+		}
+		var res *connect.Response[v1.ParkResponse]
+		res, err = t.host.Park(ctx, request(msg, t.cfg.ServiceToken))
+		if err == nil && res.Msg.Parked {
+			j.Phase = parked
+			t.view.status(ctx, t.pub, j, "waiting")
+			return nil
+		}
+	case committing:
+		msg := &v1.CommitRequest{}
+		if err = proto.Unmarshal(j.Commit, msg); err != nil {
+			return err
+		}
+		var res *connect.Response[v1.CommitResponse]
+		res, err = t.host.Commit(ctx, request(msg, t.cfg.ServiceToken))
+		if err == nil {
+			ack := res.Msg
+			if ack.FinalEventId == "" || ack.CommittedRevision <= j.Revision {
+				return errors.New("invalid commit acknowledgement")
+			}
+			j.FinalID, j.FinalRevision, j.Pending = ack.FinalEventId, ack.CommittedRevision, ack.PendingCount
+			j.EventTime = time.Now().UnixMilli()
+			j.Phase = notifying
+			j.Commit, j.Resume = nil, nil
+			if err = t.finalize(); err != nil {
+				return err
+			}
+			return t.notifyEnd(ctx)
+		}
+	}
+	if err != nil {
+		var fault *connect.Error
+		if !errors.As(err, &fault) || fault.Code() != connect.CodeAborted {
+			return err
+		}
+		if fault.Message() != "INBOX_AHEAD" {
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("host revision changed"))
+		}
+	}
+	if err = t.sync(ctx); err != nil {
+		return err
+	}
+	j.Park, j.Commit = nil, nil
+	return t.checkpoint(running)
+}
+
+func (t *turn) notifyEnd(ctx context.Context) error {
+	j := t.j
+	if t.pub == nil {
+		pub, err := t.open(ctx, j)
+		if err != nil {
+			return err
+		}
+		t.pub = pub
+	}
+	if t.view == nil {
+		t.view = &liveView{data: &v1.SnapshotResponse{}}
+	}
+	t.view.emit(ctx, t.pub, j, "history.committed", j.Topic, j.FinalRevision, map[string]any{"historyRev": j.FinalRevision, "pendingCount": j.Pending, "turnId": j.Turn})
+	t.view.emit(ctx, t.pub, j, "result.available", j.Turn, j.FinalRevision, map[string]any{"operationId": j.Operation, "status": j.Reason})
+	return t.pub.End(ctx, j.FinalID, event(j, "agent_runtime_end", map[string]any{"reason": j.Reason, "pendingCount": j.Pending, "historyRev": j.FinalRevision}, j.EventTime))
+}
