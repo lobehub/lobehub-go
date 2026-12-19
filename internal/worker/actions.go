@@ -211,8 +211,15 @@ func (t *turn) invoke(ctx context.Context, a *v1.Action) error {
 	} else {
 		go func() { result <- t.adapterCall(child, input, updates) }()
 	}
+	timer := time.NewTimer(t.nextRenewal())
+	defer timer.Stop()
 	for {
 		select {
+		case <-timer.C:
+			if err = t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+				return err
+			}
+			timer.Reset(t.nextRenewal())
 		case <-child.Done():
 			if ctx.Err() != nil {
 				return ctx.Err()

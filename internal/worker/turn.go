@@ -33,6 +33,7 @@ type turn struct {
 	contextJSON  string
 	prefix       []*v1.ModelMessage
 	prefixDigest string
+	renewBy      time.Time
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -63,6 +64,10 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 	}
 	t.input = input
+	t.renewBy = time.Now()
+	if j.Phase == claim {
+		t.renewBy = t.renewBy.Add(renewInterval)
+	}
 	if err := t.restore(); err != nil {
 		return err
 	}
@@ -214,16 +219,22 @@ func (t *turn) checkpoint(next phase) error {
 	return t.store.update(j, 0)
 }
 
+// An admission can expire before the underlying owner lease. Anchor the
+// heartbeat to the previous Sync, not the start of each model or action.
+// Parked jobs do not hold a worker or run this timer.
+const renewInterval = 90 * time.Second
+
 func (t *turn) nextRenewal() time.Duration {
-	lease := t.input.Plan.LeaseUntilMs
-	if lease == 0 {
-		return 5 * time.Minute
+	wait := time.Until(t.renewBy)
+	if lease := t.input.Plan.LeaseUntilMs; lease > 0 {
+		wait = min(wait, time.Until(time.UnixMilli(lease).Add(-30*time.Second)))
 	}
-	return time.Until(time.UnixMilli(lease).Add(-5 * time.Minute))
+	return wait
 }
 
 func (t *turn) sync(ctx context.Context) error {
 	j := t.j
+	renewBy := time.Now().Add(renewInterval)
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := t.host.Sync(call, request(&v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}, t.cfg.ServiceToken))
@@ -250,6 +261,7 @@ func (t *turn) sync(ctx context.Context) error {
 		t.prefixDigest = ""
 	}
 	t.input.Plan.LeaseUntilMs = res.LeaseUntilMs
+	t.renewBy = renewBy
 	if err = t.apply(res.Commands, res.AcceptedSeq); err != nil {
 		return err
 	}
