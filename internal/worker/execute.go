@@ -163,8 +163,12 @@ func (s *Service) prepareCommit(j *job, result *v1.ModelResult) error {
 		return err
 	}
 	digest := sha256.Sum256(wire)
+	commitID := "commit-" + j.ClaimID
+	if j.Extended {
+		commitID = fmt.Sprintf("%s-%d", commitID, j.Seen)
+	}
 	msg := &v1.CommitRequest{
-		TurnId: j.Turn, CommitId: "commit-" + j.ClaimID, Epoch: j.Epoch, HistoryRev: j.Revision, SeenSeq: j.Seen, Digest: digest[:],
+		TurnId: j.Turn, CommitId: commitID, Epoch: j.Epoch, HistoryRev: j.Revision, SeenSeq: j.Seen, Digest: digest[:],
 		Delta: &v1.CommitRequest_Result{Result: result},
 	}
 	j.Commit, err = proto.Marshal(msg)

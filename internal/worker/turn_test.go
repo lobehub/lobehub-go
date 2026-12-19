@@ -30,6 +30,8 @@ type planHost struct {
 	scenario                      string
 	plan                          *v1.Plan
 	commands                      []*v1.Command
+	history                       []*v1.ModelMessage
+	provider                      func(int, *v1.StreamModelRequest) *v1.StreamModelResponse
 	waiting                       *v1.Recovery
 	action                        *v1.Action
 	input                         []*v1.StreamModelRequest
@@ -84,6 +86,7 @@ func (h *planHost) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 	}
 	h.acquisitions++
 	input := &v1.AcquireResponse{TurnId: "op1", OperationId: "op1", UserId: "owner", AssistantMessageId: "a", UserMessageId: "u", TopicId: "topic", AgentId: "agent", AcceptedSeq: uint64(1 + len(h.commands)), Epoch: uint64(h.acquisitions), HistoryRev: 3, Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: "task"}}}
+	input.Messages = append(slices.Clone(h.history), input.Messages...)
 	if h.waiting != nil {
 		input.Recovery = proto.CloneOf(h.waiting)
 		input.Recovery.Actions = []*v1.Action{proto.CloneOf(h.action)}
@@ -142,12 +145,19 @@ func (h *planHost) StreamModel(ctx context.Context, r *connect.Request[v1.Stream
 	q := r.Msg
 	h.mu.Lock()
 	h.input = append(h.input, q)
+	count := len(h.input)
 	if len(h.input) == 1 {
 		close(h.first)
 	}
 	h.mu.Unlock()
 	if q.PlanDigest == "" || q.Plan.Route.Model != q.Model || q.RunNo == 0 {
 		h.t.Error("invalid model plan")
+	}
+	if h.provider != nil {
+		if frame := h.provider(count, q); frame != nil {
+			frame.Seq, frame.AttemptId = 1, q.AttemptId
+			return s.Send(frame)
+		}
 	}
 	if h.scenario == "stop" {
 		select {
@@ -290,7 +300,7 @@ func TestPlanTransitions(t *testing.T) {
 					t.Error("park recovery did not advance epoch and inbox")
 				}
 			case "conflict":
-				if len(h.input) != 2 || h.input[1].Model != "other" || last.SeenSeq != 3 || output.Runs[1].Inputs[0].Content != "change" {
+				if len(h.input) != 2 || h.input[1].Model != "other" || last.SeenSeq != 3 || output.Runs[1].Inputs[0].Content != "change" || h.submitted[0].CommitId == last.CommitId {
 					t.Error("did not apply steer/switch to next attempt")
 				}
 			case "lost":

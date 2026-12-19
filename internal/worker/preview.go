@@ -20,7 +20,11 @@ func (s *Service) Preview(ctx context.Context, r *connect.Request[v1.PreviewRequ
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	estimate := plan.Estimate(q.Plan, plan.System(q.Plan), q.Messages)
+	out, err := new(plan.Compiler).Compile(plan.Input{Plan: q.Plan, History: q.Messages, Preview: true})
+	if err != nil {
+		return nil, invalid("invalid preview history")
+	}
+	estimate := out.Estimate
 	estimate.OperationId, estimate.HistoryRev, estimate.PendingActions = q.OperationId, q.HistoryRev, q.PendingActions
 	estimate.Unknown = append(estimate.Unknown, q.Unknown...)
 	return connect.NewResponse(estimate), nil

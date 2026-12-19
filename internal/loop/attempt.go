@@ -1,0 +1,147 @@
+// Package loop owns the pure state transitions. All clocks, receipts and
+// messages enter as data. It makes no network or storage calls.
+package loop
+
+import (
+	"time"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+)
+
+type Policy struct {
+	Repairs             int
+	Portable, Refreshed bool
+	Backoffs            uint32
+}
+type Decision struct {
+	Retry, Refresh bool
+	Delay          time.Duration
+}
+
+func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision {
+	// A TCP error, early EOF, partial response or usage is not proof of
+	// rejection. Never infer a second billable attempt from an uncertain one.
+	if run == nil || run.ErrorClass == "" || evidence == nil || run.Response.GetContent() != "" || run.Response.GetReasoning() != "" || len(run.Response.GetToolCalls()) > 0 || run.Usage != nil || run.ErrorClass != "provider_error" {
+		return Decision{}
+	}
+	if evidence.Disposition != "not_sent" && evidence.Disposition != "rejected" {
+		return Decision{}
+	}
+	switch evidence.ErrorClass {
+	case "context_length_exceeded":
+		if p.Repairs < 2 {
+			p.Repairs++
+			return Decision{Retry: true}
+		}
+	case "unsupported_feature":
+		if !p.Portable {
+			p.Portable = true
+			return Decision{Retry: true}
+		}
+	case "rate_limited":
+		if p.Backoffs < 2 {
+			delay := time.Second << p.Backoffs
+			p.Backoffs++
+			return Decision{Retry: true, Delay: delay}
+		}
+	case "plan_changed":
+		if evidence.Disposition == "not_sent" && !p.Refreshed {
+			p.Refreshed = true
+			return Decision{Retry: true, Refresh: true}
+		}
+	}
+	return Decision{}
+}
+
+func NextIntent(stopped, actionUpdate bool, run *v1.RunRecord, pending int) string {
+	switch {
+	case stopped:
+		return "stopped"
+	case run.ErrorClass != "":
+		return "error"
+	case len(run.Response.GetToolCalls()) > 0 || actionUpdate:
+		return "actions"
+	case pending > 0:
+		return "model"
+	default:
+		return "finish"
+	}
+}
+
+// Usage frames are cumulative snapshots. A late authoritative subset
+// replaces its own estimate and never drops another reported field.
+func MergeUsage(prior, fresh *v1.TokenUsage) *v1.TokenUsage {
+	if fresh == nil {
+		return prior
+	}
+	if prior == nil {
+		return fresh
+	}
+	if fresh.EvidenceVersion < prior.EvidenceVersion {
+		return prior
+	}
+	if prior.Source != "" && prior.Source != "estimated" && fresh.Source == "estimated" {
+		return prior
+	}
+	out := &v1.TokenUsage{
+		Source: fresh.Source, EvidenceVersion: fresh.EvidenceVersion, InputTokens: prior.InputTokens,
+		OutputTokens: prior.OutputTokens, TotalTokens: prior.TotalTokens, CacheRead: prior.CacheRead,
+		CacheWrite: prior.CacheWrite, ReasoningTokens: prior.ReasoningTokens, CostMicros: prior.CostMicros, UsageJson: prior.UsageJson,
+	}
+	if out.Source == "" {
+		out.Source = prior.Source
+	}
+	if fresh.InputTokens != nil {
+		out.InputTokens = fresh.InputTokens
+	}
+	if fresh.OutputTokens != nil {
+		out.OutputTokens = fresh.OutputTokens
+	}
+	if fresh.TotalTokens != nil {
+		out.TotalTokens = fresh.TotalTokens
+	}
+	if fresh.CacheRead != nil {
+		out.CacheRead = fresh.CacheRead
+	}
+	if fresh.CacheWrite != nil {
+		out.CacheWrite = fresh.CacheWrite
+	}
+	if fresh.ReasoningTokens != nil {
+		out.ReasoningTokens = fresh.ReasoningTokens
+	}
+	if fresh.CostMicros != nil {
+		out.CostMicros = fresh.CostMicros
+	}
+	if fresh.UsageJson != nil {
+		out.UsageJson = fresh.UsageJson
+	}
+	return out
+}
+func Counted(usage *v1.TokenUsage) uint64 {
+	if usage == nil {
+		return 0
+	}
+	if usage.TotalTokens != nil {
+		return usage.GetTotalTokens()
+	}
+	return Add(usage.GetInputTokens(), usage.GetOutputTokens())
+}
+
+func Add(a, b uint64) uint64 {
+	if a+b < a {
+		return ^uint64(0)
+	}
+	return a + b
+}
+
+// Limit takes the caller's clock as input. A rejected retry does not
+// consume another logical run. Tokens from all accepted attempts do count.
+func Limit(b *v1.Budget, d *v1.RecoveryDelta, now int64) string {
+	if b.DeadlineMs > 0 && now >= b.DeadlineMs {
+		return "deadline"
+	}
+	if (b.MaxRuns > 0 && uint32(len(d.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && d.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
+		return "budget"
+	}
+	return ""
+}

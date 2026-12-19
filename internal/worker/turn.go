@@ -15,6 +15,8 @@ import (
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	"github.com/lobehub/lobehub-go/internal/loop"
+	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
 // A turn has exactly one writer. Provider and tool streams deliver frames to
@@ -34,6 +36,12 @@ type turn struct {
 	prefix       []*v1.ModelMessage
 	prefixDigest string
 	renewBy      time.Time
+	engine       compiler.Compiler
+	compiled     *compiler.Compiled
+	actionChange bool
+	privateFrom  int
+	speed        loop.Speed
+	attemptPanel string
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -118,8 +126,8 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 		switch t.state.NextIntent {
 		case "model":
-			if (b.MaxRuns > 0 && uint32(len(t.state.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && t.state.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
-				t.state.NextIntent = "budget"
+			if reason := loop.Limit(b, t.state, time.Now().UnixMilli()); reason != "" {
+				t.state.NextIntent = reason
 				continue
 			}
 			err = t.model(ctx)
@@ -183,6 +191,8 @@ func (t *turn) restore() error {
 	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
 	j.PublicSeq = t.state.PublicViewSeq
 	t.contextJSON = t.state.ContextJson
+	t.engine.AppendOnly = true
+	t.state.DispatchSeq = max(t.state.DispatchSeq, uint64(len(t.state.Runs)))
 	if err := t.apply(r.Commands, in.AcceptedSeq); err != nil {
 		return err
 	}
@@ -256,7 +266,18 @@ func (t *turn) sync(ctx context.Context) error {
 		if res.Plan.Generation != j.Generation || res.Plan.Route == nil || res.Plan.Versions == nil || res.Plan.Budget == nil {
 			return invalid("invalid replacement plan")
 		}
+		for _, feature := range res.Plan.Features {
+			if !slices.Contains(features(), feature) {
+				return invalid("unsupported replacement capability")
+			}
+		}
+		// Once we have changed providers, returning to the previous one
+		// must not revive a stale signature or a private reference.
+		if res.Plan.Route.RouteRef != t.input.Plan.Route.RouteRef || res.Plan.Versions.Route != t.input.Plan.Versions.Route {
+			t.privateFrom = len(t.history())
+		}
 		t.input.Plan = res.Plan
+		t.input.SystemRole = ""
 		t.prefix = nil
 		t.prefixDigest = ""
 	}
@@ -311,6 +332,7 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 					t.state.NextIntent = "model"
 				}
 			case "decision", "receipt", "expire":
+				t.actionChange = true
 				if t.state.NextIntent == "finish" {
 					t.state.NextIntent = "actions"
 				}

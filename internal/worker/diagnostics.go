@@ -27,7 +27,7 @@ var (
 )
 
 func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence) {
-	if t.input.Plan.TracePolicy != "full" {
+	if req.Plan.TracePolicy != "full" || t.input.Plan.TracePolicy != "full" {
 		return
 	}
 	step := &v1.TraceStep{RunNo: run.RunNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
@@ -46,6 +46,16 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 		}
 	}
 	loop["usage"] = run.Usage
+	loop["speed"] = t.speed.Panel(run.ErrorClass != "")
+	if out := t.compiled; out != nil {
+		loop["inputDigest"], loop["rawInput"], loop["estimatedInput"], loop["reused"] = out.Digest, out.Raw, out.Estimate.Input, out.Reused
+		if len(out.Changes) > 0 {
+			loop["transformations"] = out.Changes
+		}
+		if len(out.Covered) > 0 {
+			loop["summarized"] = out.Covered
+		}
+	}
 	var calls []map[string]any
 	for _, call := range run.Response.ToolCalls {
 		d := t.definition(call.Name)
@@ -99,7 +109,7 @@ func (t *turn) contextEvidence(req *v1.StreamModelRequest, e *v1.RequestEvidence
 	}
 	t.traceRefs, t.traceList = refs, list
 	pool[list] = node
-	return map[string]any{"inputRefs": keys, "outputRef": list, "pool": pool, "metadata": json.RawMessage(t.contextJSON)}
+	return map[string]any{"inputRefs": keys, "outputRef": list, "pool": pool, "metadata": json.RawMessage(t.attemptPanel)}
 }
 
 func equalRefs(a, b []string) bool {

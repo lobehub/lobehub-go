@@ -109,7 +109,7 @@ func (p *projector) part(e *exchange, part *v1.Material) (*v1.Material, error) {
 	// portable excerpts are eligible as text substitutes.
 	if scoped && part.Kind == "excerpt" && part.Text != "" {
 		e.change(part.Id, "converted", "authorized_excerpt")
-		return &v1.Material{Id: part.Id, Kind: "text", Text: part.Text, Required: part.Required, Version: part.Version}, nil
+		return &v1.Material{Id: part.Id, Origin: part.Origin, Kind: "text", Text: part.Text, Required: part.Required, Version: part.Version}, nil
 	}
 	if part.Required {
 		return nil, ErrRequiredMaterial

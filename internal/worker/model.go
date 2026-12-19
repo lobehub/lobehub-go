@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/loop"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
@@ -28,82 +29,158 @@ func (t *turn) history() []*v1.ModelMessage {
 }
 
 func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string) {
-	estimate := compiler.Estimate(req.Plan, req.SystemRole, req.Messages)
+	estimate := t.compiled.Estimate
 	panel := compiler.Panel(estimate, req.AttemptId, run.StartedAtMs, run.Usage, disposition)
+	if speed := t.speed.Panel(run.ErrorClass != ""); speed != nil {
+		panel["speed"] = speed
+	}
 	raw, _ := json.Marshal(panel)
-	t.contextJSON = string(raw)
+	t.attemptPanel = string(raw)
+	// The last confirmed request is a fact. Preparation and transport
+	// ambiguity belong only to this attempt's diagnostics.
+	if disposition != "sent" && disposition != "rejected" {
+		return
+	}
+	t.contextJSON = t.attemptPanel
 	t.view.mu.Lock()
 	t.view.data.ContextJson = t.contextJSON
 	t.view.mu.Unlock()
 	t.view.emit(ctx, t.pub, t.j, "context.updated", req.AttemptId, t.j.ViewSeq+1, panel)
 }
 
+func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled, error) {
+	pins := map[string]bool{}
+	var pending uint32
+	for _, a := range t.input.Recovery.Actions {
+		switch a.Status {
+		case "pending", "approved", "claimed":
+			pins[a.Proposal.AttemptId] = true
+			pending++
+		}
+	}
+	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Portable: policy.Portable, Repair: policy.Repairs, Previous: previous})
+	if err == nil {
+		out.Estimate.PendingActions = pending
+	}
+	return out, err
+}
+
+// A logical run can have several physical attempts only when the adapter
+// positively rules out an accepted invocation. Every dispatch is fenced
+// before I/O and appears separately in the diagnostic log and cost ledger.
 func (t *turn) model(ctx context.Context) error {
 	j, d := t.j, t.state
-	// A switch command may replace the plan while the stream is in flight.
-	// Freeze this attempt's provider, policy and diagnostic evidence.
-	plan := proto.CloneOf(t.input.Plan)
-	route := plan.Route
-	if !compiler.Supports(route, "tools") {
-		plan.Tools = nil
-	}
+	var policy loop.Policy
+	var previous uint64
 	no := uint32(len(d.Runs) + 1)
-	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, no)
-	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: t.input.SystemRole, Messages: t.history(), RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
-	raw, err := wire.Marshal(req)
-	if err != nil {
-		return err
-	}
-	req.PlanDigest = fingerprint(raw)
-	now := time.Now().UnixMilli()
-	run := &v1.RunRecord{RunNo: no, Provider: route.Provider, Model: route.Model, StartedAtMs: now, AttemptId: j.Attempt, RequestKey: req.RequestKey, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
-	if err = t.checkpoint(dispatched); err != nil {
-		return err
-	}
-	d.Pending = nil
-	t.view.text(j.Attempt, "")
-	if j.Scope != "visitor" {
-		_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
-	}
-	t.contextPanel(ctx, req, run, "prepared")
-	evidence := t.streamAttempt(ctx, req, run)
-	run.FinishedAtMs = max(now, time.Now().UnixMilli())
-	if run.Usage != nil {
-		used := run.Usage.GetTotalTokens()
-		if run.Usage.TotalTokens == nil {
-			used = run.Usage.GetInputTokens() + run.Usage.GetOutputTokens()
+	t.actionChange = false
+	for {
+		out, err := t.compile(&policy, previous)
+		if err != nil {
+			switch {
+			case errors.Is(err, compiler.ErrBudget):
+				d.NextIntent = "context_budget"
+			case errors.Is(err, compiler.ErrRequiredMaterial):
+				d.NextIntent = "required_material"
+			default:
+				d.NextIntent = "invalid_context"
+			}
+			return t.checkpoint(running)
 		}
-		d.UsedTokens += used
-	}
-	disposition := evidence.GetDisposition()
-	if disposition == "" {
-		disposition = "unknown"
-		if run.Response.Content != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil {
+		t.compiled = out
+		route := out.Plan.Route
+		d.DispatchSeq++
+		j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, d.DispatchSeq)
+		key := fmt.Sprintf("%s/%d/%d", j.Turn, no, d.DispatchSeq)
+		req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: out.System, Messages: out.Messages, RunNo: no, Plan: out.Plan, RequestKey: key, PlanDigest: fingerprint([]byte(out.Digest + "/" + key))}
+		run := &v1.RunRecord{RunNo: no, Provider: route.Provider, Model: route.Model, AttemptId: j.Attempt, RequestKey: key, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
+		if err = t.checkpoint(dispatched); err != nil {
+			return err
+		}
+		d.Pending = nil
+		t.view.text(j.Attempt, "")
+		run.StartedAtMs = time.Now().UnixMilli()
+		if j.Scope != "visitor" {
+			_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": run.StartedAtMs}}, run.StartedAtMs))
+		}
+		t.speed = loop.Speed{Start: time.Now()}
+		evidence := t.streamAttempt(ctx, req, run)
+		run.FinishedAtMs = max(run.StartedAtMs, time.Now().UnixMilli())
+		d.UsedTokens = loop.Add(d.UsedTokens, loop.Counted(run.Usage))
+		disposition := evidence.GetDisposition()
+		if disposition == "" {
+			disposition = "unknown"
+		}
+		if run.Response.Content != "" || run.Response.Reasoning != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil {
 			disposition = "sent"
 		}
+		decision := policy.After(run, evidence)
+		if run.ErrorClass == "provider_error" && evidence.GetErrorClass() != "" {
+			run.ErrorClass = evidence.ErrorClass
+		}
+		t.contextPanel(ctx, req, run, disposition)
+		t.traceModel(req, run, evidence)
+		if j.Scope != "visitor" {
+			_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))
+		}
+		if !decision.Retry || d.NextIntent == "stopped" || ctx.Err() != nil {
+			d.Runs = append(d.Runs, run)
+			d.NextIntent = loop.NextIntent(d.NextIntent == "stopped", t.actionChange, run, len(d.Pending))
+			return t.checkpoint(running)
+		}
+		// Keep the original inputs ahead of steers accepted while streaming.
+		// Recovery at this fence is conservative: never synthesize a replay.
+		d.Pending = append(run.Inputs, d.Pending...)
+		if err = t.checkpoint(dispatched); err != nil {
+			return err
+		}
+		if err = t.recheck(ctx, decision.Delay); err != nil {
+			return err
+		}
+		if d.NextIntent != "model" {
+			return t.checkpoint(running)
+		}
+		if decision.Refresh && proto.Equal(out.Plan.Versions, t.input.Plan.Versions) {
+			d.NextIntent = "plan_changed"
+			return t.checkpoint(running)
+		}
+		previous = out.Estimate.Input
 	}
-	t.contextPanel(ctx, req, run, disposition)
-	d.Runs = append(d.Runs, run)
-	if d.NextIntent != "stopped" {
-		switch {
-		case run.ErrorClass != "":
-			d.NextIntent = "error"
-		case len(run.Response.ToolCalls) > 0:
-			d.NextIntent = "actions"
-		case len(d.Pending) > 0:
-			d.NextIntent = "model"
-		default:
-			d.NextIntent = "finish"
+}
+
+func (t *turn) recheck(ctx context.Context, delay time.Duration) error {
+	end := time.Now().Add(delay)
+	for {
+		if deadline := t.input.Plan.Budget.DeadlineMs; deadline > 0 && end.UnixMilli() >= deadline {
+			t.state.NextIntent = "deadline"
+			return nil
+		}
+		wait := min(time.Until(end), t.nextRenewal())
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-t.signal:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+		if err := t.sync(ctx); err != nil {
+			return err
+		}
+		if t.state.NextIntent != "model" {
+			return nil
+		}
+		if reason := loop.Limit(t.input.Plan.Budget, t.state, time.Now().UnixMilli()); reason != "" {
+			t.state.NextIntent = reason
+			return nil
+		}
+		if !time.Now().Before(end) {
+			return nil
 		}
 	}
-	t.traceModel(req, run, evidence)
-	if err = t.checkpoint(running); err != nil {
-		return err
-	}
-	if j.Scope != "visitor" {
-		_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))
-	}
-	return nil
 }
 
 type frameResult struct {
@@ -169,6 +246,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	defer cancel()
 	j := t.j
 	var content, reasoning strings.Builder
+	var tokens compiler.TextCounter
 	var seq, chunk uint64
 	var evidence *v1.RequestEvidence
 	timer := time.NewTimer(t.nextRenewal())
@@ -218,7 +296,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			timer.Reset(t.nextRenewal())
 		case frame, ok := <-frames:
 			if !ok {
-				if complete && run.ErrorClass == "" {
+				if complete && run.ErrorClass == "" && proto.Equal(req.Plan.Versions, t.input.Plan.Versions) {
 					t.prefix, t.prefixDigest = req.Messages, req.PlanDigest
 				}
 				return evidence
@@ -248,7 +326,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				evidence = f.Evidence
 			}
 			if f.Usage != nil {
-				run.Usage = f.Usage
+				run.Usage = loop.MergeUsage(run.Usage, f.Usage)
 			}
 			if complete && (f.Complete || f.TextDelta != "" || f.ReasoningDelta != "" || len(f.ToolCalls) > 0) {
 				run.ErrorClass = "after_finish"
@@ -257,6 +335,19 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			if proto.Size(f)-len(f.Evidence.GetRequestJson()) > maxOutputBytes || content.Len()+reasoning.Len()+len(f.TextDelta)+len(f.ReasoningDelta) > maxOutputBytes {
 				run.ErrorClass = "output_limit"
 				return evidence
+			}
+			at := time.Now()
+			if f.ReasoningDelta != "" {
+				t.speed.Observe(at, "reasoning", tokens.Write(f.ReasoningDelta))
+			}
+			if f.TextDelta != "" {
+				t.speed.Observe(at, "text", tokens.Write(f.TextDelta))
+			}
+			for _, call := range f.ToolCalls {
+				if call.Name != "" || call.ArgumentsJson != "" {
+					tokens.Write(call.Name)
+					t.speed.Observe(at, "tool", tokens.Write(call.ArgumentsJson))
+				}
 			}
 			content.WriteString(f.TextDelta)
 			reasoning.WriteString(f.ReasoningDelta)
@@ -272,6 +363,10 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			}
 			if f.Complete {
 				complete = true
+				if len(f.ToolCalls) > 0 && f.FinishReason != "tool_calls" && f.FinishReason != "function_call" && f.FinishReason != "stop" {
+					run.ErrorClass, run.FinishReason = "truncated_tool_call", f.FinishReason
+					return evidence
+				}
 				if len(f.ToolCalls) > 0 && !compiler.Supports(req.Plan.Route, "tools") {
 					run.ErrorClass, run.FinishReason = "unsupported_tool_call", "error"
 					return evidence

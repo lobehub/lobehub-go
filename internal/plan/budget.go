@@ -45,7 +45,16 @@ func Budget(r *v1.Route) (uint64, bool) {
 // Text is a deterministic fallback, not a provider tokenizer. Count escaped
 // structural bytes and non-ASCII characters separately and carry the source.
 func Text(s string) uint64 {
-	var quarters uint64
+	var counter TextCounter
+	return counter.Write(s)
+}
+
+// TextCounter rounds only once at the end of a prefix. Splitting one
+// provider event into many small text deltas does not inflate its speed.
+type TextCounter struct{ quarters uint64 }
+
+func (c *TextCounter) Write(s string) uint64 {
+	quarters := c.quarters
 	for _, r := range s {
 		switch {
 		case r > 127:
@@ -56,6 +65,7 @@ func Text(s string) uint64 {
 			quarters++
 		}
 	}
+	c.quarters = quarters
 	return (quarters + 3) / 4
 }
 

@@ -18,6 +18,7 @@ func TestPreviewIsReadOnlyAndDoesNotExposeSources(t *testing.T) {
 	defer web.Close()
 	client := rpc.NewContextServiceClient(web.Client(), web.URL)
 	q := &v1.PreviewRequest{OperationId: "op", Plan: proto.CloneOf(h.plan), HistoryRev: 3, PendingActions: 2, Unknown: []string{"uncommitted_tail"}, Messages: []*v1.ModelMessage{{Role: "user", Content: "secret body", Parts: []*v1.Material{{Kind: "image", AttachmentRef: "secret object"}}}}}
+	q.Plan.Route.Capabilities = append(q.Plan.Route.Capabilities, "image")
 	if _, err := client.Preview(t.Context(), request(q, "wrong")); err == nil {
 		t.Fatal("anonymous preview")
 	}
