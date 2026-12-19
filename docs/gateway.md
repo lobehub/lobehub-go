@@ -1,0 +1,98 @@
+# Gateway operation and verification
+
+The gateway is a separate process from the execution Worker. Connect browsers and devices to gateway ingress. Only the gateway accepts Worker publish and device requests. Keep the legacy endpoints, secrets, active operations and devices on their existing deployment.
+
+## Selecting a route
+
+Use `LOOP_GATEWAY_MODE=standalone` for the initial deployment. For `hybrid` configure at least one of the dedicated bridge pairs below. Omitting the mode infers it from the configured bridges. A pure DO route is rejected for `go-v1`. When a configured endpoint fails, the affected call fails on that route. There is no automatic switch to another engine or provider.
+
+| Configuration | Browser ingress | Device ingress | Worker destination |
+| --- | --- | --- | --- |
+| Standalone | Go | Go if enabled | Go |
+| Hybrid with Agent bridge | Agent edge | Go if enabled | Go |
+| Hybrid with Device bridge | Go | Device edge | Go |
+| Hybrid with both bridges | Agent edge | Device edge | Go |
+
+### Common configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `LOOP_GATEWAY_ADDR` | Listener address, default `:8081` |
+| `LOOP_GATEWAY_SERVICE_TOKEN` | Private Worker bearer for publication, device requests and revocation |
+| `LOOP_GATEWAY_JWT_SECRET` | Host ticket verification key |
+| `LOOP_GATEWAY_ADMIN_TOKEN` | Optional private management credential |
+| `LOOP_GATEWAY_ALLOWED_ORIGINS` | Comma-separated exact HTTP(S) origins for browser traffic |
+| `LOOP_GATEWAY_MAX_WINDOWS` | Concurrent v2 connections, default 32,768 |
+| `LOOP_GATEWAY_MAX_PUBLISHERS` | Concurrent publish sockets and separate device RPC admission limit, each default 4,096 |
+| `LOOP_AGENT_ROUTE_VERSION`, `LOOP_DEVICE_ROUTE_VERSION` | Positive integers up to 2^53 − 1. Each defaults to its bridge version or 1 |
+
+Use separate random credentials of at least 32 bytes for each purpose. Serve public routes over TLS. Deny public access to `/internal/*`. Scrub URLs, query strings and authorization headers in ingress and request logs. Browser mux tickets use HS256, issuer `urn:lobehub:loop`, audience `urn:lobehub:loop:gateway` and a lifetime of at most five minutes. Device and terminal tickets have audiences ending in `:device` and `:terminal`.
+
+### Local devices
+
+Enable `LOOP_DEVICE_JOURNAL` on a dedicated persistent volume, `LOOP_HOST_URL` for the application host, and `LOOP_DEVICE_RECEIPT_TOKEN` for the completion callback. Use a separate journal file per replica. The file stores dispatch IDs, target and action bindings, input digests, projected outcomes and receipt status. Restrict access to the volume and backups. Session credentials and executable arguments are excluded. The cleanup index removes expired registrations 24 hours after the dispatch deadline in bounded batches. A missing registration remains unconfirmed.
+
+The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `workspaceId`. The first message is JWT authentication. The native HTTP interface uses `/loop/v1/devices/{id}/sessions`, `tasks`, `heartbeat`, `progress` and `receipt`. Native task offers require a separate host claim. A reconnect gets probes for earlier uncertain actions. Terminal setup uses `POST /api/exec/open` and individual bearer credentials on `/loop/v1/terminals/{id}?role=device|client|reader`. Writers relay binary frames. A ticketed reader can request the bounded output suffix with `after`.
+
+### Hybrid transport
+
+Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. A Device bridge and local device journal cannot be enabled together.
+
+The v1 bridge groups requests by role, target, authorization scope and route version. Each target allows up to 32 concurrent streams. The negotiated frame limit is capped at 1 MiB, with at most 4 MiB awaiting acknowledgement per socket. A pool admits up to 4,096 targets. A stream closes when its task ends or is canceled. Its last reference starts a five-second idle timeout. A fresh acquisition invalidates the previous timer.
+
+Stable event identities support replay after a lost transport acknowledgement. A device dispatch with a lost acknowledgement is probed using its original dispatch ID. Authentication failures and protocol rejections stop the request. After a disconnect without pending work the pool does not redial. A bridge acknowledgement alone grants no authority to commit a turn, bill a user or repeat an external write.
+
+### Multiple replicas
+
+Configure `LOOP_GATEWAY_REDIS_URL` and `LOOP_DEPLOYMENT_ID` on all members. Use `rediss://` outside loopback. Provide Redis capacity for the retained tails and publisher identity sets. Use a dedicated namespace and avoid independent eviction of the identity records. A local gateway without Redis uses an in-process replay cache. Its restart requires a host view repair.
+
+Each operation uses one Redis hash slot. The publisher atomically fences previous writers, deduplicates event IDs and updates the authorized tail. Each projection retains up to 1,024 events or 2 MiB, plus terminal markers. The active TTL is 25 minutes. Writer release shortens the operation identity lifetime to 10 minutes. Each ingress follows its own cursor. Pub/Sub carries operation hints. A three-second reconciliation pass covers currently subscribed operations when notifications are lost. The gateway reports a gap when the retained suffix cannot cover a cursor. Only the host provides canonical history.
+
+For local devices with replicas, set `LOOP_GATEWAY_INSTANCE_ID`, a separate `LOOP_GATEWAY_PEER_TOKEN` and an identical `LOOP_GATEWAY_PEERS` JSON object on every node. Map stable instance IDs to direct internal HTTPS origins, for example `{"gw-a":"https://gw-a.internal","gw-b":"https://gw-b.internal"}`. Loopback HTTP is accepted for tests. Keep this network private. Membership and deployment identity are checked on peer requests. Redis stores short-lived routing metadata with hashed target or session keys. It contains no raw device ticket or executable argument. Sessions renew a 120-second lease. A missing route requires a new session.
+
+The durable journal shard is selected by rendezvous hashing over the user, workspace, device and fixed member IDs. Devices may move between ingress nodes while the journal stays on its persistent volume. Only that shard allocates session epochs and registers an action before any write. A lost route leaves earlier dispatch evidence intact. If the shard is unavailable, restore the same member and volume before resuming dispatch. Changing the member set can change shard ownership. Drain active work and migrate journal records before changing membership. Automatic journal replication and live resharding are outside this mode.
+
+## Cutover and drain
+
+1. Bring up the new gateway and verify `/healthz` and `/readyz`. Check the configured bridge role and route version using a synthetic operation. Keep the legacy ingress untouched.
+2. Pin new operations to their selected version. Send lookups and dispatches through the same route. Preserve the previous endpoint and journal for earlier probes and callbacks. Before moving an active device, retire its old dispatch authority and confirm that the new session epoch is current.
+3. On SIGTERM or interrupt, readiness fails and new sends are refused. The process gives active publishers and pending device actions up to 30 seconds. Closing an idle browser does not stop a task. Preserve any unresolved action for reconciliation by the original dispatch ID.
+4. During rollback keep earlier receipt mappings reachable. Never retry an uncertain write on another route. Treat unavailable history or lagging projections as a signal to fetch an authorized host snapshot.
+
+For revocation, the host calls `POST /internal/v1/revoke` with the Worker bearer and JSON containing `operationId` and `userId`. The cutoff fences old tickets. A shared owner window keeps unrelated subscriptions. Operation-scoped sockets close. A refreshed ticket must pass the host's current authorization check.
+
+## Local verification
+
+Use synthetic fixtures and a disposable local Redis. Run these commands at the repository root. The high-connection test uses a network-isolated container and the same Worker-side gateway client in a separate process. It does not touch the host's ephemeral port range or change any system limits.
+
+```sh
+go test -race ./cmd/gateway ./internal/gateway ./internal/device ./internal/bridge
+
+(
+  set -eu
+  cid=$(docker run --rm -d -p 127.0.0.1::6379 redis:7-alpine redis-server --save '' --appendonly no)
+  trap 'docker stop "$cid" >/dev/null' EXIT
+  endpoint=$(docker port "$cid" 6379)
+  LOOP_TEST_REDIS_URL="redis://$endpoint/0" go test -race -count=2 ./internal/gateway ./internal/device
+)
+
+LOOP_LOAD_IMAGE=redis:7-alpine scripts/gateway-load.sh
+```
+
+When both trusted edge fixture checkouts are installed locally, point `LOOP_GATEWAY_FIXTURES` to their parent directory and run `go test -race -count=1 -run 'TestLocal(GatewayPeers|PeerRevoke)$' ./internal/gateway`. The test starts local fixture processes with temporary configuration, synthetic keys and local bindings only. No production routes or credentials are required.
+
+The admin bearer enables `/internal/v1/admin/stats`, `metrics`, `operations`, per-operation `events` and observer `ticket`, plus `devices` for local device ingress. Compare the task counters `active_publish_streams`, `active_rpc`, `device_pending` and `bridge_streams` with the independent window and device counts. Compare `bridge_connections`, `bridge_idle`, `bridge_pending` and `bridge_bytes` before and after idle expiry. `tail_repairs` and `dropped_notices` track reconciliation. These metrics contain no operation or device labels.
+
+### Local results
+
+One isolated Linux arm64 run used a four-CPU, 4 GiB container. At each nonzero level it ran two 30-second idle heartbeat intervals and a third interval with four active tasks. The four tasks sent 100 event frames in total. The run took 182.51 seconds.
+
+| Windows | Devices | Worker FDs idle / busy / released | Worker goroutines idle / busy / released | Worker heap bytes after release | Dedicated streams after release |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 6 / 10 / 6 | 2 / 2 / 2 | 173,536 | 0 |
+| 1,000 | 1,000 | 6 / 10 / 6 | 2 / 2 / 2 | 178,512 | 0 |
+| 10,000 | 10,000 | 6 / 10 / 6 | 2 / 2 / 2 | 178,624 | 0 |
+
+The peer observed zero remaining publish streams, device RPCs and pending device actions after every level. A separate bridge fixture sent 201 frames across two targets, observed two handshakes and confirmed both connections closed. Replica tests exercise lost notifications, stale publishers, restricted replay, route deletion, device takeover, late receipts, native probes, and terminal cleanup.
+
+These measurements cover an isolated Go gateway and its task-side client. They do not measure the full application, TypeScript adapter, live execution leases, production TLS, Cloudflare billing or production capacity.

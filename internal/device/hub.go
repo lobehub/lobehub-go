@@ -117,7 +117,8 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
+	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout,
+		Transport: &http.Transport{MaxConnsPerHost: 32, MaxIdleConns: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: handshakeTimeout}},
 		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[string]chan Result), terminals: make(map[string]*terminal)}
 	h.startRoutes()
 	h.wg.Go(h.reap)
@@ -155,6 +156,9 @@ func (h *Hub) Register(m *http.ServeMux) {
 				http.Error(w, "forbidden", 403)
 				return
 			}
+			if r.Method == "POST" {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(handshakeTimeout))
+			}
 			if r.URL.Path == peerPath {
 				handler(w, r)
 				return
@@ -162,9 +166,6 @@ func (h *Hub) Register(m *http.ServeMux) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxWire)
 			if h.forward(w, r) {
 				return
-			}
-			if r.Method == "POST" {
-				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(handshakeTimeout))
 			}
 			handler(w, r)
 		})

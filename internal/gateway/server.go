@@ -59,12 +59,14 @@ type Config struct {
 }
 
 type Server struct {
-	gate    admission
-	cluster *cluster
-	cfg     Config
-	mux     *http.ServeMux
-	ctx     context.Context
-	cancel  context.CancelFunc
+	shutdownOnce sync.Once
+	shutdownErr  error
+	gate         admission
+	cluster      *cluster
+	cfg          Config
+	mux          *http.ServeMux
+	ctx          context.Context
+	cancel       context.CancelFunc
 	// All state transitions, replay and non-blocking queue operations share
 	// one order. Network I/O and ticket verification happen outside this lock.
 	mu          sync.Mutex
@@ -193,6 +195,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Close includes hijacked WebSocket connections which net/http's Shutdown
 // does not wait for. A canceled service never accepts additional connections.
 func (s *Server) Close() error {
+	s.shutdownOnce.Do(func() { s.shutdownErr = s.shutdown() })
+	return s.shutdownErr
+}
+
+func (s *Server) shutdown() error {
+	s.gate.draining.Store(true)
 	s.mu.Lock()
 	s.cancel()
 	s.mu.Unlock()

@@ -108,8 +108,10 @@ func run(ctx context.Context) error {
 			log.Print("Gateway drain deadline reached")
 		}
 		finish()
+		// Cancel idle native task streams before HTTP waits for their handlers.
+		closed := gw.Close()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdown)
+		return errors.Join(closed, server.Shutdown(shutdown))
 	}
 }
