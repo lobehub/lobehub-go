@@ -42,6 +42,7 @@ type turn struct {
 	privateFrom  int
 	speed        loop.Speed
 	attemptPanel string
+	saved        progress
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -67,7 +68,8 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	}
 	if input == nil {
 		input = &v1.AcquireResponse{}
-		if err := proto.Unmarshal(j.Resume, input); err != nil {
+		t.input = input
+		if err := t.reload(); err != nil {
 			return err
 		}
 	}
@@ -176,7 +178,10 @@ func (t *turn) restore() error {
 	default:
 		return invalid("unknown view scope")
 	}
-	t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+	local := t.state != nil
+	if !local {
+		t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+	}
 	if in.Recovery == nil {
 		in.Recovery = &v1.Recovery{LastApplied: 1}
 	}
@@ -185,7 +190,7 @@ func (t *turn) restore() error {
 		if !bytes.Equal(sum(r.Checkpoint), r.Digest) || proto.Unmarshal(r.Checkpoint, t.state) != nil || t.state.HistoryRev != j.Revision {
 			return invalid("invalid continuation")
 		}
-	} else if len(r.Actions) > 0 {
+	} else if !local && len(r.Actions) > 0 {
 		t.state.NextIntent = "actions"
 	}
 	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
@@ -214,19 +219,19 @@ func (t *turn) recovery() (*v1.Recovery, error) {
 
 func (t *turn) checkpoint(next phase) error {
 	j := t.j
-	r, err := t.recovery()
-	if err != nil {
-		return err
-	}
-	r.Actions = t.input.Recovery.Actions
-	t.input.Recovery = r
+	t.state.ViewSeq, t.state.PublicViewSeq, t.state.ContextJson = j.ViewSeq, j.PublicSeq, t.contextJSON
 	t.input.AcceptedSeq = j.Seen
-	j.Resume, err = wire.Marshal(t.input)
+	writes, err := t.changes()
 	if err != nil {
 		return err
 	}
+	j.Resume, j.writes = nil, writes
 	j.Retries, j.Phase = 0, next
-	return t.store.update(j, 0)
+	if err = t.store.update(j, 0); err != nil {
+		return err
+	}
+	t.saved.track(t)
+	return nil
 }
 
 // An admission can expire before the underlying owner lease. Anchor the
@@ -301,10 +306,12 @@ func (t *turn) action(a *v1.Action) {
 		if prior.Proposal.ActionId == a.Proposal.ActionId {
 			if a.Version > prior.Version {
 				actions[i] = a
+				t.saved.changed(i)
 			}
 			return
 		}
 	}
+	t.saved.changed(len(actions))
 	t.input.Recovery.Actions = append(actions, a)
 }
 

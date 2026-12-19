@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -60,6 +61,8 @@ type job struct {
 	FinalRevision                              uint64
 	TraceIncomplete                            bool
 	traceRecords                               [][]byte
+	RecordRevision                             uint64
+	writes                                     *changes
 }
 
 type journal struct {
@@ -86,7 +89,7 @@ func openJournal(path string, capacity int) (*journal, error) {
 	}
 	s := &journal{db: db, capacity: capacity}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{meta, jobs, due, rejected, targets, traceDue, traceLoss} {
+		for _, b := range [][]byte{meta, jobs, due, rejected, targets, traceDue, traceLoss, segments} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -199,9 +202,16 @@ func (s *journal) next(active map[string]bool) (*job, error) {
 
 func (s *journal) update(j *job, delay time.Duration) error {
 	old := j.index()
+	revision := j.RecordRevision
 	j.Due = time.Now().Add(delay).UnixNano()
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if key, _ := tx.Bucket(due).Cursor().Seek(old); !bytes.Equal(key, old) {
+			return errSuperseded
+		}
 		if err := tx.Bucket(due).Delete(old); err != nil {
+			return err
+		}
+		if err := putSegments(tx, j); err != nil {
 			return err
 		}
 		if err := putDiagnostics(tx, j); err != nil {
@@ -211,8 +221,10 @@ func (s *journal) update(j *job, delay time.Duration) error {
 	})
 	if err != nil {
 		j.Due = int64(binary.BigEndian.Uint64(old))
+		j.RecordRevision = revision
 	} else {
 		j.traceRecords = nil
+		j.writes = nil
 	}
 	return err
 }
@@ -222,6 +234,12 @@ func (s *journal) remove(j *job, reason string) error {
 		b := tx.Bucket(jobs)
 		if b.Get(j.key()) == nil {
 			return nil
+		}
+		if key, _ := tx.Bucket(due).Cursor().Seek(j.index()); !bytes.Equal(key, j.index()) {
+			return errSuperseded
+		}
+		if err := tx.Bucket(segments).DeleteBucket(j.key()); err != nil && !errors.Is(err, bolt.ErrBucketNotFound) {
+			return err
 		}
 		if reason != "" {
 			// Bounded, content-free audit trail. A permanently rejected
