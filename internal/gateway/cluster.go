@@ -382,7 +382,8 @@ func (s *Server) syncTail(n notice) {
 			continue
 		}
 		s.mu.Lock()
-		if lifecycle && scope == "owner" && snap != nil && snap.Scope != "visitor" && n.Kind == snap.status {
+		announce := lifecycle && scope == "owner" && snap != nil && snap.Scope != "visitor" && n.Kind == snap.status
+		if announce && n.Kind == "running" {
 			s.lifecycle(&operation{Init: snap.Init, revokedAt: snap.revoked}, n.Kind)
 		}
 		for b, sub := range group.clients {
@@ -425,6 +426,11 @@ func (s *Server) syncTail(n notice) {
 			} else {
 				b.subs[n.ID] = sub
 			}
+		}
+		// The mux may unsubscribe when it receives a terminal lifecycle.
+		// Queue the owner's final event and session_complete first.
+		if announce && n.Kind != "running" {
+			s.lifecycle(&operation{Init: snap.Init, revokedAt: snap.revoked}, n.Kind)
 		}
 		s.mu.Unlock()
 	}
