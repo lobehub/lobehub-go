@@ -860,15 +860,20 @@ type RequestEvidence struct {
 	Protocol       string                 `protobuf:"bytes,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	DispatchedAtMs int64                  `protobuf:"varint,3,opt,name=dispatched_at_ms,json=dispatchedAtMs,proto3" json:"dispatched_at_ms,omitempty"`
 	// Sanitized encoding information, never provider credentials.
-	MappingJson   string `protobuf:"bytes,4,opt,name=mapping_json,json=mappingJson,proto3" json:"mapping_json,omitempty"`
-	EncodedBytes  uint64 `protobuf:"varint,5,opt,name=encoded_bytes,json=encodedBytes,proto3" json:"encoded_bytes,omitempty"`
-	RequestRef    string `protobuf:"bytes,6,opt,name=request_ref,json=requestRef,proto3" json:"request_ref,omitempty"`
-	RequestJson   string `protobuf:"bytes,7,opt,name=request_json,json=requestJson,proto3" json:"request_json,omitempty"`
-	UpstreamId    string `protobuf:"bytes,8,opt,name=upstream_id,json=upstreamId,proto3" json:"upstream_id,omitempty"`
-	Disposition   string `protobuf:"bytes,9,opt,name=disposition,proto3" json:"disposition,omitempty"`
-	ErrorClass    string `protobuf:"bytes,10,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MappingJson  string `protobuf:"bytes,4,opt,name=mapping_json,json=mappingJson,proto3" json:"mapping_json,omitempty"`
+	EncodedBytes uint64 `protobuf:"varint,5,opt,name=encoded_bytes,json=encodedBytes,proto3" json:"encoded_bytes,omitempty"`
+	RequestRef   string `protobuf:"bytes,6,opt,name=request_ref,json=requestRef,proto3" json:"request_ref,omitempty"`
+	RequestJson  string `protobuf:"bytes,7,opt,name=request_json,json=requestJson,proto3" json:"request_json,omitempty"`
+	UpstreamId   string `protobuf:"bytes,8,opt,name=upstream_id,json=upstreamId,proto3" json:"upstream_id,omitempty"`
+	Disposition  string `protobuf:"bytes,9,opt,name=disposition,proto3" json:"disposition,omitempty"`
+	ErrorClass   string `protobuf:"bytes,10,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
+	// When set, request_json.messages and mapping_json.roles contain only
+	// the suffix. The retained count includes a system message, if present.
+	// All other input parameters are complete. No digest means a full list.
+	MessageBaseDigest string `protobuf:"bytes,11,opt,name=message_base_digest,json=messageBaseDigest,proto3" json:"message_base_digest,omitempty"`
+	RetainedMessages  uint32 `protobuf:"varint,12,opt,name=retained_messages,json=retainedMessages,proto3" json:"retained_messages,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RequestEvidence) Reset() {
@@ -969,6 +974,20 @@ func (x *RequestEvidence) GetErrorClass() string {
 		return x.ErrorClass
 	}
 	return ""
+}
+
+func (x *RequestEvidence) GetMessageBaseDigest() string {
+	if x != nil {
+		return x.MessageBaseDigest
+	}
+	return ""
+}
+
+func (x *RequestEvidence) GetRetainedMessages() uint32 {
+	if x != nil {
+		return x.RetainedMessages
+	}
+	return 0
 }
 
 var File_lobehub_loop_v1_plan_proto protoreflect.FileDescriptor
@@ -1072,7 +1091,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	" \x01(\tR\acauseId\x12$\n" +
 	"\x0elease_until_ms\x18\v \x01(\x03R\fleaseUntilMs\x12\x19\n" +
 	"\bgroup_id\x18\f \x01(\tR\agroupId\x12\x1b\n" +
-	"\tthread_id\x18\r \x01(\tR\bthreadId\"\xdf\x02\n" +
+	"\tthread_id\x18\r \x01(\tR\bthreadId\"\xbc\x03\n" +
 	"\x0fRequestEvidence\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12(\n" +
@@ -1087,7 +1106,9 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\vdisposition\x18\t \x01(\tR\vdisposition\x12\x1f\n" +
 	"\verror_class\x18\n" +
 	" \x01(\tR\n" +
-	"errorClassB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"errorClass\x12.\n" +
+	"\x13message_base_digest\x18\v \x01(\tR\x11messageBaseDigest\x12+\n" +
+	"\x11retained_messages\x18\f \x01(\rR\x10retainedMessagesB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_plan_proto_rawDescOnce sync.Once

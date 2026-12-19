@@ -890,22 +890,26 @@ func (x *AcquireResponse) GetViewScope() string {
 }
 
 type StreamModelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
-	Provider      string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
-	Messages      []*ModelMessage        `protobuf:"bytes,6,rep,name=messages,proto3" json:"messages,omitempty"`
-	SystemRole    string                 `protobuf:"bytes,7,opt,name=system_role,json=systemRole,proto3" json:"system_role,omitempty"`
-	Plan          *Plan                  `protobuf:"bytes,8,opt,name=plan,proto3" json:"plan,omitempty"`
-	RunNo         uint32                 `protobuf:"varint,9,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
-	RequestKey    string                 `protobuf:"bytes,10,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
-	BaseDigest    string                 `protobuf:"bytes,11,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
-	RetainPrefix  uint32                 `protobuf:"varint,12,opt,name=retain_prefix,json=retainPrefix,proto3" json:"retain_prefix,omitempty"`
-	PlanDigest    string                 `protobuf:"bytes,13,opt,name=plan_digest,json=planDigest,proto3" json:"plan_digest,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TurnId       string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Epoch        uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	AttemptId    string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	Model        string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Provider     string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
+	Messages     []*ModelMessage        `protobuf:"bytes,6,rep,name=messages,proto3" json:"messages,omitempty"`
+	SystemRole   string                 `protobuf:"bytes,7,opt,name=system_role,json=systemRole,proto3" json:"system_role,omitempty"`
+	Plan         *Plan                  `protobuf:"bytes,8,opt,name=plan,proto3" json:"plan,omitempty"`
+	RunNo        uint32                 `protobuf:"varint,9,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	RequestKey   string                 `protobuf:"bytes,10,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
+	BaseDigest   string                 `protobuf:"bytes,11,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
+	RetainPrefix uint32                 `protobuf:"varint,12,opt,name=retain_prefix,json=retainPrefix,proto3" json:"retain_prefix,omitempty"`
+	PlanDigest   string                 `protobuf:"bytes,13,opt,name=plan_digest,json=planDigest,proto3" json:"plan_digest,omitempty"`
+	// This caller has the full sanitized projection for base_digest. The
+	// adapter can omit exactly that prefix from evidence, never from its
+	// request to the model. Unset retains full evidence for old callers.
+	AcceptEvidenceDelta bool `protobuf:"varint,14,opt,name=accept_evidence_delta,json=acceptEvidenceDelta,proto3" json:"accept_evidence_delta,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *StreamModelRequest) Reset() {
@@ -1027,6 +1031,13 @@ func (x *StreamModelRequest) GetPlanDigest() string {
 		return x.PlanDigest
 	}
 	return ""
+}
+
+func (x *StreamModelRequest) GetAcceptEvidenceDelta() bool {
+	if x != nil {
+		return x.AcceptEvidenceDelta
+	}
+	return false
 }
 
 type TokenUsage struct {
@@ -2068,7 +2079,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\n" +
 	"view_scope\x18\x14 \x01(\tR\tviewScopeB\x0f\n" +
 	"\r_workspace_idB\x11\n" +
-	"\x0f_viewer_user_id\"\xba\x03\n" +
+	"\x0f_viewer_user_id\"\xee\x03\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +
@@ -2088,7 +2099,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"baseDigest\x12#\n" +
 	"\rretain_prefix\x18\f \x01(\rR\fretainPrefix\x12\x1f\n" +
 	"\vplan_digest\x18\r \x01(\tR\n" +
-	"planDigest\"\x94\x04\n" +
+	"planDigest\x122\n" +
+	"\x15accept_evidence_delta\x18\x0e \x01(\bR\x13acceptEvidenceDelta\"\x94\x04\n" +
 	"\n" +
 	"TokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x04H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
