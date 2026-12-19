@@ -88,6 +88,9 @@ func (s *Server) open(ws *websocket.Conn, init Init) string {
 		return "capacity"
 	}
 	op := &operation{Init: init, status: "running", publisher: ws, seen: make(map[string][sha256.Size]byte)}
+	if init.Scope == "visitor" {
+		op.recipient = "visitor"
+	}
 	s.ops[init.OperationID] = op
 	s.lifecycle(op, op.status)
 	for b := range s.subscribers[op.OperationID] {
@@ -148,6 +151,20 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 	default:
 		return "unsupported_event"
 	}
+	if init.Scope == "visitor" {
+		if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
+			return "invalid_visitor_event"
+		}
+		if terminal != "" {
+			f.Event = encode(map[string]any{"operationId": init.OperationID, "type": "agent_runtime_end", "data": map[string]string{"status": terminal}})
+		}
+	}
+	if event.Type == "loop_view" && (view.Scope == "visitor" || view.Scope == "workspace") {
+		if (view.Scope == "visitor") != (init.Scope == "visitor") || !view.restricted(init) {
+			return "invalid_restricted_view"
+		}
+		f.Event = encode(map[string]any{"operationId": init.OperationID, "type": "loop_view", "data": view})
+	}
 	digest := sha256.Sum256(f.Event)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,7 +203,7 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 		// frames. A cursor-free terminal resume triggers a canonical reread.
 		for b := range s.subscribers[op.OperationID] {
 			projection := op
-			if b.auth.Scope != "" {
+			if b.auth.Scope != "" && b.auth.Scope != op.recipient {
 				projection = op.projections[b.auth.Scope]
 			}
 			if projection != nil && b.subs[op.OperationID].cursor > projection.seq {
@@ -231,6 +248,9 @@ func (s *Server) broadcast(op *operation, kind string, event json.RawMessage) {
 }
 
 func (s *Server) lifecycle(op *operation, status string) {
+	if op.Scope == "visitor" {
+		return
+	}
 	meta := map[string]string{}
 	if op.AgentID != "" {
 		meta["agentId"] = op.AgentID

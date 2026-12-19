@@ -197,7 +197,15 @@ func (s *Server) unsub(b *browser, id string) {
 // The lock also orders live publishes. A resumed client always sees the
 // replay, then resume_complete, then events allocated after this snapshot.
 func (s *Server) replayTo(b *browser, op *operation, sub subscription) {
-	if b.auth.Scope != "" {
+	if op.Scope == "visitor" {
+		if b.auth.Scope != "visitor" || b.auth.OperationID != op.OperationID || b.userID != op.UserID || op.revoked(b) {
+			s.reject(b, op.OperationID, "forbidden")
+			return
+		}
+	} else if b.auth.Scope == "visitor" {
+		s.reject(b, op.OperationID, "forbidden")
+		return
+	} else if b.auth.Scope != "" {
 		scoped := op.projection(b.auth.Scope)
 		if b.auth.OperationID != op.OperationID || op.revoked(b) || scoped == nil || scoped == op {
 			s.reject(b, op.OperationID, "forbidden")

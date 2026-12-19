@@ -43,6 +43,8 @@ func (s *Service) Capabilities(_ context.Context, r *connect.Request[v1.Capabili
 type liveView struct {
 	mu              sync.RWMutex
 	user, workspace string
+	visitor         string
+	publicSeq       uint64
 	data            *v1.SnapshotResponse
 }
 
@@ -60,7 +62,21 @@ func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotR
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	d := v.data
-	if v.user != q.UserId || v.workspace != q.WorkspaceId || d.Scope != q.Scope || q.Generation != d.Generation || q.HistoryRev != d.HistoryRev || q.Epoch != d.Epoch || q.ViewSeq > d.ViewSeq {
+	if v.workspace != q.WorkspaceId || q.Generation != d.Generation || q.HistoryRev != d.HistoryRev || q.Epoch != d.Epoch {
+		return invalid, nil
+	}
+	if v.visitor != "" || q.Scope == "workspace" {
+		// The host has already verified current membership or share access.
+		// Restricted observers never read a clone of the owner's state.
+		allowed := v.visitor != "" && q.Scope == "visitor" && v.visitor == q.UserId ||
+			v.visitor == "" && q.Scope == "workspace" && q.WorkspaceId != ""
+		if !allowed || q.ViewSeq > v.publicSeq {
+			return invalid, nil
+		}
+		return connect.NewResponse(&v1.SnapshotResponse{OperationId: d.OperationId, Scope: q.Scope, Epoch: d.Epoch, Generation: d.Generation,
+			HistoryRev: d.HistoryRev, ViewSeq: v.publicSeq, Status: d.Status}), nil
+	}
+	if v.user != q.UserId || d.Scope != q.Scope || q.ViewSeq > d.ViewSeq {
 		return invalid, nil
 	}
 	return connect.NewResponse(proto.CloneOf(d)), nil
@@ -68,6 +84,10 @@ func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotR
 
 func (s *Service) newView(j *job) *liveView {
 	v := &liveView{user: j.User, workspace: j.Workspace, data: &v1.SnapshotResponse{OperationId: j.Operation, Scope: "owner", Generation: j.Generation, Epoch: j.Epoch, HistoryRev: j.Revision, ViewSeq: j.ViewSeq, Status: "running", MessageId: j.Assistant}}
+	if j.Scope == "visitor" {
+		v.visitor = j.Viewer
+	}
+	v.publicSeq = j.PublicSeq
 	s.views.Store(j.Operation, v)
 	return v
 }
@@ -80,16 +100,51 @@ func (v *liveView) text(attempt, text string) {
 }
 
 func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) {
+	scope := ""
+	if j.Scope == "visitor" {
+		scope = "visitor"
+	} else if j.Workspace != "" {
+		scope = "workspace"
+	}
+	if scope != "" {
+		var restricted any
+		switch kind {
+		case "turn.updated", "result.available":
+			if data, ok := payload.(map[string]any); ok {
+				restricted = map[string]any{"status": data["status"]}
+			}
+		case "history.committed":
+			restricted = map[string]any{"historyRev": j.FinalRevision}
+		}
+		if restricted != nil {
+			v.mu.Lock()
+			j.PublicSeq++
+			v.publicSeq = j.PublicSeq
+			v.mu.Unlock()
+			emitScope(ctx, pub, j, scope, j.PublicSeq, kind, j.Turn, j.PublicSeq, restricted)
+		}
+	}
+	if scope == "visitor" {
+		return
+	}
 	v.mu.Lock()
 	j.ViewSeq++
 	v.data.ViewSeq = j.ViewSeq
 	v.mu.Unlock()
+	emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
+}
+
+func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) {
 	if pub == nil {
 		return
 	}
-	key := fmt.Sprintf("v-%s-%d-%d", j.ClaimID, j.Epoch, j.ViewSeq)
-	body := map[string]any{"scope": "owner", "turn": j.Turn, "generation": j.Generation, "epoch": j.Epoch, "viewSeq": j.ViewSeq, "eventId": key, "baseRev": j.Revision, "entity": entity, "entityVersion": version, "kind": kind, "payload": payload}
-	_ = pub.Publish(ctx, key, event(j, "loop_view", body, time.Now().UnixMilli()))
+	key := fmt.Sprintf("v-%s-%s-%d-%d", scope, j.ClaimID, j.Epoch, seq)
+	body := map[string]any{"scope": scope, "turn": j.Turn, "generation": j.Generation, "epoch": j.Epoch, "viewSeq": seq, "eventId": key, "baseRev": j.Revision, "entity": entity, "entityVersion": version, "kind": kind, "payload": payload}
+	at := time.Now().UnixMilli()
+	if j.Phase == notifying {
+		at = j.EventTime
+	}
+	_ = pub.Publish(ctx, key, event(j, "loop_view", body, at))
 }
 
 func (v *liveView) status(ctx context.Context, pub *gateway.Publisher, j *job, status string) {

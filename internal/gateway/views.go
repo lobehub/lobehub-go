@@ -28,6 +28,33 @@ func (v viewEvent) valid(init Init, key string) bool {
 		validID(v.Entity) && validID(v.Kind) && v.Payload != nil
 }
 
+// Rebuild restricted frames from a small allowlist. A projection cannot
+// smuggle owner-only data into a replay window through extension fields.
+func (v *viewEvent) restricted(init Init) bool {
+	var p struct {
+		Status   string `json:"status"`
+		Revision uint64 `json:"historyRev"`
+	}
+	if v.Turn != init.OperationID || json.Unmarshal(v.Payload, &p) != nil {
+		return false
+	}
+	v.Entity = init.OperationID
+	switch v.Kind {
+	case "history.committed":
+		v.Payload = encode(map[string]uint64{"historyRev": p.Revision})
+	case "turn.updated", "result.available":
+		switch p.Status {
+		case "running", "waiting", "done", "error", "interrupted":
+		default:
+			return false
+		}
+		v.Payload = encode(map[string]string{"status": p.Status})
+	default:
+		return false
+	}
+	return true
+}
+
 func (op *operation) projection(scope string) *operation {
 	if scope == op.Scope || op.Scope == "" && scope == "owner" {
 		return op

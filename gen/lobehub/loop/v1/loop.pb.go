@@ -400,9 +400,13 @@ type AcquireResponse struct {
 	Messages           []*ModelMessage        `protobuf:"bytes,14,rep,name=messages,proto3" json:"messages,omitempty"`
 	WorkspaceId        *string                `protobuf:"bytes,15,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
 	// A duplicate wake of a terminal turn must never start another attempt.
-	Settled       bool      `protobuf:"varint,16,opt,name=settled,proto3" json:"settled,omitempty"`
-	Plan          *Plan     `protobuf:"bytes,17,opt,name=plan,proto3" json:"plan,omitempty"`
-	Recovery      *Recovery `protobuf:"bytes,18,opt,name=recovery,proto3" json:"recovery,omitempty"`
+	Settled  bool      `protobuf:"varint,16,opt,name=settled,proto3" json:"settled,omitempty"`
+	Plan     *Plan     `protobuf:"bytes,17,opt,name=plan,proto3" json:"plan,omitempty"`
+	Recovery *Recovery `protobuf:"bytes,18,opt,name=recovery,proto3" json:"recovery,omitempty"`
+	// Share turns are delivered only to their signed, operation-scoped viewer.
+	// user_id remains the execution identity and is never derived from this field.
+	ViewerUserId  *string `protobuf:"bytes,19,opt,name=viewer_user_id,json=viewerUserId,proto3,oneof" json:"viewer_user_id,omitempty"`
+	ViewScope     string  `protobuf:"bytes,20,opt,name=view_scope,json=viewScope,proto3" json:"view_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -561,6 +565,20 @@ func (x *AcquireResponse) GetRecovery() *Recovery {
 		return x.Recovery
 	}
 	return nil
+}
+
+func (x *AcquireResponse) GetViewerUserId() string {
+	if x != nil && x.ViewerUserId != nil {
+		return *x.ViewerUserId
+	}
+	return ""
+}
+
+func (x *AcquireResponse) GetViewScope() string {
+	if x != nil {
+		return x.ViewScope
+	}
+	return ""
 }
 
 type StreamModelRequest struct {
@@ -1642,7 +1660,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	" \x01(\tR\tsignature\x12\x1a\n" +
 	"\bprovider\x18\v \x01(\tR\bprovider\x12\x1b\n" +
 	"\troute_ref\x18\f \x01(\tR\brouteRef\x12\x18\n" +
-	"\aversion\x18\r \x01(\tR\aversion\"\x93\x05\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"\xf0\x05\n" +
 	"\x0fAcquireResponse\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
@@ -1664,8 +1682,12 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x0f \x01(\tH\x00R\vworkspaceId\x88\x01\x01\x12\x18\n" +
 	"\asettled\x18\x10 \x01(\bR\asettled\x12)\n" +
 	"\x04plan\x18\x11 \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x125\n" +
-	"\brecovery\x18\x12 \x01(\v2\x19.lobehub.loop.v1.RecoveryR\brecoveryB\x0f\n" +
-	"\r_workspace_id\"\xba\x03\n" +
+	"\brecovery\x18\x12 \x01(\v2\x19.lobehub.loop.v1.RecoveryR\brecovery\x12)\n" +
+	"\x0eviewer_user_id\x18\x13 \x01(\tH\x01R\fviewerUserId\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"view_scope\x18\x14 \x01(\tR\tviewScopeB\x0f\n" +
+	"\r_workspace_idB\x11\n" +
+	"\x0f_viewer_user_id\"\xba\x03\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +

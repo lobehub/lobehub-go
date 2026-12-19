@@ -103,7 +103,9 @@ func (t *turn) model(ctx context.Context) error {
 	}
 	d.Pending = nil
 	t.view.text(j.Attempt, "")
-	_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
+	if j.Scope != "visitor" {
+		_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
+	}
 	t.contextPanel(ctx, req, nil)
 	evidence := t.streamAttempt(ctx, req, run)
 	run.FinishedAtMs = max(now, time.Now().UnixMilli())
@@ -132,7 +134,9 @@ func (t *turn) model(ctx context.Context) error {
 	if err = t.checkpoint(running); err != nil {
 		return err
 	}
-	_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))
+	if j.Scope != "visitor" {
+		_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))
+	}
 	return nil
 }
 
@@ -205,7 +209,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	defer timer.Stop()
 	last := time.Time{}
 	sent := 0
-	connected := true
+	connected := j.Scope != "visitor"
 	flush := func() {
 		for connected && sent < content.Len() {
 			end := min(content.Len(), sent+maxChunkBytes)

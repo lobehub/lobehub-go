@@ -24,6 +24,11 @@ const (
 )
 
 func (s *Service) open(ctx context.Context, j *job) (*gateway.Publisher, error) {
+	if j.Scope == "visitor" {
+		return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, gateway.Init{
+			OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.Viewer, Scope: "visitor", RouteVersion: j.RouteVersion,
+		})
+	}
 	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, gateway.Init{
 		OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
 		RouteVersion: j.RouteVersion,

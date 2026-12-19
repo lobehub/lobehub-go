@@ -144,6 +144,19 @@ func (t *turn) restore() error {
 		}
 	}
 	j.Workspace, j.Assistant, j.Source = in.GetWorkspaceId(), in.AssistantMessageId, in.UserMessageId
+	j.Viewer, j.Scope = in.GetViewerUserId(), in.ViewScope
+	switch j.Scope {
+	case "visitor":
+		if j.Viewer == "" {
+			return invalid("visitor requires a current subject")
+		}
+	case "", "owner":
+		if j.Viewer != "" && j.Viewer != j.User {
+			return invalid("owner identity changed")
+		}
+	default:
+		return invalid("unknown view scope")
+	}
 	t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
 	if in.Recovery == nil {
 		in.Recovery = &v1.Recovery{LastApplied: 1}
@@ -395,5 +408,9 @@ func (t *turn) notifyEnd(ctx context.Context) error {
 	}
 	t.view.emit(ctx, t.pub, j, "history.committed", j.Topic, j.FinalRevision, map[string]any{"historyRev": j.FinalRevision, "pendingCount": j.Pending, "turnId": j.Turn})
 	t.view.emit(ctx, t.pub, j, "result.available", j.Turn, j.FinalRevision, map[string]any{"operationId": j.Operation, "status": j.Reason})
-	return t.pub.End(ctx, j.FinalID, event(j, "agent_runtime_end", map[string]any{"reason": j.Reason, "pendingCount": j.Pending, "historyRev": j.FinalRevision}, j.EventTime))
+	terminal := map[string]any{"reason": j.Reason, "historyRev": j.FinalRevision}
+	if j.Scope != "visitor" {
+		terminal["pendingCount"] = j.Pending
+	}
+	return t.pub.End(ctx, j.FinalID, event(j, "agent_runtime_end", terminal, j.EventTime))
 }
