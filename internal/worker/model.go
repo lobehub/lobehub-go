@@ -234,6 +234,10 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	out.RunNo, out.RequestKey, out.PlanDigest = req.RunNo, req.RequestKey, req.PlanDigest
 	out.Messages, out.Plan = req.Messages[n:], req.Plan
 	out.BaseDigest, out.RetainPrefix = t.prefixDigest, uint32(n)
+	// The adapter must opt back in on each request. A cold handoff,
+	// missing capture or replaced input renders the entire projection.
+	out.AcceptEvidenceDelta = n == len(t.prefix) && req.Plan.TracePolicy == "full" &&
+		t.traceDigest == t.prefixDigest && t.traceCount > 0 && !t.j.TraceIncomplete
 	return out
 }
 

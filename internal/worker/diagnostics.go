@@ -64,64 +64,99 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	if len(calls) > 0 {
 		fields["toolsCalling"] = calls
 	}
-	fields["contextEngine"] = t.contextEvidence(req, e)
+	if projection, ok := t.contextEvidence(req, e); ok {
+		fields["contextEngine"] = projection
+		loop["inputSource"] = "adapter"
+		if e.GetRequestJson() == "" {
+			loop["inputSource"] = "compiled"
+		}
+	} else {
+		loop["inputSource"] = "missing"
+		t.j.TraceIncomplete = true
+	}
 	t.capture(step, fields, loop)
+	if t.j.TraceIncomplete {
+		t.traceDigest, t.traceList, t.traceCount, t.tracePool = "", "", 0, nil
+	}
 }
 
-// Keep a shared prefix in the archive, never an entire history per step.
-// The archive reader already understands these immutable list nodes.
-func (t *turn) contextEvidence(req *v1.StreamModelRequest, e *v1.RequestEvidence) map[string]any {
+// A received suffix references a specific successful adapter projection,
+// including the preceding system message. Only the latest list ID, count and
+// digest are needed to extend it. After handoff a full list starts a new chain
+// without consulting historical diagnostics.
+func (t *turn) contextEvidence(req *v1.StreamModelRequest, e *v1.RequestEvidence) (map[string]any, bool) {
 	var payload map[string]json.RawMessage
 	var messages []json.RawMessage
-	if json.Unmarshal([]byte(e.GetRequestJson()), &payload) != nil || json.Unmarshal(payload["messages"], &messages) != nil {
-		raw, _ := json.Marshal(req.Messages)
-		_ = json.Unmarshal(raw, &messages)
-		payload = map[string]json.RawMessage{}
+	base, count := e.GetMessageBaseDigest(), int(e.GetRetainedMessages())
+	if base != "" || count != 0 {
+		if base == "" || count == 0 || base != t.traceDigest || count != t.traceCount || t.traceList == "" ||
+			e.GetDigest() != req.PlanDigest || e.GetRequestJson() == "" {
+			return nil, false
+		}
 	}
-	delete(payload, "messages")
+	if raw := e.GetRequestJson(); raw != "" {
+		if len(raw) > 8<<20 || json.Unmarshal([]byte(raw), &payload) != nil ||
+			json.Unmarshal(payload["messages"], &messages) != nil || messages == nil {
+			return nil, false
+		}
+		delete(payload, "messages")
+		if base != "" {
+			want := len(req.Messages)
+			if req.SystemRole != "" {
+				want++
+			}
+			if count+len(messages) != want {
+				return nil, false
+			}
+		}
+	} else {
+		// This is the input compiled before dispatch. Do not label it as the
+		// provider request if the adapter did not supply one.
+		raw, err := json.Marshal(req.Messages)
+		if err != nil || json.Unmarshal(raw, &messages) != nil {
+			return nil, false
+		}
+	}
 	pool := map[string]any{}
 	keys := map[string]string{}
-	for k, v := range payload {
-		ref := "p-" + fingerprint(v)
-		keys[k] = ref
-		if !t.tracePool[ref] {
-			pool[ref] = v
-		}
-	}
-	refs := make([]string, 0, len(messages))
-	for _, msg := range messages {
-		ref := "m-" + fingerprint(msg)
-		refs = append(refs, ref)
-		if !t.tracePool[ref] {
-			pool[ref] = msg
-		}
-	}
+	// The list already references earlier messages. This bounded dictionary
+	// only avoids re-emitting values, such as unchanged parameters, on resets.
 	if t.tracePool == nil {
 		t.tracePool = map[string]bool{}
 	}
-	for ref := range pool {
-		t.tracePool[ref] = true
+	intern := func(prefix string, v json.RawMessage) string {
+		key := prefix + fingerprint(v)
+		if !t.tracePool[key] {
+			pool[key] = v
+			if len(t.tracePool) >= 2048 {
+				clear(t.tracePool)
+			}
+			t.tracePool[key] = true
+		}
+		return key
+	}
+	for k, v := range payload {
+		keys[k] = intern("p-", v)
+	}
+	refs := make([]string, 0, len(messages))
+	for _, m := range messages {
+		refs = append(refs, intern("m-", m))
 	}
 	list := fmt.Sprintf("list-%d", t.j.TraceSeq+1)
 	node := map[string]any{"refs": refs}
-	if len(t.traceRefs) > 0 && len(refs) >= len(t.traceRefs) && equalRefs(t.traceRefs, refs[:len(t.traceRefs)]) {
-		node["base"], node["refs"] = t.traceList, refs[len(t.traceRefs):]
+	if base != "" {
+		node["base"] = t.traceList
 	}
-	t.traceRefs, t.traceList = refs, list
 	pool[list] = node
-	return map[string]any{"inputRefs": keys, "outputRef": list, "pool": pool, "metadata": json.RawMessage(t.attemptPanel)}
-}
-
-func equalRefs(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+	t.traceList, t.traceCount, t.traceDigest = list, count+len(messages), ""
+	if e.GetRequestJson() != "" && e.GetDigest() == req.PlanDigest {
+		t.traceDigest = req.PlanDigest
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
+	ce := map[string]any{"inputRefs": keys, "outputRef": list, "pool": pool}
+	if json.Valid([]byte(t.attemptPanel)) {
+		ce["metadata"] = json.RawMessage(t.attemptPanel)
 	}
-	return true
+	return ce, true
 }
 
 func (t *turn) traceTool(a *v1.Action, m *v1.ModelMessage) {

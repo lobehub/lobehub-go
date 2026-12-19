@@ -24,8 +24,9 @@ import (
 type turn struct {
 	*Service
 	tracePool    map[string]bool
-	traceRefs    []string
 	traceList    string
+	traceDigest  string
+	traceCount   int
 	j            *job
 	input        *v1.AcquireResponse
 	state        *v1.RecoveryDelta
