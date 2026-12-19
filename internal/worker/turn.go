@@ -45,6 +45,7 @@ type turn struct {
 	saved        progress
 	delivered    map[string]uint64
 	actionIndex  map[string]int
+	devices      map[string]deviceBinding
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -112,6 +113,16 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		return err
 	}
 	t.view.status(ctx, t.pub, j, "running")
+	if len(t.devices) > 0 && t.state.NextIntent == "actions" {
+		if err = t.sync(ctx); err != nil {
+			return err
+		}
+		if t.state.NextIntent != "stopped" {
+			if err = t.probeDevices(ctx); err != nil {
+				return err
+			}
+		}
+	}
 	for _, a := range input.Recovery.Actions {
 		t.view.action(ctx, t.pub, j, a)
 	}
@@ -322,6 +333,9 @@ func (t *turn) action(a *v1.Action) {
 	if i, ok := t.actionIndex[a.Proposal.ActionId]; ok {
 		if a.Version > actions[i].Version {
 			actions[i] = a
+			if a.Status != "claimed" {
+				delete(t.devices, a.Proposal.ActionId)
+			}
 			t.saved.changed(i)
 		}
 		return

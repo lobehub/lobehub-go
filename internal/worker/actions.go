@@ -314,13 +314,31 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 		if def == nil || def.Version != p.DefinitionVersion || def.Target != p.Target {
 			return invalid("expired definition")
 		}
-		claim, err := t.actions.Claim(ctx, request(&v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: a.Version, ClaimId: "claim-" + p.DispatchId, Executor: a.Executor, ArgsDigest: p.ArgsDigest, Target: p.Target}, t.cfg.ServiceToken))
+		var info device.Info
+		var binding deviceBinding
+		if a.Executor == "device" {
+			var err error
+			lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+			info, err = t.deviceClient().Lookup(lookup, t.deviceTarget(p))
+			cancel()
+			if err != nil {
+				return err
+			}
+			binding = deviceBinding{Gateway: fingerprint([]byte(t.cfg.GatewayURL)), Route: info.RouteVersion, Session: info.SessionEpoch, Started: time.Now().UnixMilli(), Version: a.Version}
+		}
+		claim, err := t.actions.Claim(ctx, request(claimRequest(j, p, a.Executor, a.Version), t.cfg.ServiceToken))
 		if err != nil {
 			return err
 		}
 		c := claim.Msg
 		if c.DispatchId != p.DispatchId || c.Grant == "" || !proto.Equal(c.Action.GetProposal(), p) || c.Action.Executor != a.Executor || c.Action.Version <= a.Version {
 			return invalid("invalid grant")
+		}
+		if a.Executor == "device" && !c.AlreadyDispatched && info.Online {
+			if t.devices == nil {
+				t.devices = map[string]deviceBinding{}
+			}
+			t.devices[p.ActionId] = binding
 		}
 		t.action(c.Action)
 		t.view.action(ctx, t.pub, j, c.Action)
@@ -345,7 +363,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			defer cancel()
 			var receipt *v1.Receipt
 			if a.Executor == "device" {
-				receipt = t.deviceCall(child, input, def)
+				receipt = t.deviceCall(child, p, binding, def, info, deadline)
 			} else {
 				receipt = t.adapterCall(child, input, updates)
 			}
@@ -419,44 +437,4 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 		}
 	}
 	return nil
-}
-
-func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def *v1.ToolDefinition) *v1.Receipt {
-	start := time.Now().UnixMilli()
-	client := device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
-	target := device.Target{DeviceID: input.Target, UserID: t.j.User, WorkspaceID: t.j.Workspace}
-	info, err := client.Lookup(ctx, target)
-	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
-	if err != nil {
-		return nil
-	}
-	if info.Online {
-		req := device.Request{Target: target, RouteVersion: info.RouteVersion, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: json.RawMessage(input.Call.ArgumentsJson), DeadlineMS: input.DeadlineMs}
-		res, err := client.Dispatch(ctx, req)
-		if ctx.Err() != nil {
-			cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
-			defer cancel()
-			_, _ = client.Cancel(cancelCtx, req)
-			return nil
-		}
-		if err != nil && ctx.Err() == nil {
-			res, err = client.Probe(ctx, req)
-		}
-		if err != nil || res.Status == "pending" || res.Status == "unknown" {
-			return nil
-		}
-		if json.Valid(res.Result) {
-			body = string(res.Result)
-			var payload struct {
-				Success bool `json:"success"`
-			}
-			if json.Unmarshal(res.Result, &payload) == nil && payload.Success {
-				status = "completed"
-			}
-		} else if res.Status == "cancelled" {
-			status = "cancelled"
-			body = `{"success":false,"content":"Cancelled"}`
-		}
-	}
-	return &v1.Receipt{ActionId: input.ActionId, DispatchId: input.DispatchId, ReceiptId: "device-" + input.DispatchId, ResultJson: body, ResultDigest: sum([]byte(body)), Status: status, StartedAtMs: start, FinishedAtMs: time.Now().UnixMilli()}
 }

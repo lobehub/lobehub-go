@@ -28,6 +28,7 @@ type manifest struct {
 	Revision, Seen, Trace      uint64
 	Runs, Actions, PrivateFrom int
 	Lease                      int64
+	Devices                    map[string]deviceBinding `json:",omitempty"`
 }
 type part struct{ key, value []byte }
 type changes struct {
@@ -74,6 +75,7 @@ func (t *turn) changes() (*changes, error) {
 	in, d, j, p := t.input, t.state, t.j, &t.saved
 	r := in.Recovery
 	w := &changes{head: manifest{Claim: j.ClaimID, Revision: j.RecordRevision + 1, Seen: j.Seen, Trace: j.TraceSeq, Runs: len(d.Runs), Actions: len(r.Actions), PrivateFrom: t.privateFrom, Lease: in.Plan.LeaseUntilMs}}
+	w.head.Devices = t.devices
 	if j.RecordRevision == 0 {
 		// Static input history is immutable for the lifetime of this lease.
 		plan, role := in.Plan, in.SystemRole
@@ -202,6 +204,7 @@ func (t *turn) reload() error {
 			return errCorrupt
 		}
 		t.privateFrom = head.PrivateFrom
+		t.devices = head.Devices
 		in.AcceptedSeq, in.Plan, in.SystemRole = head.Seen, p.Plan, p.SystemRole
 		in.Plan.LeaseUntilMs = head.Lease
 		r := &v1.Recovery{TraceSeq: head.Trace, LastApplied: head.Seen, NextRun: uint32(head.Runs + 1), CauseId: in.Plan.CauseId}

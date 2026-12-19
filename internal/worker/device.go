@@ -1,0 +1,131 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/device"
+)
+
+// The journal retains only the identifiers required to look up an existing
+// receipt. Service credentials and action grants never enter the checkpoint.
+type deviceBinding struct {
+	Gateway                 string
+	Route, Session, Version uint64
+	Started                 int64
+}
+
+func (t *turn) deviceClient() device.Client {
+	return device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
+}
+func (t *turn) deviceTarget(p *v1.Proposal) device.Target {
+	return device.Target{UserID: t.j.User, WorkspaceID: t.j.Workspace, DeviceID: p.Target}
+}
+func (t *turn) boundRequest(p *v1.Proposal, f deviceBinding) device.Request {
+	return device.Request{Target: t.deviceTarget(p), RouteVersion: f.Route, SessionEpoch: f.Session, OperationID: t.j.Turn, ToolCallID: p.Call.Id, ActionID: p.ActionId, DispatchID: p.DispatchId}
+}
+func claimRequest(j *job, p *v1.Proposal, executor string, version uint64) *v1.ClaimRequest {
+	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target}
+}
+
+func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Receipt {
+	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
+	switch result.Status {
+	case "offline":
+	case "cancelled":
+		status, body = "cancelled", `{"success":false,"content":"Cancelled"}`
+	case "completed", "failed":
+		var payload struct {
+			Success *bool `json:"success"`
+		}
+		if json.Unmarshal(result.Result, &payload) != nil || payload.Success == nil {
+			return nil
+		}
+		if *payload.Success && result.Status == "completed" {
+			status = "completed"
+		}
+		body = string(result.Result)
+	default:
+		return nil
+	}
+	return &v1.Receipt{ActionId: req.ActionID, DispatchId: req.DispatchID, ReceiptId: "device-" + req.DispatchID, ResultJson: body, ResultDigest: sum([]byte(body)), Status: status, StartedAtMs: start, FinishedAtMs: max(start, time.Now().UnixMilli())}
+}
+
+func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, def *v1.ToolDefinition, info device.Info, deadline int64) *v1.Receipt {
+	req := t.boundRequest(p, f)
+	if !info.Online {
+		return deviceReceipt(req, f.Started, device.Result{Status: "offline"})
+	}
+	client := t.deviceClient()
+	req.CapabilitiesHash, req.ToolName, req.Identifier = info.CapabilitiesHash, def.ApiName, def.Namespace
+	req.Arguments, req.DeadlineMS = json.RawMessage(p.Call.ArgumentsJson), deadline
+	result, err := client.Dispatch(ctx, req)
+	query := t.boundRequest(p, f)
+	if ctx.Err() != nil {
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
+		defer cancel()
+		_, _ = client.Cancel(cancelCtx, query)
+		return nil
+	}
+	if err != nil {
+		result, err = client.Probe(ctx, query)
+		if err != nil || result.Status == "offline" {
+			return nil
+		}
+	}
+	return deviceReceipt(req, f.Started, result)
+}
+
+// A local restart can have a completed gateway result and no host receipt.
+// Re-read only the original claim and probe the recorded route/session. A
+// stale epoch, changed ingress or missing evidence can never cause a resend.
+func (t *turn) probeDevices(ctx context.Context) error {
+	j := t.j
+	for actionID, f := range t.devices {
+		i, ok := t.actionIndex[actionID]
+		if !ok {
+			return invalid("unbound device action")
+		}
+		a := t.input.Recovery.Actions[i]
+		if a.Status != "claimed" || a.Executor != "device" {
+			delete(t.devices, actionID)
+			continue
+		}
+		if f.Session == 0 || f.Gateway != fingerprint([]byte(t.cfg.GatewayURL)) {
+			continue
+		}
+		p := a.Proposal
+		reply, err := t.actions.Claim(ctx, request(claimRequest(j, p, a.Executor, f.Version), t.cfg.ServiceToken))
+		if err != nil {
+			if definitive(connect.CodeOf(err)) {
+				continue
+			}
+			return err
+		}
+		c := reply.Msg
+		if !c.AlreadyDispatched || c.Grant == "" || !proto.Equal(c.Action.GetProposal(), p) || c.DispatchId != p.DispatchId || c.Action.Status != "claimed" {
+			continue
+		}
+		query := t.boundRequest(p, f)
+		check, cancel := context.WithTimeout(ctx, 3*time.Second)
+		res, err := t.deviceClient().Probe(check, query)
+		cancel()
+		if err != nil || res.Status == "offline" {
+			continue
+		}
+		receipt := deviceReceipt(query, f.Started, res)
+		if receipt == nil {
+			continue
+		}
+		_, err = t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: receipt}, t.cfg.ServiceToken))
+		if err != nil && !definitive(connect.CodeOf(err)) {
+			return err
+		}
+	}
+	return t.sync(ctx)
+}
