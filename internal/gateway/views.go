@@ -1,0 +1,93 @@
+package gateway
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+// viewSeq belongs to a signed authorization scope. It is independent of the
+// short-lived numeric cursor used by the existing browser mux.
+type viewEvent struct {
+	Scope         string          `json:"scope"`
+	Turn          string          `json:"turn"`
+	Generation    uint64          `json:"generation"`
+	Epoch         uint64          `json:"epoch"`
+	ViewSeq       uint64          `json:"viewSeq"`
+	EventID       string          `json:"eventId"`
+	BaseRev       uint64          `json:"baseRev"`
+	Entity        string          `json:"entity"`
+	EntityVersion uint64          `json:"entityVersion"`
+	Kind          string          `json:"kind"`
+	Payload       json.RawMessage `json:"payload"`
+}
+
+func (v viewEvent) valid(init Init, key string) bool {
+	return validID(v.Scope) && validID(v.Turn) && v.Generation > 0 && v.Epoch == init.Epoch && v.ViewSeq > 0 && v.EventID == key &&
+		validID(v.Entity) && validID(v.Kind) && v.Payload != nil
+}
+
+func (op *operation) projection(scope string) *operation {
+	if scope == op.Scope || op.Scope == "" && scope == "owner" {
+		return op
+	}
+	if p := op.projections[scope]; p != nil {
+		return p
+	}
+	if len(op.projections) >= 32 {
+		return nil
+	}
+	if op.projections == nil {
+		op.projections = map[string]*operation{}
+	}
+	p := &operation{Init: op.Init, status: op.status, recipient: scope}
+	op.projections[scope] = p
+	return p
+}
+
+func (op *operation) revoked(b *browser) bool {
+	cutoff, ok := op.revokedAt[b.userID]
+	return ok && (b.auth.IssuedAt == nil || b.auth.IssuedAt.Unix() <= cutoff)
+}
+
+// Revoke detaches a subject and fences replay of previously issued tickets.
+// The host is still responsible for checking access on every ticket refresh.
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte("Bearer "+s.cfg.ServiceToken), []byte(r.Header.Get("Authorization"))) != 1 {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	var req struct {
+		OperationID string `json:"operationId"`
+		UserID      string `json:"userId"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || !validID(req.OperationID) || !validID(req.UserID) {
+		http.Error(w, "invalid revocation", 400)
+		return
+	}
+	s.mu.Lock()
+	op := s.ops[req.OperationID]
+	if op == nil {
+		s.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
+	if op.revokedAt == nil {
+		op.revokedAt = map[string]int64{}
+	}
+	if len(op.revokedAt) >= 4096 {
+		s.mu.Unlock()
+		http.Error(w, "revocation capacity", 503)
+		return
+	}
+	op.revokedAt[req.UserID] = time.Now().Unix()
+	for b := range s.subscribers[req.OperationID] {
+		if b.userID == req.UserID {
+			s.unsub(b, req.OperationID)
+			b.cancel()
+		}
+	}
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}

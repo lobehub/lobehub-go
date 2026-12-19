@@ -1,0 +1,219 @@
+package device
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+type envelope struct {
+	Type         string          `json:"type"`
+	Token        string          `json:"token"`
+	TokenType    string          `json:"tokenType"`
+	Capabilities json.RawMessage `json:"capabilities"`
+	RequestID    string          `json:"requestId"`
+	OperationID  string          `json:"operationId"`
+	ToolCallID   string          `json:"toolCallId"`
+	Result       json.RawMessage `json:"result"`
+}
+
+func send(ctx context.Context, ws *websocket.Conn, msg any) error {
+	timeout, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	return wsjson.Write(timeout, ws, msg)
+}
+
+func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.cfg.AllowedOrigins})
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(32768)
+	q := r.URL.Query()
+	ctx, cancel := context.WithTimeout(h.ctx, handshakeTimeout)
+	var msg envelope
+	err = wsjson.Read(ctx, ws, &msg)
+	cancel()
+	if err != nil {
+		return
+	}
+	c, valid := h.verify(msg.Token, deviceAudience)
+	t := c.target()
+	if msg.Type != "auth" || msg.TokenType != "jwt" || !valid || q.Get("deviceId") != t.DeviceID ||
+		q.Get("workspaceId") != t.WorkspaceID || t.WorkspaceID == "" && q.Get("userId") != t.UserID ||
+		t.WorkspaceID != "" && q.Get("userId") != "" {
+		_ = send(h.ctx, ws, map[string]string{"type": "auth_failed", "reason": "invalid device ticket"})
+		return
+	}
+	s, err := h.register(t, ws, q.Get("platform"), msg.Capabilities)
+	if err != nil {
+		return
+	}
+	defer func() { h.mu.Lock(); h.remove(s); h.mu.Unlock() }()
+	ws.SetReadLimit(maxWire)
+	if send(s.ctx, ws, map[string]any{"type": "auth_success", "sessionId": s.id, "sessionEpoch": s.SessionEpoch}) != nil {
+		return
+	}
+	for {
+		var m envelope
+		wait, stop := context.WithTimeout(h.ctx, lease)
+		err := wsjson.Read(wait, ws, &m)
+		stop()
+		if err != nil || s.ctx.Err() != nil {
+			return
+		}
+		switch m.Type {
+		case "heartbeat":
+			if send(s.ctx, ws, map[string]string{"type": "heartbeat_ack"}) != nil {
+				return
+			}
+		case "tool_call_response":
+			h.receive(s, m)
+		case "tool_call_completion":
+			status := h.complete(s, m)
+			if send(s.ctx, ws, map[string]any{"type": "tool_call_completion_ack", "operationId": m.OperationID, "toolCallId": m.ToolCallID, "status": status}) != nil {
+				return
+			}
+		default:
+			if send(s.ctx, ws, map[string]string{"type": "error", "code": "unsupported"}) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "" || !authenticated(r, h.cfg.ServiceToken) {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(maxWire)
+	wait, stop := context.WithTimeout(h.ctx, handshakeTimeout)
+	var p packet
+	err = wsjson.Read(wait, ws, &p)
+	stop()
+	if err != nil {
+		return
+	}
+	ctx := ws.CloseRead(h.ctx)
+	_ = send(ctx, ws, h.handle(ctx, p))
+}
+
+func (h *Hub) handle(ctx context.Context, p packet) response {
+	r := p.Request
+	if !r.Target.valid() {
+		return response{Error: "invalid_target"}
+	}
+	h.mu.Lock()
+	current := h.online[r.Target]
+	h.mu.Unlock()
+	if p.Type == "lookup" {
+		if current == nil {
+			return response{Info: Info{Target: r.Target}}
+		}
+		return response{Info: current.Info}
+	}
+	if !r.valid() {
+		return response{Error: "invalid_dispatch"}
+	}
+	switch p.Type {
+	case "dispatch":
+		return h.dispatch(ctx, current, r)
+	case "probe", "cancel":
+		rec, err := h.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
+		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch {
+			return response{Error: "unknown_dispatch"}
+		}
+		if p.Type == "cancel" && current != nil && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
+			// Cancellation is best effort. Only an executor receipt may
+			// establish whether a process actually stopped.
+			if current.socket != nil {
+				_ = send(current.ctx, current.socket, map[string]string{"type": "tool_call_cancel", "requestId": rec.DispatchID})
+			} else {
+				h.offer(current, rec.Request, "cancel")
+			}
+		}
+		return response{Result: rec.Outcome}
+	default:
+		return response{Error: "unsupported"}
+	}
+}
+
+func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
+	remaining := time.Until(time.UnixMilli(r.DeadlineMS))
+	if remaining <= 0 || remaining > 24*time.Hour || !validID(r.ToolName) || !json.Valid(r.Arguments) || len(r.Arguments) > 256<<10 {
+		return response{Error: "invalid_request"}
+	}
+	if s == nil {
+		return response{Result: Result{Status: "offline"}}
+	}
+	if s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
+		return response{Error: "stale_session"}
+	}
+	h.mu.Lock()
+	if h.online[s.Target] != s || s.ctx.Err() != nil {
+		h.mu.Unlock()
+		return response{Error: "stale_session"}
+	}
+	if len(h.pending) >= maxPending {
+		h.mu.Unlock()
+		return response{Error: "busy"}
+	}
+	done := make(chan Result, 1)
+	if h.pending[r.DispatchID] != nil {
+		h.mu.Unlock()
+		return response{Error: "dispatch_in_progress"}
+	}
+	h.pending[r.DispatchID] = done
+	h.mu.Unlock()
+	defer func() { h.mu.Lock(); delete(h.pending, r.DispatchID); h.mu.Unlock() }()
+
+	rec, fresh, err := h.reserve(r)
+	if err != nil {
+		return response{Error: "unavailable_or_conflict"}
+	}
+	if !fresh {
+		return response{Result: rec.Outcome}
+	}
+	if ctx.Err() != nil || s.ctx.Err() != nil {
+		return response{Result: rec.Outcome}
+	}
+	h.dispatches.Add(1)
+	if s.socket == nil {
+		if h.offer(s, r, "offer") {
+			return response{Result: Result{Status: "pending"}}
+		}
+		return response{Result: rec.Outcome}
+	}
+	// Compatibility clients can only execute after the host has authorized
+	// and registered a specific target. Do not send host callback credentials.
+	call := map[string]any{
+		"type": "tool_call_request", "requestId": r.DispatchID, "operationId": r.OperationID,
+		"completion": map[string]string{"toolCallId": r.ToolCallID},
+		"timeout":    max(1, remaining.Milliseconds()),
+		"toolCall":   map[string]any{"apiName": r.ToolName, "identifier": r.Identifier, "arguments": string(r.Arguments), "type": "tool"},
+	}
+	if send(s.ctx, s.socket, call) != nil {
+		return response{Result: rec.Outcome}
+	}
+	timeout := time.NewTimer(min(remaining, callTimeout))
+	defer timeout.Stop()
+	select {
+	case result := <-done:
+		return response{Result: result}
+	case <-s.ctx.Done():
+	case <-ctx.Done():
+	case <-timeout.C:
+	}
+	return response{Result: rec.Outcome}
+}

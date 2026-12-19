@@ -1,0 +1,249 @@
+package device
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+type fixture struct {
+	*Hub
+	Client
+	ctx   context.Context
+	close func()
+}
+
+var owner = Target{UserID: "alice", DeviceID: "laptop"}
+
+func secret() string { return rand.Text() + rand.Text() }
+
+func setup(t *testing.T, callback http.HandlerFunc) Config {
+	if callback == nil {
+		callback = func(w http.ResponseWriter, _ *http.Request) { t.Error("unexpected callback"); w.WriteHeader(500) }
+	}
+	host := httptest.NewServer(callback)
+	t.Cleanup(host.Close)
+	return Config{Journal: filepath.Join(t.TempDir(), "devices.db"), HostURL: host.URL, ServiceToken: secret(), ReceiptToken: secret(), JWTSecret: secret()}
+}
+
+func start(t *testing.T, cfg Config) *fixture {
+	t.Helper()
+	hub, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	hub.Register(mux)
+	srv := httptest.NewServer(mux)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	f := &fixture{hub, Client{srv.URL, cfg.ServiceToken}, ctx, nil}
+	f.close = func() {
+		if ctx.Err() == nil {
+			cancel()
+		}
+		if hub.ctx.Err() == nil {
+			if err := hub.Close(); err != nil {
+				t.Error(err)
+			}
+			srv.Close()
+		}
+	}
+	t.Cleanup(f.close)
+	return f
+}
+
+func (f *fixture) ticket(t *testing.T, target Target, access string) string {
+	t.Helper()
+	aud := deviceAudience
+	if access != "" {
+		aud = terminalAudience
+	}
+	now := time.Now()
+	c := claims{RegisteredClaims: jwt.RegisteredClaims{Issuer: issuer, Audience: jwt.ClaimStrings{aud}, Subject: target.UserID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute))}, DeviceID: target.DeviceID, WorkspaceID: target.WorkspaceID, TerminalID: "tem", Access: access}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(f.cfg.JWTSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func (f *fixture) dial(t *testing.T, path, token string) *websocket.Conn {
+	t.Helper()
+	h := http.Header{}
+	if token != "" {
+		h.Set("Authorization", "Bearer "+token)
+	}
+	ws, _, err := websocket.Dial(f.ctx, f.BaseURL+path, &websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.CloseNow() })
+	return ws
+}
+
+func (f *fixture) read(t *testing.T, ws *websocket.Conn, kind string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := wsjson.Read(f.ctx, ws, &m); err != nil || m["type"] != kind {
+		t.Fatalf("%s got %v, %v", kind, m, err)
+	}
+	return m
+}
+
+func (f *fixture) device(t *testing.T) (*websocket.Conn, Request) {
+	t.Helper()
+	ws := f.dial(t, "/ws?userId=alice&deviceId=laptop&platform=test", "")
+	if err := send(f.ctx, ws, envelope{Type: "auth", TokenType: "jwt", Token: f.ticket(t, owner, "")}); err != nil {
+		t.Fatal(err)
+	}
+	ack := f.read(t, ws, "auth_success")
+	epoch := uint64(ack["sessionEpoch"].(float64))
+	return ws, Request{Target: owner, OperationID: "op", ActionID: "act", DispatchID: "disp", ToolCallID: "tool", SessionEpoch: epoch, ToolName: "query", Identifier: "local", Arguments: json.RawMessage(`{"n":1}`), DeadlineMS: time.Now().Add(time.Minute).UnixMilli()}
+}
+
+func (f *fixture) request(t *testing.T, path, token string, epoch uint64, body string, want int) []byte {
+	t.Helper()
+	method := "GET"
+	if body != "" {
+		method = "POST"
+	}
+	req, err := http.NewRequestWithContext(f.ctx, method, f.BaseURL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Session-Epoch", fmt.Sprint(epoch))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != want {
+		t.Fatalf("%s got %d %s, err %v", path, res.StatusCode, out, err)
+	}
+	return out
+}
+
+func TestTargetAuthorizationAndTakeover(t *testing.T) {
+	f := start(t, setup(t, nil))
+	for _, token := range []string{"bad", f.ticket(t, owner, "write"), f.ticket(t, Target{"alice", "ws", "laptop"}, "")} {
+		ws := f.dial(t, "/ws?deviceId=laptop&userId=alice", "")
+		_ = send(f.ctx, ws, envelope{Type: "auth", Token: token, TokenType: "jwt"})
+		f.read(t, ws, "auth_failed")
+	}
+	if _, err := (Client{f.BaseURL, secret()}).Lookup(f.ctx, owner); err == nil {
+		t.Fatal("invalid service token")
+	}
+	if info, err := f.Lookup(f.ctx, owner); err != nil || info.Online {
+		t.Fatal(info, err)
+	}
+	a, old := f.device(t)
+	b, r := f.device(t)
+	if r.SessionEpoch <= old.SessionEpoch {
+		t.Fatal("generation did not advance")
+	}
+	if _, _, err := a.Read(f.ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatal(err)
+	}
+	if _, err := f.Dispatch(f.ctx, old); err == nil {
+		t.Fatal("old generation could dispatch")
+	}
+	if info, err := f.Lookup(f.ctx, owner); err != nil || info.SessionEpoch != r.SessionEpoch {
+		t.Fatal(info, err)
+	}
+	if info, err := f.Lookup(f.ctx, Target{"other", "", "laptop"}); err != nil || info.Online {
+		t.Fatal("subject leak")
+	}
+	_ = send(f.ctx, b, envelope{Type: "heartbeat"})
+	f.read(t, b, "heartbeat_ack")
+}
+
+func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
+	var callbacks atomic.Int32
+	var cfg Config
+	cfg = setup(t, func(w http.ResponseWriter, r *http.Request) {
+		var msg struct{ Engine, UserID, DeviceID, OperationID, ToolCallID, DispatchID, ActionID string }
+		if !authenticated(r, cfg.ReceiptToken) || r.URL.Path != "/api/agent/device-tool-completion" || json.NewDecoder(r.Body).Decode(&msg) != nil ||
+			msg.Engine != "go-v1" || msg.OperationID != "op" || msg.ActionID != "act" || msg.UserID != "alice" || msg.DeviceID != "laptop" || msg.ToolCallID != "tool" || msg.DispatchID != "disp" {
+			t.Error("misrouted callback")
+		}
+		if callbacks.Add(1) == 1 {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	f := start(t, cfg)
+	ws, r := f.device(t)
+	done := make(chan Result, 1)
+	go func() { res, _ := f.Dispatch(f.ctx, r); done <- res }()
+	frame := f.read(t, ws, "tool_call_request")
+	if frame["requestId"] != "disp" || frame["toolCall"].(map[string]any)["apiName"] != "query" {
+		t.Fatal(frame)
+	}
+	_ = send(f.ctx, ws, envelope{Type: "tool_call_response", RequestID: r.DispatchID, Result: json.RawMessage(`{"content":"started","success":true,"state":{"completionWatch":true}}`)})
+	if res := <-done; res.Status != "pending" {
+		t.Fatal(res)
+	}
+	if res, err := f.Dispatch(f.ctx, r); err != nil || res.Status != "pending" {
+		t.Fatal(res, err)
+	}
+	edited := r
+	edited.Arguments = json.RawMessage(`{"n":2}`)
+	if _, err := f.Dispatch(f.ctx, edited); err == nil {
+		t.Fatal("changed parameters")
+	}
+	edited = r
+	edited.DispatchID = "second"
+	if _, err := f.Dispatch(f.ctx, edited); err == nil {
+		t.Fatal("ambiguous callback allowed")
+	}
+	if f.Stats().Dispatches != 1 {
+		t.Fatal("re-dispatched")
+	}
+	f.close()
+
+	resumed := start(t, cfg)
+	current, newReq := resumed.device(t)
+	if newReq.SessionEpoch <= r.SessionEpoch {
+		t.Fatal("reused epoch after restart")
+	}
+	completion := envelope{Type: "tool_call_completion", OperationID: r.OperationID, ToolCallID: r.ToolCallID, Result: json.RawMessage(`{"success":true,"content":"done<&>"}`)}
+	for _, want := range []string{"retry", "delivered", "delivered", "rejected"} {
+		if want == "rejected" {
+			completion.Result = json.RawMessage(`{"success":true,"content":"changed"}`)
+		}
+		if err := send(resumed.ctx, current, completion); err != nil {
+			t.Fatal(err)
+		}
+		if ack := resumed.read(t, current, "tool_call_completion_ack"); ack["status"] != want {
+			t.Fatal(ack)
+		}
+	}
+	if callbacks.Load() != 2 || resumed.Stats().Receipts != 1 {
+		t.Fatal("receipt ACK not bound to host persistence")
+	}
+	if res, err := resumed.Probe(resumed.ctx, r); err != nil || res.Status != "completed" {
+		t.Fatal(res, err)
+	}
+	if err := resumed.prune(time.Now().Add(25 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resumed.Probe(resumed.ctx, r); err == nil {
+		t.Fatal("expired evidence")
+	}
+}

@@ -1,0 +1,147 @@
+// Package device implements the standalone Device Hub and its task-scoped
+// Worker transport. A connected device never creates a Worker connection.
+package device
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+const (
+	rpcPath          = "/internal/v1/device"
+	maxWire          = 1 << 20
+	callTimeout      = 30 * time.Second
+	handshakeTimeout = 8 * time.Second
+)
+
+type Target struct {
+	UserID      string `json:"userId"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	DeviceID    string `json:"deviceId"`
+}
+
+type Info struct {
+	Target
+	Online           bool            `json:"online"`
+	SessionEpoch     uint64          `json:"sessionEpoch"`
+	Platform         string          `json:"platform,omitempty"`
+	ConnectedAt      int64           `json:"connectedAt"`
+	CapabilitiesHash string          `json:"capabilitiesHash"`
+	Capabilities     json.RawMessage `json:"capabilities,omitempty"`
+}
+
+type Request struct {
+	Target
+	SessionEpoch     uint64          `json:"sessionEpoch"`
+	OperationID      string          `json:"operationId"`
+	ToolCallID       string          `json:"toolCallId"`
+	ActionID         string          `json:"actionId"`
+	DispatchID       string          `json:"dispatchId"`
+	ToolName         string          `json:"toolName"`
+	Identifier       string          `json:"identifier,omitempty"`
+	Arguments        json.RawMessage `json:"arguments,omitempty"`
+	DeadlineMS       int64           `json:"deadlineMs"`
+	CapabilitiesHash string          `json:"capabilitiesHash,omitempty"`
+}
+
+type Result struct {
+	Status      string          `json:"status"` // pending, completed, unknown, offline, cancelled
+	Result      json.RawMessage `json:"result,omitempty"`
+	ProgressSeq uint64          `json:"progressSeq,omitempty"`
+	Progress    string          `json:"progress,omitempty"`
+}
+
+type packet struct {
+	Type    string  `json:"type"`
+	Request Request `json:"request"`
+}
+type response struct {
+	Info   Info   `json:"info"`
+	Result Result `json:"result"`
+	Error  string `json:"error,omitempty"`
+}
+
+type Client struct {
+	BaseURL, ServiceToken string
+}
+
+func (c Client) Lookup(ctx context.Context, t Target) (Info, error) {
+	resp, err := c.call(ctx, "lookup", Request{Target: t})
+	return resp.Info, err
+}
+
+func (c Client) Dispatch(ctx context.Context, r Request) (Result, error) {
+	return c.action(ctx, "dispatch", r)
+}
+func (c Client) Probe(ctx context.Context, r Request) (Result, error) {
+	return c.action(ctx, "probe", r)
+}
+func (c Client) Cancel(ctx context.Context, r Request) (Result, error) {
+	return c.action(ctx, "cancel", r)
+}
+func (c Client) action(ctx context.Context, kind string, r Request) (Result, error) {
+	resp, err := c.call(ctx, kind, r)
+	if err != nil {
+		return Result{Status: "unknown"}, err
+	}
+	return resp.Result, nil
+}
+
+// No transport-level replay. A lost response to a paid or stateful action is
+// queried by its original dispatch ID. Closing the call never closes the device.
+func (c Client) call(ctx context.Context, kind string, r Request) (response, error) {
+	var out response
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(c.ServiceToken) < 32 ||
+		(u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "ws" && u.Scheme != "wss") {
+		return out, errors.New("invalid device gateway configuration")
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + rpcPath
+	start, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+	ws, _, err := websocket.Dial(start, u.String(), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.ServiceToken}},
+		HTTPClient: &http.Client{CheckRedirect: noRedirect},
+	})
+	if err != nil {
+		return out, fmt.Errorf("connect device gateway: %w", err)
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(maxWire)
+	if err := wsjson.Write(start, ws, packet{kind, r}); err != nil {
+		return out, err
+	}
+	read, stop := context.WithTimeout(ctx, callTimeout+handshakeTimeout)
+	defer stop()
+	if err := wsjson.Read(read, ws, &out); err != nil {
+		return out, err
+	}
+	if out.Error != "" {
+		return out, fmt.Errorf("device gateway rejected %s: %s", kind, out.Error)
+	}
+	if kind == "lookup" && out.Info.Target != r.Target || kind != "lookup" && out.Result.Status == "" {
+		return out, errors.New("device gateway reply mismatch")
+	}
+	return out, nil
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func validID(id string) bool {
+	return len(id) > 0 && len(id) <= 256 && !strings.ContainsAny(id, "\x00\r\t\n ")
+}
+func (t Target) valid() bool {
+	return validID(t.DeviceID) && validID(t.UserID) && (t.WorkspaceID == "" || validID(t.WorkspaceID))
+}
+func (r Request) valid() bool {
+	return r.Target.valid() && r.SessionEpoch > 0 && validID(r.ActionID) && validID(r.DispatchID) && validID(r.OperationID) && validID(r.ToolCallID)
+}

@@ -12,13 +12,17 @@ import (
 
 type operation struct {
 	Init
-	status    string
-	publisher *websocket.Conn
-	expires   time.Time
-	seen      map[string][sha256.Size]byte
-	seq       uint64
-	history   []*list.Element
-	bytes     int
+	status             string
+	publisher          *websocket.Conn
+	expires            time.Time
+	seen               map[string][sha256.Size]byte
+	seq                uint64
+	history            []*list.Element
+	bytes              int
+	recipient          string
+	projections        map[string]*operation
+	revokedAt          map[string]int64
+	viewEpoch, viewSeq uint64
 }
 
 // Track both per-operation and process-wide bounds. Each frame appears once,
@@ -62,13 +66,13 @@ func (c *cache) forget(op *operation) {
 // never claim an operation or observe its contents before this check.
 func (s *Server) open(ws *websocket.Conn, init Init) string {
 	if init.Epoch == 0 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
-		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) {
+		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) || init.Scope != "" && !validID(init.Scope) {
 		return "invalid_init"
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if op := s.ops[init.OperationID]; op != nil {
-		if op.UserID != init.UserID || op.TopicID != init.TopicID || op.AgentID != init.AgentID {
+		if op.UserID != init.UserID || op.TopicID != init.TopicID || op.AgentID != init.AgentID || op.Scope != init.Scope || op.RouteVersion != init.RouteVersion {
 			return "identity_conflict"
 		}
 		if init.Epoch < op.Epoch || (init.Epoch == op.Epoch && init.StreamID != op.StreamID) {
@@ -132,10 +136,15 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 	if (f.Type == "end") != (terminal != "") || event.Type == "agent_runtime_end" && terminal == "" {
 		return "invalid_terminal"
 	}
-	// The first release only streams projected text events. Execution
-	// requests and privileged tool data need a separate authorized path.
+	// These are display events only. Execution, decisions and receipts
+	// require a separate authenticated claim at the host.
+	var view viewEvent
 	switch event.Type {
-	case "step_start", "stream_start", "stream_chunk", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error":
+	case "loop_view":
+		if event.OperationID != init.OperationID || json.Unmarshal(event.Data, &view) != nil || !view.valid(init, f.EventID) {
+			return "invalid_view"
+		}
+	case "step_start", "stream_start", "stream_chunk", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error", "tool_start", "tool_end", "tool_progress", "tool_approval_required", "tool_approval_resolved", "reasoning_start", "reasoning_end":
 	default:
 		return "unsupported_event"
 	}
@@ -158,6 +167,17 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 	if s.totalKeys >= maxKeys && terminal == "" {
 		return "capacity"
 	}
+	target := op
+	if event.Type == "loop_view" {
+		target = op.projection(view.Scope)
+		if target == nil {
+			return "scope_limit"
+		}
+		if view.Epoch == target.viewEpoch && view.ViewSeq <= target.viewSeq {
+			return "stale_view"
+		}
+		target.viewEpoch, target.viewSeq = view.Epoch, view.ViewSeq
+	}
 	s.totalKeys++
 	op.seen[f.EventID] = digest
 	if terminal != "" {
@@ -165,7 +185,11 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 		// this instance's sequence. The mux would discard both numbered end
 		// frames. A cursor-free terminal resume triggers a canonical reread.
 		for b := range s.subscribers[op.OperationID] {
-			if b.subs[op.OperationID].cursor > op.seq {
+			projection := op
+			if b.auth.Scope != "" {
+				projection = op.projections[b.auth.Scope]
+			}
+			if projection != nil && b.subs[op.OperationID].cursor > projection.seq {
 				b.enqueue(encode(map[string]any{
 					"type": "resume_complete", "operationId": op.OperationID, "gap": true, "status": terminal,
 				}))
@@ -173,10 +197,15 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 			}
 		}
 	}
-	s.broadcast(op, "agent_event", f.Event)
+	s.broadcast(target, "agent_event", f.Event)
 	if terminal != "" {
 		op.status = terminal
 		s.broadcast(op, "session_complete", nil)
+		for _, p := range op.projections {
+			p.status = terminal
+			s.broadcast(p, "agent_event", encode(map[string]any{"type": "agent_runtime_end", "operationId": op.OperationID, "data": map[string]string{"status": terminal}}))
+			s.broadcast(p, "session_complete", nil)
+		}
 		s.lifecycle(op, op.status)
 		for b := range s.subscribers[op.OperationID] {
 			s.unsub(b, op.OperationID)
@@ -195,7 +224,9 @@ func (s *Server) broadcast(op *operation, kind string, event json.RawMessage) {
 	}{kind, op.OperationID, strconv.FormatUint(op.seq, 10), event})
 	s.replay.append(op, payload)
 	for b := range s.subscribers[op.OperationID] {
-		b.enqueue(payload)
+		if b.auth.Scope == op.recipient {
+			b.enqueue(payload)
+		}
 	}
 }
 
@@ -212,6 +243,8 @@ func (s *Server) lifecycle(op *operation, status string) {
 		"meta": meta, "at": time.Now().UnixMilli(),
 	})
 	for b := range s.users[op.UserID] {
-		b.enqueue(data)
+		if b.auth.Scope == "" && !op.revoked(b) {
+			b.enqueue(data)
+		}
 	}
 }

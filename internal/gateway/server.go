@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/lobehub/lobehub-go/internal/device"
 )
 
 const (
@@ -45,6 +46,9 @@ type Config struct {
 	JWTSecret    string
 	// Absolute, exact HTTP(S) origins. Empty permits same-host clients only.
 	AllowedOrigins []string
+	// Optional. Public ingress must never expose the management routes.
+	AdminToken                           string
+	DeviceJournal, HostURL, ReceiptToken string
 }
 
 type Server struct {
@@ -62,6 +66,8 @@ type Server struct {
 	ops         map[string]*operation
 	totalKeys   int
 	replay      cache
+	startedAt   int64
+	devices     *device.Hub
 }
 
 func New(cfg Config) (*Server, error) {
@@ -80,15 +86,30 @@ func New(cfg Config) (*Server, error) {
 		}
 		cfg.AllowedOrigins[i] = origin
 	}
+	if cfg.AdminToken != "" && (len(cfg.AdminToken) < 32 || cfg.AdminToken == cfg.ServiceToken || cfg.AdminToken == cfg.JWTSecret || cfg.AdminToken == cfg.ReceiptToken) {
+		return nil, errors.New("configure a separate admin token of at least 32 bytes")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg: cfg, mux: http.NewServeMux(), ctx: ctx, cancel: cancel,
 		ops:         make(map[string]*operation),
 		users:       make(map[string]map[*browser]struct{}),
 		subscribers: make(map[string]map[*browser]struct{}),
+		startedAt:   time.Now().UnixMilli(),
 	}
+	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" {
+		var err error
+		s.devices, err = device.New(device.Config{Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		s.devices.Register(s.mux)
+	}
+	s.wireAdmin()
 	s.mux.HandleFunc("GET "+browserPath, s.acceptBrowser)
 	s.mux.HandleFunc("GET "+publishPath, s.acceptPublisher)
+	s.mux.HandleFunc("POST /internal/v1/revoke", s.revoke)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if s.ctx.Err() != nil {
@@ -113,6 +134,9 @@ func (s *Server) Close() error {
 	s.cancel()
 	s.mu.Unlock()
 	s.connections.Wait()
+	if s.devices != nil {
+		return s.devices.Close()
+	}
 	return nil
 }
 
@@ -148,7 +172,7 @@ func (s *Server) acceptBrowser(w http.ResponseWriter, r *http.Request) {
 	r.URL.RawQuery = ""
 	r.RequestURI = r.URL.Path
 	s.accept(w, r, func(ctx context.Context, ws *websocket.Conn) {
-		principal, ok := s.authUser(token)
+		principal, ok := s.authClaims(token)
 		if !ok {
 			_ = ws.Close(4401, "auth_failed")
 			return
@@ -158,18 +182,32 @@ func (s *Server) acceptBrowser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authUser(token string) (string, bool) {
+	c, ok := s.authClaims(token)
+	return c.Subject, ok
+}
+
+type userClaims struct {
+	jwt.RegisteredClaims
+	Scope       string `json:"scope"`
+	OperationID string `json:"operationId"`
+}
+
+func (s *Server) authClaims(token string) (userClaims, bool) {
 	if token == "" || len(token) > 4096 {
-		return "", false
+		return userClaims{}, false
 	}
-	claims := &jwt.RegisteredClaims{}
+	claims := &userClaims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return []byte(s.cfg.JWTSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(ticketIssuer), jwt.WithAudience(ticketAudience),
 		jwt.WithExpirationRequired(), jwt.WithIssuedAt())
 	if err != nil || claims.IssuedAt == nil || !claims.ExpiresAt.After(claims.IssuedAt.Time) ||
 		claims.ExpiresAt.Sub(claims.IssuedAt.Time) > 5*time.Minute || !validID(claims.Subject) {
-		return "", false
+		return userClaims{}, false
 	}
-	return claims.Subject, true
+	if len(claims.Audience) != 1 || (claims.Scope != "" || claims.OperationID != "") && (!validID(claims.Scope) || !validID(claims.OperationID)) {
+		return userClaims{}, false
+	}
+	return *claims, true
 }
 
 func (s *Server) acceptPublisher(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +250,9 @@ func (s *Server) reap(now time.Time) {
 		}
 		s.totalKeys -= len(op.seen)
 		s.replay.forget(op)
+		for _, p := range op.projections {
+			s.replay.forget(p)
+		}
 		delete(s.ops, id)
 	}
 }

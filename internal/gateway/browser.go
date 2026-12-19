@@ -16,6 +16,7 @@ type subscription struct {
 
 type browser struct {
 	userID      string
+	auth        userClaims
 	subs        map[string]subscription
 	queue       chan [][]byte
 	queuedBytes atomic.Int64
@@ -74,12 +75,18 @@ func (b *browser) writeLoop(ctx context.Context, ws *websocket.Conn) {
 	}
 }
 
-func (s *Server) runBrowser(ctx context.Context, ws *websocket.Conn, userID string) {
+func (s *Server) runBrowser(ctx context.Context, ws *websocket.Conn, auth userClaims) {
+	userID := auth.Subject
+	if auth.Scope != "" {
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, auth.ExpiresAt.Time)
+		defer stop()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ws.SetReadLimit(16 << 10)
 	b := &browser{
-		userID: userID, subs: make(map[string]subscription),
+		userID: userID, auth: auth, subs: make(map[string]subscription),
 		queue: make(chan [][]byte, 128), cancel: cancel,
 	}
 	b.enqueue(encode(map[string]any{
@@ -140,6 +147,10 @@ func (s *Server) subscribe(b *browser, r request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := r.OperationID
+	if b.auth.OperationID != "" && id != b.auth.OperationID {
+		s.reject(b, id, "forbidden")
+		return
+	}
 	var sub subscription
 	var err error
 	if r.LastEventID != "" {
@@ -182,18 +193,18 @@ func (s *Server) unsub(b *browser, id string) {
 // The lock also orders live publishes. A resumed client always sees the
 // replay, then resume_complete, then events allocated after this snapshot.
 func (s *Server) replayTo(b *browser, op *operation, sub subscription) {
-	if op.UserID != b.userID {
+	if b.auth.Scope != "" {
+		scoped := op.projection(b.auth.Scope)
+		if b.auth.OperationID != op.OperationID || op.revoked(b) || scoped == nil || scoped == op {
+			s.reject(b, op.OperationID, "forbidden")
+			return
+		}
+		op = scoped
+	} else if op.UserID != b.userID || op.revoked(b) {
 		s.reject(b, op.OperationID, "forbidden")
 		return
 	}
-	// history is a contiguous suffix of the sequence for this operation.
-	before := op.seq - uint64(len(op.history))
-	gap := sub.cursor < before || sub.cursor > op.seq
-	start := min(max(before, sub.cursor), op.seq) - before
-	frames := make([][]byte, 0, len(op.history)-int(start)+1)
-	for _, item := range op.history[start:] {
-		frames = append(frames, item.Value.(entry).data)
-	}
+	frames, gap := op.since(sub.cursor)
 	frames = append(frames, encode(map[string]any{
 		"type": "resume_complete", "operationId": op.OperationID, "gap": gap,
 		"status": op.status,
@@ -202,4 +213,16 @@ func (s *Server) replayTo(b *browser, op *operation, sub subscription) {
 	if op.status != "running" {
 		s.unsub(b, op.OperationID)
 	}
+}
+
+// History is a contiguous suffix. A cursor from another gateway generation
+// can be ahead of this sequence, in which case the host repairs the view.
+func (op *operation) since(cursor uint64) ([][]byte, bool) {
+	before := op.seq - uint64(len(op.history))
+	start := min(max(before, cursor), op.seq) - before
+	frames := make([][]byte, 0, len(op.history)-int(start)+1)
+	for _, item := range op.history[start:] {
+		frames = append(frames, item.Value.(entry).data)
+	}
+	return frames, cursor < before || cursor > op.seq
 }
