@@ -14,6 +14,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 USER 65532:65532
 
 FROM runtime AS gateway
+COPY --from=build --chown=65532:65532 /journal/ /journal/
 COPY --from=build /out/gateway /gateway
 EXPOSE 8081
 ENTRYPOINT ["/gateway"]

@@ -1,9 +1,10 @@
 # LobeHub Go
 
-Standalone execution worker and Agent Gateway for the native loop. This first
-slice handles a single text model stream. The host owns history, permissions,
-accounting and turn settlement. No Cloudflare account or database credential
-is needed by either binary.
+The standalone worker, Agent Gateway and Device Hub run the native agent loop.
+The host owns conversation history, permissions, accounting, object storage
+and settlement. A worker negotiates capabilities before processing an execution
+plan. The original single-stream protocol remains available for older hosts.
+Neither binary requires Cloudflare or direct database credentials.
 
 ## Run locally
 
@@ -32,6 +33,13 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
 | `LOOP_WORKER_URL` | Host | Worker base URL |
+| `LOOP_DEPLOYMENT_ID` | Host | Stable deployment identity for pending work |
+| `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
+| `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
+| `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
+| `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
+| `LOOP_DEVICE_JOURNAL` | Gateway | Private device journal, e.g. `/journal/devices.db` |
+| `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
 
 Configure the host's deployment identifier and test user and agent allowlists
 before sending a new conversation. Use a separate terminal for each service.
@@ -60,6 +68,49 @@ from an uncertain model dispatch reports interruption rather than duplicating
 the call. A terminal gateway event follows host acknowledgement. The separate
 gateway keeps a bounded, in-memory replay window. After a gap or restart, the
 client must use the host's persisted conversation.
+
+## Tool execution and recovery
+
+Configure `LOOP_DEVICE_JOURNAL`, `LOOP_DEVICE_RECEIPT_TOKEN` and `LOOP_HOST_URL`
+on the gateway together to run the standalone device authority. Use a second
+persistent volume for the device journal. A connected device does not allocate
+a worker slot. The host issues short-lived device and terminal tickets. Publish
+the device routes only on the device-facing ingress. Keep `/internal/` private.
+
+The host records proposals, claims, approval decisions and receipts. A parked
+operation drops its publisher and yields its worker slot. Wake targets survive
+a race with park. Commands arriving before settlement are reconciled against
+the original history revision and accepted sequence. A grant stays inside the
+executor path. Restricted views receive only status and revision notifications
+and must reauthorize through the host to fetch persisted content.
+
+For full diagnostics enable tracing and private object storage on the host.
+The worker journals step records independently of the provider requests, then
+ships them to `TraceService`. Trace gaps remain explicit. No historical trace
+is read to resume a turn. Protect both journals as sensitive application data.
+
+## Optional bridge routes
+
+Omit all bridge settings for a standalone installation. Either role can instead
+use a WebSocket peer. Provide each configured role with its own secret of at
+least 32 bytes and a route version matching the peer. Non-local URLs require
+WSS. The connection opens on demand and closes after the last active stream
+and the short idle grace period.
+
+| Role | URL | Secret | Version (default 1) |
+| --- | --- | --- | --- |
+| Agent | `LOOP_AGENT_BRIDGE_URL` | `LOOP_AGENT_BRIDGE_TOKEN` | `LOOP_AGENT_BRIDGE_VERSION` |
+| Device | `LOOP_DEVICE_BRIDGE_URL` | `LOOP_DEVICE_BRIDGE_TOKEN` | `LOOP_DEVICE_BRIDGE_VERSION` |
+
+Point clients at the selected authority for each role. A device bridge owns
+device delivery, so leave the local device journal and receipt credential off
+the Go gateway in that mode. A disconnected peer cannot switch a turn to a
+different authority. Keep the legacy gateway address unchanged.
+
+The optional `/internal/v1/admin` routes expose stats, metrics, operation and
+device lists, events and short-lived operation tickets. Stopping an operation
+uses the host's durable command endpoint. Dropping a socket only disconnects
+that session.
 
 ## Verify
 
