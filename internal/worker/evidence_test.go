@@ -45,7 +45,7 @@ func TestEvidenceSuffixes(t *testing.T) {
 			t.Fatal("lost capture", i)
 		}
 		var batch v1.TraceBatch
-		if err := proto.Unmarshal(tr.j.traceRecords[0][1:], &batch); err != nil {
+		if err := proto.Unmarshal(tr.j.traceRecords[0].data[1:], &batch); err != nil {
 			t.Fatal(err)
 		}
 		payload := batch.Steps[0].Payload

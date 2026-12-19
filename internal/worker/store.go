@@ -60,7 +60,7 @@ type job struct {
 	Resume, Park                               []byte
 	FinalRevision                              uint64
 	TraceIncomplete                            bool
-	traceRecords                               [][]byte
+	traceRecords                               []traceRecord
 	RecordRevision                             uint64
 	writes                                     *changes
 }
@@ -89,7 +89,7 @@ func openJournal(path string, capacity int) (*journal, error) {
 	}
 	s := &journal{db: db, capacity: capacity}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{meta, jobs, due, rejected, targets, traceDue, traceLoss, segments} {
+		for _, b := range [][]byte{meta, jobs, due, rejected, targets, traceDue, traceLoss, tracePending, traceReady, segments} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

@@ -28,22 +28,24 @@ type Config struct {
 }
 
 type Service struct {
-	streamStops sync.Map // active single-model stop event -> context.CancelCauseFunc
-	cfg         Config
-	store       *journal
-	host        rpc.TurnServiceClient
-	adapter     rpc.AdapterServiceClient
-	actions     rpc.ActionServiceClient
-	traces      rpc.TraceServiceClient
-	views       sync.Map // operation ID -> *liveView
-	signals     sync.Map // durable job key -> chan struct{}
-	notify      chan struct{}
-	stop        chan struct{}
-	once        sync.Once
-	ready       atomic.Bool
-	active      atomic.Int64
-	wg          sync.WaitGroup
-	cancel      context.CancelFunc
+	streamStops  sync.Map // active single-model stop event -> context.CancelCauseFunc
+	tracePick    sync.Mutex
+	traceSending sync.Map // one in-flight batch per operation
+	cfg          Config
+	store        *journal
+	host         rpc.TurnServiceClient
+	adapter      rpc.AdapterServiceClient
+	actions      rpc.ActionServiceClient
+	traces       rpc.TraceServiceClient
+	views        sync.Map // operation ID -> *liveView
+	signals      sync.Map // durable job key -> chan struct{}
+	notify       chan struct{}
+	stop         chan struct{}
+	once         sync.Once
+	ready        atomic.Bool
+	active       atomic.Int64
+	wg           sync.WaitGroup
+	cancel       context.CancelFunc
 }
 
 func New(cfg Config) (*Service, error) {
@@ -83,8 +85,10 @@ func New(cfg Config) (*Service, error) {
 		traces:  rpc.NewTraceServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
 	}
 	s.ready.Store(true)
-	s.wg.Add(2)
-	go s.shipDiagnostics(ctx)
+	s.wg.Add(1 + traceSenders)
+	for range traceSenders {
+		go s.shipDiagnostics(ctx)
+	}
 	go s.run(ctx)
 	return s, nil
 }

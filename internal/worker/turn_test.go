@@ -247,7 +247,7 @@ func (h *planHost) Append(_ context.Context, r *connect.Request[v1.TraceBatch]) 
 		}
 		h.traces = append(h.traces, s)
 	}
-	return connect.NewResponse(&v1.TraceAck{State: "recording"}), nil
+	return connect.NewResponse(&v1.TraceAck{State: "recording", Version: "1", AcceptedSeq: r.Msg.Steps[len(r.Msg.Steps)-1].Seq}), nil
 }
 
 func (h *planHost) Seal(_ context.Context, r *connect.Request[v1.TraceSeal]) (*connect.Response[v1.TraceAck], error) {
@@ -257,7 +257,7 @@ func (h *planHost) Seal(_ context.Context, r *connect.Request[v1.TraceSeal]) (*c
 		h.t.Errorf("seal expected %d, received %d", r.Msg.ExpectedSeq, len(h.traces))
 	}
 	close(h.sealed)
-	return connect.NewResponse(&v1.TraceAck{State: "ready"}), nil
+	return connect.NewResponse(&v1.TraceAck{State: "ready", Version: "2", CoveredSeq: r.Msg.ExpectedSeq, AcceptedSeq: r.Msg.ExpectedSeq}), nil
 }
 
 func TestPlanTransitions(t *testing.T) {
