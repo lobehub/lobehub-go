@@ -72,6 +72,23 @@ func TestRestrictedProjectionAndAdmin(t *testing.T) {
 		return string(raw)
 	}
 	requestHTTP("admin/stats", cfg.ServiceToken, "", 401)
+	requestHTTP("admin/operations/op1/ticket", cfg.AdminToken, `{"userId":"other","actorId":"dc"}`, 404)
+	raw := requestHTTP("admin/operations/op1/ticket", cfg.AdminToken, `{"userId":"owner","actorId":"dc"}`, 200)
+	var token struct{ Token string }
+	if json.Unmarshal([]byte(raw), &token) != nil || token.Token == "" {
+		t.Fatal("missing observer token")
+	}
+	observer, _, err := websocket.Dial(t.Context(), server.URL+browserPath+"?token="+token.Token, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.CloseNow()
+	read(t, observer, "ready")
+	write(t, observer, request{Type: "subscribe", OperationID: "other"})
+	read(t, observer, "subscribe_failed")
+	write(t, observer, request{Type: "subscribe", OperationID: "op1"})
+	read(t, observer, "agent_event")
+	read(t, observer, "resume_complete")
 	for _, path := range []string{"stats", "operations", "operations/op1", "metrics"} {
 		requestHTTP("admin/"+path, cfg.AdminToken, "", 200)
 	}

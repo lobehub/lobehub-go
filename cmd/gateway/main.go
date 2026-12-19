@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/lobehub/lobehub-go/internal/bridge"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 )
 
@@ -34,6 +36,21 @@ func run(ctx context.Context) error {
 	}
 	if origins := os.Getenv("LOOP_GATEWAY_ALLOWED_ORIGINS"); origins != "" {
 		cfg.AllowedOrigins = strings.Split(origins, ",")
+	}
+	for role, target := range map[string]**bridge.Config{"agent": &cfg.AgentBridge, "device": &cfg.DeviceBridge} {
+		prefix := "LOOP_" + strings.ToUpper(role) + "_BRIDGE_"
+		url, token, version := os.Getenv(prefix+"URL"), os.Getenv(prefix+"TOKEN"), os.Getenv(prefix+"VERSION")
+		if url == "" && token == "" && version == "" {
+			continue
+		}
+		if version == "" {
+			version = "1"
+		}
+		n, err := strconv.ParseUint(version, 10, 53)
+		if err != nil {
+			return errors.New("invalid bridge route version")
+		}
+		*target = &bridge.Config{Role: role, URL: url, Token: token, Version: n}
 	}
 	gw, err := gateway.New(cfg)
 	if err != nil {

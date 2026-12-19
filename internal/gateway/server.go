@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/lobehub/lobehub-go/internal/bridge"
 	"github.com/lobehub/lobehub-go/internal/device"
 )
 
@@ -49,6 +50,7 @@ type Config struct {
 	// Optional. Public ingress must never expose the management routes.
 	AdminToken                           string
 	DeviceJournal, HostURL, ReceiptToken string
+	AgentBridge, DeviceBridge            *bridge.Config
 }
 
 type Server struct {
@@ -62,12 +64,13 @@ type Server struct {
 	connections sync.WaitGroup
 	users       map[string]map[*browser]struct{}
 	// Includes subscriptions that race ahead of the Worker's open.
-	subscribers map[string]map[*browser]struct{}
-	ops         map[string]*operation
-	totalKeys   int
-	replay      cache
-	startedAt   int64
-	devices     *device.Hub
+	subscribers           map[string]map[*browser]struct{}
+	ops                   map[string]*operation
+	totalKeys             int
+	replay                cache
+	startedAt             int64
+	devices               *device.Hub
+	agentPeer, devicePeer *bridge.Pool
 }
 
 func New(cfg Config) (*Server, error) {
@@ -97,17 +100,23 @@ func New(cfg Config) (*Server, error) {
 		subscribers: make(map[string]map[*browser]struct{}),
 		startedAt:   time.Now().UnixMilli(),
 	}
+	if err := s.configurePeers(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" {
 		var err error
 		s.devices, err = device.New(device.Config{Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
 		if err != nil {
-			cancel()
+			_ = s.Close()
 			return nil, err
 		}
 		s.devices.Register(s.mux)
 	}
 	s.wireAdmin()
-	s.mux.HandleFunc("GET "+browserPath, s.acceptBrowser)
+	if s.agentPeer == nil {
+		s.mux.HandleFunc("GET "+browserPath, s.acceptBrowser)
+	}
 	s.mux.HandleFunc("GET "+publishPath, s.acceptPublisher)
 	s.mux.HandleFunc("POST /internal/v1/revoke", s.revoke)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -134,6 +143,12 @@ func (s *Server) Close() error {
 	s.cancel()
 	s.mu.Unlock()
 	s.connections.Wait()
+	if s.agentPeer != nil {
+		s.agentPeer.Close()
+	}
+	if s.devicePeer != nil {
+		s.devicePeer.Close()
+	}
 	if s.devices != nil {
 		return s.devices.Close()
 	}
@@ -173,6 +188,9 @@ func (s *Server) acceptBrowser(w http.ResponseWriter, r *http.Request) {
 	r.RequestURI = r.URL.Path
 	s.accept(w, r, func(ctx context.Context, ws *websocket.Conn) {
 		principal, ok := s.authClaims(token)
+		if !ok && s.cfg.AdminToken != "" {
+			principal, ok = s.observer(token)
+		}
 		if !ok {
 			_ = ws.Close(4401, "auth_failed")
 			return

@@ -4,9 +4,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // The admin API observes the gateway's bounded cache. It cannot settle or
@@ -49,6 +53,7 @@ func (s *Server) wireAdmin() {
 	admin.HandleFunc("GET /operations", s.operations)
 	admin.HandleFunc("GET /operations/{id}", s.operations)
 	admin.HandleFunc("GET /operations/{id}/events", s.events)
+	admin.HandleFunc("POST /operations/{id}/ticket", s.issueObserver)
 	admin.HandleFunc("GET /devices", func(w http.ResponseWriter, _ *http.Request) {
 		if s.devices == nil {
 			http.Error(w, "device gateway disabled", http.StatusServiceUnavailable)
@@ -66,6 +71,48 @@ func (s *Server) wireAdmin() {
 		w.Header().Set("Cache-Control", "no-store")
 		handler.ServeHTTP(w, r)
 	})
+}
+
+const observerAudience = ticketAudience + ":observer"
+
+func (s *Server) issueObserver(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ActorID string `json:"actorId"`
+		UserID  string `json:"userId"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil || !validID(request.ActorID) || !validID(request.UserID) {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.Lock()
+	op := s.ops[id]
+	match := op != nil && op.UserID == request.UserID
+	s.mu.Unlock()
+	if !match {
+		http.NotFound(w, r)
+		return
+	}
+	now := time.Now()
+	auth := userClaims{RegisteredClaims: jwt.RegisteredClaims{Issuer: ticketIssuer, Audience: jwt.ClaimStrings{observerAudience}, Subject: request.UserID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute))}, OperationID: id}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth).SignedString([]byte(s.cfg.AdminToken))
+	if err != nil {
+		http.Error(w, "cannot issue ticket", 500)
+		return
+	}
+	slog.Info("operation observation authorized", "operation", id, "actor", request.ActorID)
+	reply(w, map[string]any{"token": token, "expiresAt": auth.ExpiresAt.UnixMilli()})
+}
+
+func (s *Server) observer(raw string) (userClaims, bool) {
+	var c userClaims
+	if len(raw) > 4096 || s.cfg.AdminToken == "" {
+		return c, false
+	}
+	_, err := jwt.ParseWithClaims(raw, &c, func(*jwt.Token) (any, error) { return []byte(s.cfg.AdminToken), nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(ticketIssuer), jwt.WithAudience(observerAudience), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
+	return c, err == nil && c.IssuedAt != nil && c.ExpiresAt.After(c.IssuedAt.Time) && c.ExpiresAt.Sub(c.IssuedAt.Time) <= 5*time.Minute &&
+		c.Scope == "" && validID(c.Subject) && validID(c.OperationID)
 }
 
 func reply(w http.ResponseWriter, v any) {
@@ -96,6 +143,14 @@ func (s *Server) stats() map[string]uint64 {
 	if s.devices != nil {
 		stats := s.devices.Stats()
 		n["devices"], n["terminals"], n["dispatches"], n["receipts"] = stats.Devices, stats.Terminals, stats.Dispatches, stats.Receipts
+	}
+	if s.agentPeer != nil {
+		n["bridges"], n["forwarded"] = s.agentPeer.Stats()
+	}
+	if s.devicePeer != nil {
+		peers, frames := s.devicePeer.Stats()
+		n["bridges"] += peers
+		n["forwarded"] += frames
 	}
 	return n
 }

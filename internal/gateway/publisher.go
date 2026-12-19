@@ -110,6 +110,10 @@ func (p *Publisher) exchange(ctx context.Context, f frame) error {
 func (p *Publisher) Close() error { return p.ws.CloseNow() }
 
 func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
+	if s.agentPeer != nil {
+		s.runRemotePublisher(ctx, ws)
+		return
+	}
 	ws.SetReadLimit(maxFrameSize)
 	var init *Init
 	defer func() {

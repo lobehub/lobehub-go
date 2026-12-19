@@ -77,7 +77,7 @@ func (b *browser) writeLoop(ctx context.Context, ws *websocket.Conn) {
 
 func (s *Server) runBrowser(ctx context.Context, ws *websocket.Conn, auth userClaims) {
 	userID := auth.Subject
-	if auth.Scope != "" {
+	if auth.OperationID != "" {
 		var stop context.CancelFunc
 		ctx, stop = context.WithDeadline(ctx, auth.ExpiresAt.Time)
 		defer stop()
@@ -93,10 +93,14 @@ func (s *Server) runBrowser(ctx context.Context, ws *websocket.Conn, auth userCl
 		"type": "ready", "connectionId": rand.Text(), "protocol": 2, "userId": userID,
 	}))
 	s.mu.Lock()
-	if s.users[userID] == nil {
-		s.users[userID] = make(map[*browser]struct{})
+	// An operation-scoped observer receives neither the user's lifecycle
+	// feed nor a position in their hosted connection count.
+	if auth.OperationID == "" {
+		if s.users[userID] == nil {
+			s.users[userID] = make(map[*browser]struct{})
+		}
+		s.users[userID][b] = struct{}{}
 	}
-	s.users[userID][b] = struct{}{}
 	s.mu.Unlock()
 	done := make(chan struct{})
 	go func() { defer close(done); b.writeLoop(ctx, ws) }()

@@ -2,12 +2,14 @@ package device
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/lobehub/lobehub-go/internal/bridge"
 )
 
 type envelope struct {
@@ -88,7 +90,43 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != "" || !authenticated(r, h.cfg.ServiceToken) {
+	workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle)
+}
+
+// RegisterRemote exposes only the Worker task stream. A deployment using a
+// remote Device Gateway cannot also accept local device sessions.
+func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool *bridge.Pool) {
+	mux.HandleFunc("GET "+rpcPath, func(w http.ResponseWriter, r *http.Request) {
+		workerRPC(ctx, w, r, token, func(ctx context.Context, p packet) response {
+			req := p.Request
+			if !req.Target.valid() || p.Type != "lookup" && !req.valid() {
+				return response{Error: "invalid_target"}
+			}
+			switch p.Type {
+			case "lookup", "dispatch", "cancel", "probe":
+			default:
+				return response{Error: "unsupported"}
+			}
+			target := "user:" + req.UserID
+			if req.WorkspaceID != "" {
+				target = "workspace:" + req.WorkspaceID
+			}
+			stream, err := pool.Acquire(target, req.UserID, rand.Text(), max(1, req.SessionEpoch))
+			if err != nil {
+				return response{Error: "bridge_unavailable"}
+			}
+			defer stream.Close()
+			var out response
+			if err = stream.Call(ctx, p.Type, req, &out); err != nil {
+				return response{Error: "bridge_rejected"}
+			}
+			return out
+		})
+	})
+}
+
+func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, token string, call func(context.Context, packet) response) {
+	if r.Header.Get("Origin") != "" || !authenticated(r, token) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
@@ -98,15 +136,15 @@ func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(maxWire)
-	wait, stop := context.WithTimeout(h.ctx, handshakeTimeout)
+	wait, stop := context.WithTimeout(parent, handshakeTimeout)
 	var p packet
 	err = wsjson.Read(wait, ws, &p)
 	stop()
 	if err != nil {
 		return
 	}
-	ctx := ws.CloseRead(h.ctx)
-	_ = send(ctx, ws, h.handle(ctx, p))
+	ctx := ws.CloseRead(parent)
+	_ = send(ctx, ws, call(ctx, p))
 }
 
 func (h *Hub) handle(ctx context.Context, p packet) response {
