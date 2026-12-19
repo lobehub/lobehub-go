@@ -1,0 +1,206 @@
+package worker
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"connectrpc.com/connect"
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+)
+
+type Config struct {
+	HostURL, AdapterURL, GatewayURL string
+	ServiceToken, GatewayToken      string
+	Path                            string
+	Concurrency                     int
+	QueueLimit                      int
+	TurnTimeout                     time.Duration
+}
+
+type Service struct {
+	cfg     Config
+	store   *journal
+	host    rpc.TurnServiceClient
+	adapter rpc.AdapterServiceClient
+	notify  chan struct{}
+	stop    chan struct{}
+	once    sync.Once
+	ready   atomic.Bool
+	active  atomic.Int64
+	wg      sync.WaitGroup
+	cancel  context.CancelFunc
+}
+
+func New(cfg Config) (*Service, error) {
+	for name, raw := range map[string]string{"host": cfg.HostURL, "adapter": cfg.AdapterURL, "gateway": cfg.GatewayURL} {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("invalid %s service URL", name)
+		}
+	}
+	if len(cfg.ServiceToken) < 32 || len(cfg.GatewayToken) < 32 || cfg.ServiceToken == cfg.GatewayToken ||
+		strings.TrimSpace(cfg.ServiceToken) != cfg.ServiceToken || strings.TrimSpace(cfg.GatewayToken) != cfg.GatewayToken {
+		return nil, errors.New("distinct service and gateway tokens of at least 32 bytes required")
+	}
+	if cfg.Concurrency == 0 {
+		cfg.Concurrency = 8
+	}
+	if cfg.QueueLimit == 0 {
+		cfg.QueueLimit = 4096
+	}
+	if cfg.TurnTimeout == 0 {
+		cfg.TurnTimeout = 10 * time.Minute
+	}
+	if cfg.Path == "" || cfg.Concurrency < 1 || cfg.Concurrency > 4096 || cfg.QueueLimit < 1 || cfg.TurnTimeout < time.Second {
+		return nil, errors.New("invalid journal path or worker limits")
+	}
+	store, err := openJournal(cfg.Path, cfg.QueueLimit)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Service{
+		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
+		host:    rpc.NewTurnServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
+		adapter: rpc.NewAdapterServiceClient(client, cfg.AdapterURL, connect.WithReadMaxBytes(4<<20)),
+	}
+	s.ready.Store(true)
+	s.wg.Add(1)
+	go s.run(ctx)
+	return s, nil
+}
+
+func (s *Service) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !s.ready.Load() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	path, h := rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10))
+	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte("Bearer "+s.cfg.ServiceToken), []byte(r.Header.Get("Authorization"))) != 1 {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	return mux
+}
+
+// Drain stops new claims. Shutdown cancels in-flight RPCs after the grace
+// period. Recovery uses the last synced phase and never replays a model call.
+func (s *Service) Drain() {
+	s.once.Do(func() { s.ready.Store(false); close(s.stop) })
+}
+
+func (s *Service) Shutdown(ctx context.Context) error {
+	s.Drain()
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-ctx.Done():
+		s.cancel()
+		<-done
+	case <-done:
+		s.cancel()
+	}
+	return s.store.db.Close()
+}
+
+func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
+	if !s.ready.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
+	}
+	r := req.Msg
+	if strings.TrimSpace(r.TurnId) == "" || len(r.TurnId) > 256 || r.EventId == "" || len(r.EventId) > 256 || r.Generation == 0 || r.AcceptedSeq == 0 || (r.Kind != "" && r.Kind != "start") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid start request"))
+	}
+	if err := s.store.enqueue(r); err != nil {
+		switch {
+		case errors.Is(err, errFull):
+			return nil, connect.NewError(connect.CodeResourceExhausted, err)
+		case errors.Is(err, errMismatch):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		default:
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot persist wake"))
+		}
+	}
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+	return connect.NewResponse(&v1.WakeResponse{AcceptedSeq: r.AcceptedSeq}), nil
+}
+
+func (s *Service) run(ctx context.Context) {
+	defer s.wg.Done()
+	active := map[string]bool{}
+	finished := make(chan string, s.cfg.Concurrency)
+	retry := time.NewTicker(500 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		for s.ready.Load() && len(active) < s.cfg.Concurrency {
+			j, err := s.store.next(active)
+			if err != nil {
+				slog.Error("cannot read dispatch journal")
+				break
+			}
+			if j == nil {
+				break
+			}
+			key := string(j.key())
+			active[key] = true
+			s.active.Add(1)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				defer func() { s.active.Add(-1); finished <- key }()
+				deadline, cancel := context.WithTimeout(ctx, s.cfg.TurnTimeout)
+				defer cancel()
+				err := s.advance(deadline, j)
+				if err == nil {
+					if err = s.store.remove(j); err != nil {
+						slog.Error("cannot remove settled job", "turn", j.Turn)
+					}
+					return
+				}
+				// No prompt, credentials, provider payload, or untrusted RPC error text.
+				slog.Warn("turn pending", "turn", j.Turn, "phase", j.Phase, "retry", j.Retries, "code", connect.CodeOf(err).String())
+				j.Retries++
+				delay := time.Second << min(j.Retries-1, 6)
+				if err = s.store.update(j, delay); err != nil {
+					slog.Error("cannot save pending turn", "turn", j.Turn)
+				}
+			}()
+		}
+		select {
+		case <-s.stop:
+			return
+		case <-s.notify:
+		case key := <-finished:
+			delete(active, key)
+		case <-retry.C:
+		}
+	}
+}
+
+func request[T any](msg *T, token string) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	req.Header().Set("Authorization", "Bearer "+token)
+	return req
+}
