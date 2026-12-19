@@ -1,0 +1,217 @@
+package gateway
+
+import (
+	"container/list"
+	"crypto/sha256"
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+type operation struct {
+	Init
+	status    string
+	publisher *websocket.Conn
+	expires   time.Time
+	seen      map[string][sha256.Size]byte
+	seq       uint64
+	history   []*list.Element
+	bytes     int
+}
+
+// Track both per-operation and process-wide bounds. Each frame appears once,
+// even with multiple windows and subscription retries.
+type cache struct {
+	order list.List
+	bytes int
+}
+type entry struct {
+	op   *operation
+	data []byte
+}
+
+func (c *cache) append(op *operation, data []byte) {
+	op.history = append(op.history, c.order.PushBack(entry{op, data}))
+	op.bytes += len(data)
+	c.bytes += len(data)
+	for op.bytes > maxReplayBytes || len(op.history) > maxReplayEvents {
+		c.dropFirst(op)
+	}
+	for c.bytes > maxCacheBytes {
+		c.dropFirst(c.order.Front().Value.(entry).op)
+	}
+}
+
+func (c *cache) dropFirst(op *operation) {
+	record := c.order.Remove(op.history[0]).(entry)
+	op.history[0] = nil
+	op.history = op.history[1:]
+	op.bytes -= len(record.data)
+	c.bytes -= len(record.data)
+}
+
+func (c *cache) forget(op *operation) {
+	for len(op.history) > 0 {
+		c.dropFirst(op)
+	}
+}
+
+// Only a Worker may establish ownership. An early browser subscription can
+// never claim an operation or observe its contents before this check.
+func (s *Server) open(ws *websocket.Conn, init Init) string {
+	if init.Epoch == 0 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
+		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) {
+		return "invalid_init"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if op := s.ops[init.OperationID]; op != nil {
+		if op.UserID != init.UserID || op.TopicID != init.TopicID || op.AgentID != init.AgentID {
+			return "identity_conflict"
+		}
+		if init.Epoch < op.Epoch || (init.Epoch == op.Epoch && init.StreamID != op.StreamID) {
+			return "stale_publisher"
+		}
+		// Reattach for idempotent retries, even after a terminal ACK was
+		// lost. Publishing a new event on a completed op is still rejected.
+		op.Init = init
+		op.publisher = ws
+		return ""
+	}
+	if len(s.ops) >= maxOperations {
+		return "capacity"
+	}
+	op := &operation{Init: init, status: "running", publisher: ws, seen: make(map[string][sha256.Size]byte)}
+	s.ops[init.OperationID] = op
+	s.lifecycle(op, op.status)
+	for b := range s.subscribers[op.OperationID] {
+		s.replayTo(b, op, b.subs[op.OperationID])
+	}
+	return ""
+}
+
+type streamEvent struct {
+	OperationID string          `json:"operationId"`
+	Type        string          `json:"type"`
+	Data        json.RawMessage `json:"data"`
+}
+
+func terminalStatus(e streamEvent) string {
+	if e.Type == "error" {
+		return "error"
+	}
+	if e.Type != "agent_runtime_end" {
+		return ""
+	}
+	var payload struct {
+		Reason string `json:"reason"`
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(e.Data, &payload) != nil {
+		return ""
+	}
+	switch {
+	case payload.Status == "error" || payload.Reason == "error":
+		return "error"
+	case payload.Status == "interrupted" || payload.Reason == "interrupted":
+		return "interrupted"
+	default:
+		return "completed"
+	}
+}
+
+func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
+	var event streamEvent
+	if !validID(f.EventID) || json.Unmarshal(f.Event, &event) != nil || event.Type == "" || event.Data == nil ||
+		(event.OperationID != "" && event.OperationID != init.OperationID) {
+		return "invalid_event"
+	}
+	terminal := terminalStatus(event)
+	if (f.Type == "end") != (terminal != "") || event.Type == "agent_runtime_end" && terminal == "" {
+		return "invalid_terminal"
+	}
+	// The first release only streams projected text events. Execution
+	// requests and privileged tool data need a separate authorized path.
+	switch event.Type {
+	case "step_start", "stream_start", "stream_chunk", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error":
+	default:
+		return "unsupported_event"
+	}
+	digest := sha256.Sum256(f.Event)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op := s.ops[init.OperationID]
+	if op == nil || op.publisher != ws || op.Init != init {
+		return "stale_publisher"
+	}
+	if old, ok := op.seen[f.EventID]; ok {
+		if old != digest {
+			return "event_conflict"
+		}
+		return ""
+	}
+	if op.status != "running" {
+		return "already_ended"
+	}
+	if s.totalKeys >= maxKeys && terminal == "" {
+		return "capacity"
+	}
+	s.totalKeys++
+	op.seen[f.EventID] = digest
+	if terminal != "" {
+		// After an in-memory gateway restart an old cursor may be ahead of
+		// this instance's sequence. The mux would discard both numbered end
+		// frames. A cursor-free terminal resume triggers a canonical reread.
+		for b := range s.subscribers[op.OperationID] {
+			if b.subs[op.OperationID].cursor > op.seq {
+				b.enqueue(encode(map[string]any{
+					"type": "resume_complete", "operationId": op.OperationID, "gap": true, "status": terminal,
+				}))
+				s.unsub(b, op.OperationID)
+			}
+		}
+	}
+	s.broadcast(op, "agent_event", f.Event)
+	if terminal != "" {
+		op.status = terminal
+		s.broadcast(op, "session_complete", nil)
+		s.lifecycle(op, op.status)
+		for b := range s.subscribers[op.OperationID] {
+			s.unsub(b, op.OperationID)
+		}
+	}
+	return ""
+}
+
+func (s *Server) broadcast(op *operation, kind string, event json.RawMessage) {
+	op.seq++
+	payload := encode(struct {
+		Type        string          `json:"type"`
+		OperationID string          `json:"operationId"`
+		ID          string          `json:"id"`
+		Event       json.RawMessage `json:"event,omitempty"`
+	}{kind, op.OperationID, strconv.FormatUint(op.seq, 10), event})
+	s.replay.append(op, payload)
+	for b := range s.subscribers[op.OperationID] {
+		b.enqueue(payload)
+	}
+}
+
+func (s *Server) lifecycle(op *operation, status string) {
+	meta := map[string]string{}
+	if op.AgentID != "" {
+		meta["agentId"] = op.AgentID
+	}
+	if op.TopicID != "" {
+		meta["topicId"] = op.TopicID
+	}
+	data := encode(map[string]any{
+		"type": "op_lifecycle", "operationId": op.OperationID, "status": status,
+		"meta": meta, "at": time.Now().UnixMilli(),
+	})
+	for b := range s.users[op.UserID] {
+		b.enqueue(data)
+	}
+}
