@@ -399,8 +399,8 @@ func (s *Server) syncTail(n notice) {
 			}
 			if !snap.authorized(b) {
 				s.reject(b, n.ID, "forbidden")
-				if _, revoked := snap.revoked[b.userID]; revoked && b.auth.OperationID != "" {
-					b.cancel()
+				if _, revoked := snap.revoked[b.userID]; revoked {
+					b.finishRejection()
 				}
 				continue
 			}

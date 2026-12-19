@@ -146,9 +146,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	for b := range s.subscribers[req.OperationID] {
 		if b.userID == req.UserID {
 			s.reject(b, req.OperationID, "forbidden")
-			if b.auth.OperationID != "" {
-				b.cancel()
-			}
+			b.finishRejection()
 		}
 	}
 	s.mu.Unlock()

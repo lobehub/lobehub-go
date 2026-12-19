@@ -63,6 +63,14 @@ func (b *browser) enqueue(frames ...[]byte) {
 	b.cancel()
 }
 
+// Scoped muxes must receive subscribe_failed before close. Otherwise the
+// transport reconnects forever with a subscription that has lost access.
+func (b *browser) finishRejection() {
+	if b.auth.OperationID != "" {
+		b.enqueue()
+	}
+}
+
 func (b *browser) writeLoop(ctx context.Context, ws *websocket.Conn) {
 	defer b.cancel()
 	for {
@@ -70,6 +78,9 @@ func (b *browser) writeLoop(ctx context.Context, ws *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case frames := <-b.queue:
+			if frames == nil {
+				return
+			}
 			for _, data := range frames {
 				writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
 				err := ws.Write(writeCtx, websocket.MessageText, data)

@@ -97,6 +97,7 @@ func TestLocalPeerRevoke(t *testing.T) {
 	write(t, ws, request{Type: "subscribe", OperationID: init.OperationID})
 	read(t, ws, "resume_complete")
 	revokePeer(t, srv.URL, cfg.ServiceToken, init.OperationID, "member")
+	read(t, ws, "subscribe_failed")
 	if _, _, err = ws.Read(ctx); websocket.CloseStatus(err) != 4403 {
 		t.Fatal("remote reader remained active")
 	}
