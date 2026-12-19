@@ -28,17 +28,18 @@ type Config struct {
 }
 
 type Service struct {
-	cfg     Config
-	store   *journal
-	host    rpc.TurnServiceClient
-	adapter rpc.AdapterServiceClient
-	notify  chan struct{}
-	stop    chan struct{}
-	once    sync.Once
-	ready   atomic.Bool
-	active  atomic.Int64
-	wg      sync.WaitGroup
-	cancel  context.CancelFunc
+	streamStops sync.Map // active single-model stop event -> context.CancelCauseFunc
+	cfg         Config
+	store       *journal
+	host        rpc.TurnServiceClient
+	adapter     rpc.AdapterServiceClient
+	notify      chan struct{}
+	stop        chan struct{}
+	once        sync.Once
+	ready       atomic.Bool
+	active      atomic.Int64
+	wg          sync.WaitGroup
+	cancel      context.CancelFunc
 }
 
 func New(cfg Config) (*Service, error) {
@@ -123,6 +124,9 @@ func (s *Service) Shutdown(ctx context.Context) error {
 }
 
 func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
+	if req.Msg.Kind == "stop" {
+		return s.stopStream(req.Msg)
+	}
 	if !s.ready.Load() {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
 	}
