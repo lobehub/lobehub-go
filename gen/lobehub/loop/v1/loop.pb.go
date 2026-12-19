@@ -1623,6 +1623,76 @@ func (x *RunRecord) GetInputs() []*ModelMessage {
 	return nil
 }
 
+// Bound only to a previously dispatched action. Never authorizes new work,
+// reassignment to a replacement device session, or replay of a dispatch.
+type DeviceBinding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ActionId      string                 `protobuf:"bytes,1,opt,name=action_id,json=actionId,proto3" json:"action_id,omitempty"`
+	GatewayDigest string                 `protobuf:"bytes,2,opt,name=gateway_digest,json=gatewayDigest,proto3" json:"gateway_digest,omitempty"`
+	RouteVersion  uint64                 `protobuf:"varint,3,opt,name=route_version,json=routeVersion,proto3" json:"route_version,omitempty"`
+	SessionEpoch  uint64                 `protobuf:"varint,4,opt,name=session_epoch,json=sessionEpoch,proto3" json:"session_epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceBinding) Reset() {
+	*x = DeviceBinding{}
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceBinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceBinding) ProtoMessage() {}
+
+func (x *DeviceBinding) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceBinding.ProtoReflect.Descriptor instead.
+func (*DeviceBinding) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *DeviceBinding) GetActionId() string {
+	if x != nil {
+		return x.ActionId
+	}
+	return ""
+}
+
+func (x *DeviceBinding) GetGatewayDigest() string {
+	if x != nil {
+		return x.GatewayDigest
+	}
+	return ""
+}
+
+func (x *DeviceBinding) GetRouteVersion() uint64 {
+	if x != nil {
+		return x.RouteVersion
+	}
+	return 0
+}
+
+func (x *DeviceBinding) GetSessionEpoch() uint64 {
+	if x != nil {
+		return x.SessionEpoch
+	}
+	return 0
+}
+
 type RecoveryDelta struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Runs          []*RunRecord           `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
@@ -1640,15 +1710,16 @@ type RecoveryDelta struct {
 	DispatchSeq   uint64                 `protobuf:"varint,13,opt,name=dispatch_seq,json=dispatchSeq,proto3" json:"dispatch_seq,omitempty"`
 	// Last emitted evidence list. No historical payload or storage access
 	// is required to transfer execution ownership.
-	EvidenceBase  *ProjectionCursor `protobuf:"bytes,14,opt,name=evidence_base,json=evidenceBase,proto3" json:"evidence_base,omitempty"`
-	EvidenceSeq   uint64            `protobuf:"varint,15,opt,name=evidence_seq,json=evidenceSeq,proto3" json:"evidence_seq,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EvidenceBase   *ProjectionCursor `protobuf:"bytes,14,opt,name=evidence_base,json=evidenceBase,proto3" json:"evidence_base,omitempty"`
+	EvidenceSeq    uint64            `protobuf:"varint,15,opt,name=evidence_seq,json=evidenceSeq,proto3" json:"evidence_seq,omitempty"`
+	DeviceBindings []*DeviceBinding  `protobuf:"bytes,16,rep,name=device_bindings,json=deviceBindings,proto3" json:"device_bindings,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RecoveryDelta) Reset() {
 	*x = RecoveryDelta{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1660,7 +1731,7 @@ func (x *RecoveryDelta) String() string {
 func (*RecoveryDelta) ProtoMessage() {}
 
 func (x *RecoveryDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1673,7 +1744,7 @@ func (x *RecoveryDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoveryDelta.ProtoReflect.Descriptor instead.
 func (*RecoveryDelta) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{14}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RecoveryDelta) GetRuns() []*RunRecord {
@@ -1779,6 +1850,13 @@ func (x *RecoveryDelta) GetEvidenceSeq() uint64 {
 		return x.EvidenceSeq
 	}
 	return 0
+}
+
+func (x *RecoveryDelta) GetDeviceBindings() []*DeviceBinding {
+	if x != nil {
+		return x.DeviceBindings
+	}
+	return nil
 }
 
 var File_lobehub_loop_v1_loop_proto protoreflect.FileDescriptor
@@ -1980,7 +2058,12 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\vrequest_key\x18\f \x01(\tR\n" +
 	"requestKey\x12\x16\n" +
 	"\x06digest\x18\r \x01(\tR\x06digest\x125\n" +
-	"\x06inputs\x18\x0e \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\x06inputs\"\xc0\x04\n" +
+	"\x06inputs\x18\x0e \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\x06inputs\"\x9d\x01\n" +
+	"\rDeviceBinding\x12\x1b\n" +
+	"\taction_id\x18\x01 \x01(\tR\bactionId\x12%\n" +
+	"\x0egateway_digest\x18\x02 \x01(\tR\rgatewayDigest\x12#\n" +
+	"\rroute_version\x18\x03 \x01(\x04R\frouteVersion\x12#\n" +
+	"\rsession_epoch\x18\x04 \x01(\x04R\fsessionEpoch\"\x89\x05\n" +
 	"\rRecoveryDelta\x12.\n" +
 	"\x04runs\x18\x01 \x03(\v2\x1a.lobehub.loop.v1.RunRecordR\x04runs\x127\n" +
 	"\apending\x18\x02 \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\apending\x12\x1a\n" +
@@ -2000,7 +2083,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\rlast_progress\x18\f \x01(\tR\flastProgress\x12!\n" +
 	"\fdispatch_seq\x18\r \x01(\x04R\vdispatchSeq\x12F\n" +
 	"\revidence_base\x18\x0e \x01(\v2!.lobehub.loop.v1.ProjectionCursorR\fevidenceBase\x12!\n" +
-	"\fevidence_seq\x18\x0f \x01(\x04R\vevidenceSeq2V\n" +
+	"\fevidence_seq\x18\x0f \x01(\x04R\vevidenceSeq\x12G\n" +
+	"\x0fdevice_bindings\x18\x10 \x03(\v2\x1e.lobehub.loop.v1.DeviceBindingR\x0edeviceBindings2V\n" +
 	"\x0fDispatchService\x12C\n" +
 	"\x04Wake\x12\x1c.lobehub.loop.v1.WakeRequest\x1a\x1d.lobehub.loop.v1.WakeResponse2\xb0\x02\n" +
 	"\vTurnService\x12L\n" +
@@ -2027,7 +2111,7 @@ func file_lobehub_loop_v1_loop_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_loop_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*PreviewRequest)(nil),      // 0: lobehub.loop.v1.PreviewRequest
 	(*WakeRequest)(nil),         // 1: lobehub.loop.v1.WakeRequest
@@ -2043,67 +2127,69 @@ var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*CommitResponse)(nil),      // 11: lobehub.loop.v1.CommitResponse
 	(*ConflictDetail)(nil),      // 12: lobehub.loop.v1.ConflictDetail
 	(*RunRecord)(nil),           // 13: lobehub.loop.v1.RunRecord
-	(*RecoveryDelta)(nil),       // 14: lobehub.loop.v1.RecoveryDelta
-	(*Plan)(nil),                // 15: lobehub.loop.v1.Plan
-	(*ToolCall)(nil),            // 16: lobehub.loop.v1.ToolCall
-	(*Material)(nil),            // 17: lobehub.loop.v1.Material
-	(*Recovery)(nil),            // 18: lobehub.loop.v1.Recovery
-	(*ProjectionCursor)(nil),    // 19: lobehub.loop.v1.ProjectionCursor
-	(*RequestEvidence)(nil),     // 20: lobehub.loop.v1.RequestEvidence
-	(*Action)(nil),              // 21: lobehub.loop.v1.Action
-	(*SyncRequest)(nil),         // 22: lobehub.loop.v1.SyncRequest
-	(*ParkRequest)(nil),         // 23: lobehub.loop.v1.ParkRequest
-	(*InvokeToolRequest)(nil),   // 24: lobehub.loop.v1.InvokeToolRequest
-	(*SyncResponse)(nil),        // 25: lobehub.loop.v1.SyncResponse
-	(*ParkResponse)(nil),        // 26: lobehub.loop.v1.ParkResponse
-	(*InvokeToolResponse)(nil),  // 27: lobehub.loop.v1.InvokeToolResponse
-	(*ContextEstimate)(nil),     // 28: lobehub.loop.v1.ContextEstimate
+	(*DeviceBinding)(nil),       // 14: lobehub.loop.v1.DeviceBinding
+	(*RecoveryDelta)(nil),       // 15: lobehub.loop.v1.RecoveryDelta
+	(*Plan)(nil),                // 16: lobehub.loop.v1.Plan
+	(*ToolCall)(nil),            // 17: lobehub.loop.v1.ToolCall
+	(*Material)(nil),            // 18: lobehub.loop.v1.Material
+	(*Recovery)(nil),            // 19: lobehub.loop.v1.Recovery
+	(*ProjectionCursor)(nil),    // 20: lobehub.loop.v1.ProjectionCursor
+	(*RequestEvidence)(nil),     // 21: lobehub.loop.v1.RequestEvidence
+	(*Action)(nil),              // 22: lobehub.loop.v1.Action
+	(*SyncRequest)(nil),         // 23: lobehub.loop.v1.SyncRequest
+	(*ParkRequest)(nil),         // 24: lobehub.loop.v1.ParkRequest
+	(*InvokeToolRequest)(nil),   // 25: lobehub.loop.v1.InvokeToolRequest
+	(*SyncResponse)(nil),        // 26: lobehub.loop.v1.SyncResponse
+	(*ParkResponse)(nil),        // 27: lobehub.loop.v1.ParkResponse
+	(*InvokeToolResponse)(nil),  // 28: lobehub.loop.v1.InvokeToolResponse
+	(*ContextEstimate)(nil),     // 29: lobehub.loop.v1.ContextEstimate
 }
 var file_lobehub_loop_v1_loop_proto_depIdxs = []int32{
-	15, // 0: lobehub.loop.v1.PreviewRequest.plan:type_name -> lobehub.loop.v1.Plan
+	16, // 0: lobehub.loop.v1.PreviewRequest.plan:type_name -> lobehub.loop.v1.Plan
 	4,  // 1: lobehub.loop.v1.PreviewRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	16, // 2: lobehub.loop.v1.ModelMessage.tool_calls:type_name -> lobehub.loop.v1.ToolCall
-	17, // 3: lobehub.loop.v1.ModelMessage.parts:type_name -> lobehub.loop.v1.Material
+	17, // 2: lobehub.loop.v1.ModelMessage.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	18, // 3: lobehub.loop.v1.ModelMessage.parts:type_name -> lobehub.loop.v1.Material
 	4,  // 4: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
-	15, // 5: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
-	18, // 6: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
+	16, // 5: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
+	19, // 6: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
 	4,  // 7: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	15, // 8: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
-	19, // 9: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	16, // 8: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
+	20, // 9: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
 	7,  // 10: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
-	16, // 11: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
-	20, // 12: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
+	17, // 11: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	21, // 12: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
 	7,  // 13: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
 	13, // 14: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
-	21, // 15: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
+	22, // 15: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
 	9,  // 16: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
 	4,  // 17: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
 	7,  // 18: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
 	4,  // 19: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
 	13, // 20: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
 	4,  // 21: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
-	19, // 22: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
-	1,  // 23: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
-	3,  // 24: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
-	22, // 25: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
-	23, // 26: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
-	10, // 27: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
-	24, // 28: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
-	6,  // 29: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
-	0,  // 30: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
-	2,  // 31: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
-	5,  // 32: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
-	25, // 33: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
-	26, // 34: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
-	11, // 35: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
-	27, // 36: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
-	8,  // 37: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
-	28, // 38: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
-	31, // [31:39] is the sub-list for method output_type
-	23, // [23:31] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	20, // 22: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	14, // 23: lobehub.loop.v1.RecoveryDelta.device_bindings:type_name -> lobehub.loop.v1.DeviceBinding
+	1,  // 24: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
+	3,  // 25: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
+	23, // 26: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
+	24, // 27: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
+	10, // 28: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
+	25, // 29: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
+	6,  // 30: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
+	0,  // 31: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
+	2,  // 32: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
+	5,  // 33: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
+	26, // 34: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
+	27, // 35: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
+	11, // 36: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
+	28, // 37: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
+	8,  // 38: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
+	29, // 39: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
+	32, // [32:40] is the sub-list for method output_type
+	24, // [24:32] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_loop_proto_init() }
@@ -2127,7 +2213,7 @@ func file_lobehub_loop_v1_loop_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_loop_proto_rawDesc), len(file_lobehub_loop_v1_loop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   4,
 		},
