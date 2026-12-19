@@ -29,14 +29,15 @@ import (
 type hostStub struct {
 	rpc.UnimplementedTurnServiceHandler
 	rpc.UnimplementedAdapterServiceHandler
-	t          *testing.T
-	token      string
-	attempts   atomic.Int32
-	mu         sync.Mutex
-	commit     *v1.CommitRequest
-	deliveries int
-	loseAck    bool
-	badFrame   bool
+	t           *testing.T
+	token       string
+	attempts    atomic.Int32
+	mu          sync.Mutex
+	commit      *v1.CommitRequest
+	deliveries  int
+	loseAck     bool
+	badFrame    bool
+	waitForStop chan struct{}
 }
 
 func (h *hostStub) Acquire(_ context.Context, r *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
@@ -50,11 +51,16 @@ func (h *hostStub) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 		Epoch: 5, HistoryRev: 2, AcceptedSeq: 1, Model: "model", Provider: "provider", SystemRole: "system", Messages: []*v1.ModelMessage{{Role: "user", Content: "question"}}, Settled: h.commit != nil,
 	}), nil
 }
-func (h *hostStub) StreamModel(_ context.Context, r *connect.Request[v1.StreamModelRequest], stream *connect.ServerStream[v1.StreamModelResponse]) error {
+func (h *hostStub) StreamModel(ctx context.Context, r *connect.Request[v1.StreamModelRequest], stream *connect.ServerStream[v1.StreamModelResponse]) error {
 	if r.Header().Get("Authorization") != "Bearer "+h.token || r.Msg.Epoch != 5 || len(r.Msg.Messages) != 1 || r.Msg.Messages[0].Content != "question" || r.Msg.SystemRole != "system" {
 		h.t.Error("incorrect model dispatch")
 	}
 	h.attempts.Add(1)
+	if h.waitForStop != nil {
+		close(h.waitForStop)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	for i, part := range []string{"hi", strings.Repeat("。", 7000), "!"} {
 		seq := uint64(i + 1)
 		if i == 1 && h.badFrame {

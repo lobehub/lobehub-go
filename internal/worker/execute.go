@@ -94,7 +94,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 		if err = s.store.update(j, 0); err != nil {
 			return err
 		}
-		result := s.stream(ctx, j, turn, pub)
+		result := s.cancellableStream(ctx, j, turn, pub)
 		if err = s.prepareCommit(j, result); err != nil {
 			return err
 		}
