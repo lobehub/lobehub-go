@@ -522,7 +522,11 @@ func (t *turn) seal(ctx context.Context) error {
 	}
 	if d.NextIntent != "finish" {
 		result.FinishReason = d.NextIntent
-		if d.NextIntent != "stopped" {
+		switch d.NextIntent {
+		case "stopped", "max_steps", "tool_call_repeat_limit":
+			// Normal policy stops preserve the successful provider attempts
+			// and committed actions. The host projects the terminal notice.
+		default:
 			result.ErrorMessage = "Turn ended: " + d.NextIntent
 		}
 	}

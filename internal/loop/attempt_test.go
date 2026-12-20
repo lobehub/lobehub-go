@@ -102,7 +102,7 @@ func TestOrderedControlsAndLimits(t *testing.T) {
 	}
 	d.UsedTokens--
 	d.Runs = append(d.Runs, &v1.RunRecord{})
-	if Limit(b, d, 1) != "budget" {
+	if Limit(b, d, 1) != "max_steps" {
 		t.Fatal("runs")
 	}
 }

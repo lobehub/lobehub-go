@@ -131,6 +131,12 @@ func (t *turn) actionsStep(ctx context.Context) error {
 	if n := len(d.Runs); n > 0 {
 		run = d.Runs[n-1]
 		if len(run.Response.GetToolCalls()) > 0 && len(run.ActionIds) == 0 {
+			// Do not offer a new approval or reserve an action after reaching
+			// the run cap. No dispatch would be legal at this point.
+			if reason := loop.Limit(t.input.Plan.Budget, d, time.Now().UnixMilli()); reason != "" {
+				d.NextIntent = reason
+				return nil
+			}
 			if err := t.register(ctx, run); err != nil {
 				if definitive(connect.CodeOf(err)) {
 					d.NextIntent = "invalid_tool"

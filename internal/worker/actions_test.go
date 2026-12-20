@@ -114,13 +114,16 @@ func makeCalls(q *v1.StreamModelRequest, calls ...*v1.ToolCall) *v1.StreamModelR
 }
 
 func TestToolGroups(t *testing.T) {
-	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled"} {
+	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled", "limited"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			group := &parallelHost{byID: map[string]*v1.Action{}, release: make(chan struct{})}
 			h, _, wake := newPlanHost(t, scenario, func(ph *planHost) testEndpoints {
 				group.planHost = ph
 				ph.plan.Budget.MaxParallel = 4
+				if scenario == "limited" {
+					ph.plan.Budget.MaxRuns = 1
+				}
 				ph.plan.Tools[0].ApprovalRequired = scenario == "pending" || scenario == "midstream"
 				write := proto.CloneOf(ph.plan.Tools[0])
 				write.ReadOnly = false
@@ -147,7 +150,7 @@ func TestToolGroups(t *testing.T) {
 					if i <= 2 {
 						return makeCalls(q, fakeCall("same"))
 					}
-				case "stalled":
+				case "stalled", "limited":
 					return makeCalls(q, fakeCall(fmt.Sprint(i)))
 				case "midstream":
 					if i == 1 {
@@ -197,8 +200,12 @@ func TestToolGroups(t *testing.T) {
 				if h.invoked != 1 || len(result.Runs) != 3 || h.submitted[0].SeenSeq != 3 || result.Runs[2].Inputs[0].Role != "user" {
 					t.Fatal("decision lost", h.invoked, len(result.Runs))
 				}
+			case "limited":
+				if h.invoked != 0 || len(group.byID) != 0 || result.FinishReason != "max_steps" || result.ErrorMessage != "" || len(result.Runs) != 1 {
+					t.Fatal("last model call created work outside the budget", h.invoked, len(group.byID), result.FinishReason, result.ErrorMessage)
+				}
 			case "stalled":
-				if h.invoked != 3 || result.FinishReason != "tool_call_repeat_limit" {
+				if h.invoked != 3 || result.FinishReason != "tool_call_repeat_limit" || result.ErrorMessage != "" || len(result.Actions) != 3 || len(result.Runs) != 3 {
 					t.Fatal("runaway tools", h.invoked, result.FinishReason)
 				}
 			}
