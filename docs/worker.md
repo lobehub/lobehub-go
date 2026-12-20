@@ -191,3 +191,26 @@ compression, excluding seal records, keys and filesystem overhead. Use paired
 runs for the effect on checkpoints. These synthetic samples cannot establish
 provider latency, UI latency, real adapter CPU, archive network cost or
 production capacity.
+
+### Paired Redis measurements
+
+Use an otherwise idle loopback instance and a dedicated test database.
+
+```sh
+LOOP_PROFILE_SHARED=1 LOOP_TEST_REDIS_URL=redis://127.0.0.1:6379/12 LOOP_TRACE_PROFILE=1 LOOP_PROFILE_STEPS=816 LOOP_PROFILE_REPEATS=3 go test -timeout=45m -count=1 -run '^TestTraceProfile$' -v ./internal/worker
+```
+
+This variant checkpoints twice per step, before dispatch and after the
+response. `totalMs` includes both and capture. `mirror.dispatchMs` and
+`checkpointMs` isolate them. `mirror.steps` counts RESP commands and bytes
+at the client socket. `mirror.import` covers the freeze and business hash
+read, `mirror.setup` covers the initial copy to a new journal and retirement
+of the previous epoch, and `mirror.drain` covers diagnostic backup retirement.
+The handshake, test assertions and final cleanup are excluded. Simulated
+provider JSON and host receipts have no network traffic in this test.
+
+Each subprocess has a fresh directory and a new claim. The test passes only
+synthetic coordinates to the next process. An allowlist rejects diagnostic
+reads during recovery. The 816-step case switches processes 13 times to
+stress the storage path, bypassing the host's three-loss limit and lease
+wait. It measures recovery cost, not takeover latency or tolerated failures.

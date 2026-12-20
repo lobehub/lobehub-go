@@ -18,12 +18,13 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
-// Reproducible local measurements. No provider, network service or persistent
-// application data is used. Every slice is a fresh OS process and journal.
-// The only handoff input is the portable business recovery message.
+// Every slice is a fresh process and journal. By default the only handoff
+// input is a portable business recovery message. The optional Redis profile
+// uses the same local fixture and fetches the signed prior epoch instead.
 type traceProfileInput struct {
 	Start, End, Epoch int
 	Final, Enabled    bool
+	Owner             *profileOwner
 	Recovery          []byte
 }
 type traceProfileOutput struct {
@@ -32,6 +33,7 @@ type traceProfileOutput struct {
 	Bytes, Steps, Batches int
 	Capture, Checkpoint   []int64
 	Projection            []int64
+	Network               profileNetwork
 	Recovery              []byte
 }
 
@@ -77,18 +79,29 @@ func TestTraceWorkerProcess(t *testing.T) {
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, 16<<20)).Decode(&in); err != nil {
 		t.Fatal(err)
 	}
-	tr := localJournal(t)
-	tr.j.Epoch = uint64(in.Epoch)
+	tr := journalAt(t, uint64(in.Epoch))
 	out := traceProfileOutput{PID: os.Getpid()}
+	var meter *measureMirror
+	if in.Owner != nil {
+		meter = in.Owner.attach(t, tr)
+		out.Network.Claim = tr.j.ClaimID
+	}
 	if in.Enabled {
 		tr.input.Plan.TracePolicy = "full"
 	}
 	if in.Start > 0 {
 		before := time.Now()
 		tr.state = nil
-		tr.input.Recovery = new(v1.Recovery)
-		if err := proto.Unmarshal(in.Recovery, tr.input.Recovery); err != nil {
-			t.Fatal(err)
+		if meter != nil {
+			if len(in.Recovery) != 0 {
+				t.Fatal("out-of-band recovery")
+			}
+			meter.recover(t, tr, in.Start)
+		} else {
+			tr.input.Recovery = new(v1.Recovery)
+			if err := proto.Unmarshal(in.Recovery, tr.input.Recovery); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := tr.restore(); err != nil {
 			t.Fatal(err)
@@ -101,8 +114,21 @@ func TestTraceWorkerProcess(t *testing.T) {
 			t.Fatal("lost sequence at handoff")
 		}
 	}
+	if meter != nil {
+		out.Network.Import = meter.take()
+	}
+	setup := time.Now()
 	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
+	}
+	if meter != nil {
+		if in.Start > 0 {
+			// Simulate a successful host receipt only after a durable import.
+			releaseProfileEpoch(t, tr, tr.j.TransferEpoch)
+			tr.j.TransferEpoch, tr.j.TransferTrace = 0, 0
+		}
+		out.Network.SetupNS = time.Since(setup).Nanoseconds()
+		out.Network.Setup = meter.take()
 	}
 	// Freeze payload construction outside the capture timer. Each model adds
 	// one unique 4096-byte answer. The first call in a new process has no
@@ -113,6 +139,14 @@ func TestTraceWorkerProcess(t *testing.T) {
 		messages := tr.history()
 		id := fmt.Sprintf("request-%d", i)
 		req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: id, Messages: messages}
+		if meter != nil {
+			tr.j.Attempt = id
+			before := time.Now()
+			if err := tr.checkpoint(dispatched); err != nil {
+				t.Fatal(err)
+			}
+			out.Network.DispatchNS = append(out.Network.DispatchNS, time.Since(before).Nanoseconds())
+		}
 		short := tr.compactRequest(req)
 		e := &v1.RequestEvidence{Digest: id, Disposition: "sent"}
 		var projection int64
@@ -145,7 +179,10 @@ func TestTraceWorkerProcess(t *testing.T) {
 		}
 		out.Checkpoint = append(out.Checkpoint, time.Since(start).Nanoseconds())
 	}
-	if !in.Final {
+	if meter != nil {
+		out.Network.Steps = meter.take()
+	}
+	if !in.Final && meter == nil {
 		recovery, err := tr.recovery()
 		if err != nil {
 			t.Fatal(err)
@@ -154,7 +191,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	} else if in.Enabled {
+	} else if in.Final && in.Enabled {
 		queueSeal(t, tr)
 	}
 	// The sink was unavailable throughout execution. Drop the business job
@@ -190,6 +227,10 @@ func TestTraceWorkerProcess(t *testing.T) {
 	start := time.Now()
 	drainArchive(t, tr)
 	out.DrainNS = time.Since(start).Nanoseconds()
+	if meter != nil {
+		out.Network.Drain = meter.take()
+		checkMirrorDrain(t, tr, in.Final)
+	}
 	if sealed != (in.Enabled && in.Final) || in.Enabled && out.Steps != in.End-in.Start || !in.Enabled && out.Steps > 0 {
 		t.Fatal("lost step or seal")
 	}
@@ -222,6 +263,12 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var owner *profileOwner
+	var profile profileNetwork
+	var setup []int64
+	if os.Getenv("LOOP_PROFILE_SHARED") == "1" {
+		owner = &profileOwner{ServiceKey: newID(), Deployment: "profile-" + newID()}
+	}
 	seen := map[int]bool{}
 	var capture, checkpoint, restore, drain, total, hot, cold []int64
 	var projection, coldProjection, withProjection []int64
@@ -233,13 +280,16 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		if steps == 816 {
 			end = min(steps, start+60)
 		}
-		args, err := json.Marshal(traceProfileInput{Start: start, End: end, Enabled: enabled, Final: end == steps, Epoch: epoch, Recovery: recovery})
+		args, err := json.Marshal(traceProfileInput{Start: start, End: end, Enabled: enabled, Final: end == steps, Epoch: epoch, Owner: owner, Recovery: recovery})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestTraceWorkerProcess$", "-test.v")
 		cmd.Dir = t.TempDir()
 		cmd.Env = []string{"LOOP_PROFILE_SLICE=1", "GOMAXPROCS=2"}
+		if owner != nil {
+			cmd.Env = append(cmd.Env, "LOOP_TEST_REDIS_URL="+mirrorTestEndpoint(t))
+		}
 		cmd.Stdin = bytes.NewReader(args)
 		result, err := cmd.CombinedOutput()
 		if err != nil {
@@ -258,17 +308,35 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 			t.Fatal("expected fresh worker process")
 		}
 		seen[out.PID] = true
+		m := out.Network
+		if owner != nil {
+			if m.Claim == "" || len(m.DispatchNS) != end-start || len(out.Recovery) != 0 ||
+				(start > 0 && (m.Import.Received == 0 || m.Import.Commands < 2 || m.Import.Commands > 3)) ||
+				m.Steps.Commands != uint64(2*(end-start)) {
+				t.Fatal("inconsistent mirror profile", m.Steps, m.Import)
+			}
+			owner.PriorClaim = m.Claim
+			profile.Import.add(m.Import)
+			profile.Setup.add(m.Setup)
+			profile.Steps.add(m.Steps)
+			profile.Drain.add(m.Drain)
+			setup = append(setup, m.SetupNS)
+			profile.DispatchNS = append(profile.DispatchNS, m.DispatchNS...)
+		}
 		capture = append(capture, out.Capture...)
 		projection = append(projection, out.Projection...)
 		checkpoint = append(checkpoint, out.Checkpoint...)
 		for i, n := range out.Capture {
+			if owner != nil {
+				n += m.DispatchNS[i]
+			}
 			total = append(total, n+out.Checkpoint[i])
 			withProjection = append(withProjection, n+out.Checkpoint[i]+out.Projection[i])
 			if i == 0 {
-				cold = append(cold, n)
+				cold = append(cold, out.Capture[i])
 				coldProjection = append(coldProjection, out.Projection[i])
 			} else {
-				hot = append(hot, n)
+				hot = append(hot, out.Capture[i])
 			}
 		}
 		if start > 0 {
@@ -288,6 +356,12 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		"simulatedAdapterMs": sampleTimes(projection), "coldSimulatedAdapterMs": sampleTimes(coldProjection), "combinedMs": sampleTimes(withProjection),
 		"bytes": size, "batches": batches, "recoveryBytes": transferred, "captureMs": sampleTimes(capture), "checkpointMs": sampleTimes(checkpoint),
 		"totalMs": sampleTimes(total), "restoreMs": sampleTimes(restore), "drainMs": sampleTimes(drain), "warmCaptureMs": sampleTimes(hot), "coldCaptureMs": sampleTimes(cold)}
+	if owner != nil {
+		value["mirror"] = map[string]any{
+			"import": profile.Import, "setup": profile.Setup, "steps": profile.Steps, "drain": profile.Drain,
+			"dispatchMs": sampleTimes(profile.DispatchNS), "setupMs": sampleTimes(setup),
+		}
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)

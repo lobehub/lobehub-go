@@ -14,7 +14,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func localJournal(t testing.TB) *turn {
+func localJournal(t testing.TB) *turn { t.Helper(); return journalAt(t, 1) }
+
+func journalAt(t testing.TB, generation uint64) *turn {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "queue")
 	db, err := openJournal(path, 2)
@@ -23,7 +25,9 @@ func localJournal(t testing.TB) *turn {
 	}
 	s := &Service{store: db}
 	t.Cleanup(func() { s.store.db.Close() })
-	if err = db.enqueue(wake()); err != nil {
+	job := wake()
+	job.Generation = generation
+	if err = db.enqueue(job); err != nil {
 		t.Fatal(err)
 	}
 	j, err := db.next(nil)
@@ -32,6 +36,7 @@ func localJournal(t testing.TB) *turn {
 	}
 	j.Operation, j.User, j.Extended, j.Epoch, j.Revision = j.Turn, "user", true, 1, 1
 	input := &v1.AcquireResponse{TurnId: j.Turn, OperationId: j.Turn, HistoryRev: 1, Epoch: 1, UserId: "user", UserMessageId: "u", AssistantMessageId: "a", AcceptedSeq: 1, Plan: &v1.Plan{Generation: 1, Route: &v1.Route{Model: "m", Provider: "p", RouteRef: "p/m"}, Versions: &v1.Versions{Route: 1}, Budget: &v1.Budget{MaxRuns: 1024}, CauseId: "cause"}, Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: strings.Repeat("long history", 4096)}}}
+	j.Epoch, input.Epoch, input.Plan.Generation = generation, generation, generation
 	tr := &turn{Service: s, j: j, input: input}
 	if err := tr.restore(); err != nil {
 		t.Fatal(err)
