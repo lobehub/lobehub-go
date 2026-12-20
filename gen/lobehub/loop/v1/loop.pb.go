@@ -251,14 +251,17 @@ func (x *WakeResponse) GetAcceptedSeq() uint64 {
 }
 
 type AcquireRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	ClaimId       string                 `protobuf:"bytes,2,opt,name=claim_id,json=claimId,proto3" json:"claim_id,omitempty"`
-	WorkerId      string                 `protobuf:"bytes,3,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
-	Capabilities  []string               `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TurnId       string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	ClaimId      string                 `protobuf:"bytes,2,opt,name=claim_id,json=claimId,proto3" json:"claim_id,omitempty"`
+	WorkerId     string                 `protobuf:"bytes,3,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	Generation   uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
+	Capabilities []string               `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Worker wall time at the start of this claim. Do not subtract it from
+	// a browser monotonic timestamp or use it as a lease deadline.
+	WorkerStartedAtMs *int64 `protobuf:"varint,6,opt,name=worker_started_at_ms,json=workerStartedAtMs,proto3,oneof" json:"worker_started_at_ms,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AcquireRequest) Reset() {
@@ -324,6 +327,13 @@ func (x *AcquireRequest) GetCapabilities() []string {
 		return x.Capabilities
 	}
 	return nil
+}
+
+func (x *AcquireRequest) GetWorkerStartedAtMs() int64 {
+	if x != nil && x.WorkerStartedAtMs != nil {
+		return *x.WorkerStartedAtMs
+	}
+	return 0
 }
 
 type ModelMessage struct {
@@ -1884,7 +1894,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x0efinal_event_id\x18\a \x01(\tR\ffinalEventId\x12#\n" +
 	"\rroute_version\x18\b \x01(\x04R\frouteVersion\"1\n" +
 	"\fWakeResponse\x12!\n" +
-	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\xa5\x01\n" +
+	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\xf4\x01\n" +
 	"\x0eAcquireRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x19\n" +
 	"\bclaim_id\x18\x02 \x01(\tR\aclaimId\x12\x1b\n" +
@@ -1892,7 +1902,9 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x04 \x01(\x04R\n" +
 	"generation\x12\"\n" +
-	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\"\x99\x03\n" +
+	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\x124\n" +
+	"\x14worker_started_at_ms\x18\x06 \x01(\x03H\x00R\x11workerStartedAtMs\x88\x01\x01B\x17\n" +
+	"\x15_worker_started_at_ms\"\x99\x03\n" +
 	"\fModelMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\x12\x0e\n" +
@@ -2200,6 +2212,7 @@ func file_lobehub_loop_v1_loop_proto_init() {
 	file_lobehub_loop_v1_action_proto_init()
 	file_lobehub_loop_v1_control_proto_init()
 	file_lobehub_loop_v1_plan_proto_init()
+	file_lobehub_loop_v1_loop_proto_msgTypes[3].OneofWrappers = []any{}
 	file_lobehub_loop_v1_loop_proto_msgTypes[5].OneofWrappers = []any{}
 	file_lobehub_loop_v1_loop_proto_msgTypes[7].OneofWrappers = []any{}
 	file_lobehub_loop_v1_loop_proto_msgTypes[10].OneofWrappers = []any{

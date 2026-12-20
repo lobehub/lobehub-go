@@ -54,7 +54,8 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 	}()
 	switch j.Phase {
 	case claim:
-		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation, Capabilities: features()}, s.cfg.ServiceToken))
+		workerStart := time.Now().UnixMilli()
+		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation, Capabilities: features(), WorkerStartedAtMs: &workerStart}, s.cfg.ServiceToken))
 		if err != nil {
 			return err
 		}

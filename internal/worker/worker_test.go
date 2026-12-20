@@ -41,6 +41,9 @@ type hostStub struct {
 }
 
 func (h *hostStub) Acquire(_ context.Context, r *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
+	if r.Msg.GetWorkerStartedAtMs() <= 0 || r.Msg.GetWorkerStartedAtMs() > time.Now().UnixMilli() {
+		h.t.Error("missing or invalid execution timestamp")
+	}
 	if r.Header().Get("Authorization") != "Bearer "+h.token || r.Msg.WorkerId == "" || r.Msg.ClaimId == "" {
 		h.t.Error("missing host auth/identity")
 	}
