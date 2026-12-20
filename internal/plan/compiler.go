@@ -233,6 +233,10 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		route.Capabilities = []string{"text"}
 	}
 	omittedToolMaterial := FilterBuiltinTools(plan)
+	omitted, blocked := FilterMaterialRoute(plan)
+	if blocked && !in.Preview {
+		return nil, ErrRequiredMaterial
+	}
 	system := System(plan)
 	if len(in.Plan.Materials) == 0 {
 		system = in.System
@@ -240,6 +244,12 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	out := &Compiled{Plan: plan, System: system, PrivateFrom: in.PrivateFrom}
 	if omittedToolMaterial {
 		out.Changes = append(out.Changes, Change{Source: "builtin-tools", Kind: "omitted", Reason: "tools_unavailable"})
+	}
+	for _, id := range omitted {
+		out.Changes = append(out.Changes, Change{Source: id, Kind: "omitted", Reason: "private_route"})
+	}
+	if blocked {
+		out.Changes = append(out.Changes, Change{Kind: "blocked", Reason: "required_material"})
 	}
 	if in.FullTools {
 		out.Changes = append(out.Changes, Change{Source: ToolAnchorFeature, Kind: "converted", Reason: "unsupported_tool_delta"})

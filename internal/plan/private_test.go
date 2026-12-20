@@ -1,8 +1,11 @@
 package plan
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
@@ -13,6 +16,37 @@ func signedExchange(call string) []*v1.ModelMessage {
 	h[0].Content, h[0].Signature, h[0].Reasoning = "answer", "opaque", "hidden"
 	h[0].ToolCalls[0].Signature = "call-opaque"
 	return h
+}
+
+func TestRouteMaterialCannotSurviveWarmCompaction(t *testing.T) {
+	p := baseline()
+	p.Route.ContextWindow = 1900
+	p.Materials = []*v1.Material{
+		{Id: "portable", Kind: "identity", Text: "active identity"},
+		{Id: "rule", Kind: "instruction", Text: "private rules", Provider: "p", RouteRef: "r"},
+		{Id: "catalog", Kind: "catalog", Text: "private catalog", Provider: "p", RouteRef: "r"},
+	}
+	h := []*v1.ModelMessage{prompt("old", strings.Repeat("history ", 1400)), prompt("last", "task")}
+	c := &Compiler{AppendOnly: true}
+	first := catalogCompile(t, c, p, h, "a")
+	b := proto.CloneOf(p)
+	b.Route.RouteRef = "rotated"
+	out := catalogCompile(t, c, b, h, "b")
+	if out.System != "active identity" || len(out.Plan.Materials) != 1 || out.Estimate.Compression != "extractive" {
+		t.Fatal("stale scoped material or unexpected test history")
+	}
+	for _, id := range []string{"rule", "catalog"} {
+		if !slices.Contains(out.Changes, Change{Source: id, Kind: "omitted", Reason: "private_route"}) {
+			t.Fatal("missing exclusion reason", id)
+		}
+	}
+	b.Materials = b.Materials[:1]
+	if cold := compile(t, Input{Plan: b, History: h}); cold.Digest != out.Digest {
+		t.Fatal("warm projection differs from a clean authorized rebuild")
+	}
+	if restored := catalogCompile(t, c, p, h, "again"); restored.Digest != first.Digest {
+		t.Fatal("prior route projection changed the canonical source")
+	}
 }
 
 func TestFreshResponseCanContinueFromExactCompactedPrefix(t *testing.T) {
