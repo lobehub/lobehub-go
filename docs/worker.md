@@ -242,3 +242,7 @@ final TraceSeal in a new subdirectory named for the step count. Existing
 directories are never overwritten. The files contain only this test's
 generated data. Leave this option unset when measuring queue drain time
 because the extra local file writes are then included.
+
+Set `LOOP_PROFILE_TEXT=varied` for deterministic 64-symbol pseudo-random
+answers of the same length. This is a sensitivity test for compression.
+Do not infer a production compression ratio from either synthetic input.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,6 +138,9 @@ func TestTraceWorkerProcess(t *testing.T) {
 	padding := strings.Repeat("x", 4088)
 	var cached *v1.ProjectionCursor
 	for i := in.Start + 1; i <= in.End; i++ {
+		if os.Getenv("LOOP_PROFILE_TEXT") == "varied" {
+			padding = variedPadding(i)
+		}
 		messages := tr.history()
 		id := fmt.Sprintf("request-%d", i)
 		req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: id, Messages: messages}
@@ -244,6 +248,18 @@ func TestTraceWorkerProcess(t *testing.T) {
 	fmt.Printf("PROFILE_SLICE %s\n", result)
 }
 
+// A deterministic second distribution for object-storage measurements.
+// Preserve the exact byte count while avoiding runs of a repeated character.
+func variedPadding(step int) string {
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+	r := rand.New(rand.NewPCG(31, uint64(step)))
+	var body [4088]byte
+	for i := range body {
+		body[i] = alphabet[r.IntN(len(alphabet))]
+	}
+	return string(body[:])
+}
+
 // Explicit opt-in only. The data is the synthetic sender's exact wire
 // format, so the real host can measure ingestion, lookup and export.
 func writeTraceFixture(t *testing.T, name string, message proto.Message) {
@@ -323,6 +339,9 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestTraceWorkerProcess$", "-test.v")
 		cmd.Dir = t.TempDir()
 		cmd.Env = []string{"LOOP_PROFILE_SLICE=1", "GOMAXPROCS=2"}
+		if os.Getenv("LOOP_PROFILE_TEXT") == "varied" {
+			cmd.Env = append(cmd.Env, "LOOP_PROFILE_TEXT=varied")
+		}
 		if outDir != "" {
 			cmd.Env = append(cmd.Env, "LOOP_TRACE_BATCH_OUT="+outDir)
 		}
