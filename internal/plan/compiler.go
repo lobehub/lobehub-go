@@ -232,9 +232,7 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	if in.Portable {
 		route.Capabilities = []string{"text"}
 	}
-	if !Supports(route, "tools") {
-		plan.Tools = nil
-	}
+	FilterBuiltinTools(plan)
 	system := System(plan)
 	if len(in.Plan.Materials) == 0 {
 		system = in.System
