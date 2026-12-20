@@ -17,6 +17,8 @@ import (
 )
 
 type traceDelivery struct {
+	backups              [][]byte
+	mirror               bool
 	id, due              []byte
 	keys                 [][]byte
 	size                 uint64
@@ -70,6 +72,9 @@ func (d *traceDelivery) read(tx *bolt.Tx) {
 		}
 		d.invalid = !valid
 		d.keys = append(d.keys, bytes.Clone(key))
+		if d.mirror && valid && raw[0] == 1 {
+			d.backups = append(d.backups, backupID(key, len(raw)))
+		}
 		d.size += uint64(len(key) + len(raw))
 		if !valid || d.seal != nil {
 			break
@@ -202,7 +207,7 @@ func (s *Service) shipDiagnostics(ctx context.Context) {
 }
 
 func (s *Service) shipDue(ctx context.Context, cutoff time.Time) bool {
-	var d traceDelivery
+	d := traceDelivery{mirror: s.shared != nil}
 	var legacy bool
 	// Serialize only selection. No bolt transaction, cursor or admission
 	// lock crosses the RPC. A slow sink holds just one sender slot.
@@ -260,6 +265,9 @@ func (s *Service) shipDue(ctx context.Context, cutoff time.Time) bool {
 	persisted := s.store.db.Update(func(tx *bolt.Tx) error { return d.finish(tx, result) }) == nil
 	s.elapsed(mConfirm, start)
 	if persisted && result == nil {
+		if d.mirror {
+			s.shared.confirmed(ctx, d.backups)
+		}
 		if d.batch != nil {
 			s.metrics.acknowledgedSteps.Add(uint64(len(d.batch.Steps)))
 		}

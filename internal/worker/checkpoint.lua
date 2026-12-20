@@ -26,7 +26,32 @@ if previous > revision or (previous + 1 ~= revision and ARGV[4] ~= 'restore') th
 redis.call('SET', KEYS[1], candidate, 'EX', ttl)
 -- All reads see either the previous revision or the complete new one.
 -- Only the delta and changed run(s) cross the network on normal writes.
-for i = 7, #ARGV, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
+local businessEnd = tonumber(ARGV[7])
+for i = 8, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
 redis.call('HSET', KEYS[2], 'revision', ARGV[5], 'head', ARGV[6])
 redis.call('EXPIRE', KEYS[2], ttl)
+-- The diagnostic fallback has its own keys, budget and acknowledgements.
+-- A missing backup does not invalidate a business transition. The normal
+-- asynchronous sender still owns its durable local record.
+if #KEYS > 2 then
+  local function backup()
+    local size = tonumber(redis.call('GET', KEYS[4]) or '0')
+    local due = now[1]*1000+math.floor(now[2]/1000)+30000
+    local budget = tonumber(ARGV[businessEnd+1])
+    for i=5,#KEYS do
+      local offset=businessEnd+2+(i-5)*2
+      local member,body=ARGV[offset],ARGV[offset+1]
+      if size+#body > budget or redis.call('ZCARD',KEYS[3]) >= 16384 then return false end
+      if redis.call('ZADD',KEYS[3],'NX',due,member) == 1 then
+        redis.call('EXPIRE',KEYS[3],ttl)
+        size=redis.call('INCRBY',KEYS[4],#body)
+        redis.call('EXPIRE',KEYS[4],ttl)
+        redis.call('SET',KEYS[i],body,'EX',ttl)
+      end
+    end
+    return true
+  end
+  local ok,saved=pcall(backup)
+  if not ok or not saved then return 2 end
+end
 return 1

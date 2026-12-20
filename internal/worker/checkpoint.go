@@ -38,7 +38,8 @@ func scopeDigest(in *v1.AcquireResponse) string {
 }
 
 func (s *sharedJournal) keys(j *job, epoch uint64) []string {
-	k := s.prefix + "{" + fingerprint([]byte(j.Turn)) + "}:"
+	id := sum([]byte(j.Turn))
+	k := s.partition(id[0]) + "turn:" + fingerprint([]byte(j.Turn)) + ":"
 	return []string{k + "owner", k + strconv.FormatUint(epoch, 10)}
 }
 func fenceArgs(j *job, lease int64, mode string) []any {
@@ -104,7 +105,7 @@ func (t *turn) replicate(w *changes, repair bool) error {
 		Epoch: j.Epoch, History: j.Revision, Phase: j.Phase, TraceIncomplete: j.TraceIncomplete,
 		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Devices: w.head.Devices,
 	}
-	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil)
+	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0)
 	for _, p := range w.parts {
 		switch p.key[0] {
 		case 'r':
@@ -132,7 +133,15 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	args[5] = c.signed("head", raw)
 	ctx, cancel := t.checkpointContext()
 	defer cancel()
-	result, err := advanceCheckpoint.Run(ctx, c.db, c.keys(j, j.Epoch), args...).Int()
+	keys := c.keys(j, j.Epoch)
+	args[6] = len(args)
+	if len(w.diagnostics) > 0 && j.Turn == j.Operation {
+		keys, args = c.backupArgs(keys, args, j.Operation, w.diagnostics)
+	}
+	result, err := advanceCheckpoint.Run(ctx, c.db, keys, args...).Int()
+	if result == 2 {
+		c.missedBackups.Add(1)
+	}
 	if err != nil {
 		return unavailable()
 	}

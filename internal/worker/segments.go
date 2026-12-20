@@ -32,8 +32,9 @@ type manifest struct {
 }
 type part struct{ key, value []byte }
 type changes struct {
-	head  manifest
-	parts []part
+	diagnostics []traceRecord
+	head        manifest
+	parts       []part
 }
 type progress struct {
 	plan            *v1.Plan

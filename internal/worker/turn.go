@@ -317,6 +317,7 @@ func (t *turn) checkpoint(next phase) error {
 	if err != nil {
 		return err
 	}
+	writes.diagnostics = j.traceRecords
 	j.Resume, j.writes = nil, writes
 	j.Retries, j.Phase = 0, next
 	if err = t.store.update(j, 0); err != nil {

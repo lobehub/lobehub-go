@@ -24,11 +24,12 @@ const (
 )
 
 type sharedJournal struct {
-	drafts             chan draftUpdate
-	dropped            atomic.Uint64
-	db                 *redis.Client
-	deployment, prefix string
-	signingKey         []byte
+	missedBackups, recoveredBackups atomic.Uint64
+	drafts                          chan draftUpdate
+	dropped                         atomic.Uint64
+	db                              *redis.Client
+	deployment, prefix              string
+	signingKey                      []byte
 }
 
 func openShared(cfg Config) (*sharedJournal, error) {

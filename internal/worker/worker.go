@@ -101,7 +101,8 @@ func New(cfg Config) (*Service, error) {
 	s.ready.Store(true)
 	s.wg.Add(1 + traceSenders)
 	if shared != nil {
-		s.wg.Add(2)
+		s.wg.Add(3)
+		go s.recoverDiagnostics(ctx)
 		go s.writeDrafts(ctx)
 		go s.listenHints(ctx)
 	}

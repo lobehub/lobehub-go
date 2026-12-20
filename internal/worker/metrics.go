@@ -149,6 +149,8 @@ func (s *Service) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	scalar("ready", "gauge", ready)
 	if c := s.shared; c != nil {
+		scalar("trace_fallback_gap_total", "counter", c.missedBackups.Load())
+		scalar("trace_fallback_recovered_total", "counter", c.recoveredBackups.Load())
 		scalar("draft_queue", "gauge", len(c.drafts))
 		scalar("draft_dropped_total", "counter", c.dropped.Load())
 	}
