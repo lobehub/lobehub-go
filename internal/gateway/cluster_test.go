@@ -159,7 +159,7 @@ func TestReplicasDroppedNoticeAndExpiredTail(t *testing.T) {
 	cfg := replicaConfig(t)
 	a, b := replica(t, cfg), replica(t, cfg)
 	silent := cluster{db: a.cluster.db, prefix: a.cluster.prefix, channel: a.cluster.channel + ":miss"}
-	if code := silent.open(t.Context(), a.init, "writer"); code != "" {
+	if code := silent.open(t.Context(), a.init, "writer", &viewCursors{}); code != "" {
 		t.Fatal(code)
 	}
 	page := b.dial(t, "owner")

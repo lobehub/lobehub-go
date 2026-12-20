@@ -56,7 +56,7 @@ type peer struct {
 	refs       int
 	idle       *time.Timer
 	generation uint64
-	dial       sync.Mutex
+	dial       chan struct{}
 	current    *socket
 }
 
@@ -67,6 +67,7 @@ type socket struct {
 	window  int
 	mu      sync.Mutex
 	pending map[string]chan reply
+	writer  chan struct{}
 	bytes   int
 	done    chan struct{}
 }
@@ -187,7 +188,7 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 			p.busy.Add(1)
 			return nil, ErrBusy
 		}
-		link = &peer{key: k}
+		link = &peer{key: k, dial: make(chan struct{}, 1)}
 		p.peers[k] = link
 	}
 	if link.refs >= maxConcurrent {
@@ -235,8 +236,8 @@ func (s *Stream) Close() {
 }
 
 func (link *peer) shutdown() {
-	link.dial.Lock()
-	defer link.dial.Unlock()
+	link.dial <- struct{}{}
+	defer func() { <-link.dial }()
 	if link.current != nil {
 		link.current.fail()
 		link.current = nil
@@ -244,8 +245,16 @@ func (link *peer) shutdown() {
 }
 
 func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
-	link.dial.Lock()
-	defer link.dial.Unlock()
+	// A slow first handshake must not extend a sibling stream's deadline.
+	select {
+	case link.dial <- struct{}{}:
+		defer func() { <-link.dial }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if p.ctx.Err() != nil {
 		return nil, ErrUnavailable
 	}
@@ -290,7 +299,7 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		ws.CloseNow()
 		return nil, ErrProtocol
 	}
-	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, done: make(chan struct{})}
+	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, writer: make(chan struct{}, 1), done: make(chan struct{})}
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
 		p.mu.Unlock()
@@ -337,6 +346,30 @@ func (c *socket) read(ctx context.Context) {
 	}
 }
 
+func (c *socket) send(ctx context.Context, raw []byte) error {
+	// Wait for the shared writer using the stream's own deadline. Once a
+	// frame starts writing, cancellation must not tear down other streams.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return ErrUnavailable
+	case c.writer <- struct{}{}:
+		defer func() { <-c.writer }()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	write, cancel := context.WithTimeout(c.pool.ctx, handshakeLimit)
+	defer cancel()
+	if err := c.ws.Write(write, websocket.MessageText, raw); err != nil {
+		c.fail()
+		return ErrUnavailable
+	}
+	c.pool.wireBytes.Add(uint64(len(raw)))
+	return nil
+}
+
 func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, error) {
 	ch := make(chan reply, 1)
 	c.mu.Lock()
@@ -353,18 +386,9 @@ func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, er
 	c.pending[id] = ch
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, id); c.bytes -= len(raw); c.mu.Unlock() }()
-	// A caller cancelling while waiting for another stream's reply must not
-	// abort its socket. Bound network writes independently.
-	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), handshakeLimit)
-	defer cancel()
-	if ctx.Err() != nil {
-		return reply{}, ctx.Err()
+	if err := c.send(ctx, raw); err != nil {
+		return reply{}, err
 	}
-	if err := c.ws.Write(write, websocket.MessageText, raw); err != nil {
-		c.fail()
-		return reply{}, ErrUnavailable
-	}
-	c.pool.wireBytes.Add(uint64(len(raw)))
 	timer := time.NewTimer(responseLimit)
 	defer timer.Stop()
 	select {
@@ -384,7 +408,12 @@ func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, er
 // Logical rejection, authorization failure and an uncertain timeout never
 // switch to another route. Each stream has its own contiguous sequence.
 func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error {
-	s.mu.Lock()
+	// One unacknowledged frame per stream. Do not retain concurrent callers
+	// or their payloads behind a slow acknowledgement.
+	if !s.mu.TryLock() {
+		s.pool.busy.Add(1)
+		return ErrBusy
+	}
 	defer s.mu.Unlock()
 	if s.closed || s.life.Err() != nil {
 		return ErrUnavailable
@@ -433,7 +462,9 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 		if ack.Type != "ack" || ack.Seq != request.Seq {
 			return ErrProtocol
 		}
-		if out != nil && json.Unmarshal(ack.Payload, out) != nil {
+		// Early v1 agent peers acknowledged opens without returning any
+		// cursor snapshot. Absence is valid only for this optional payload.
+		if out != nil && !(request.Type == "open" && len(ack.Payload) == 0) && json.Unmarshal(ack.Payload, out) != nil {
 			return ErrProtocol
 		}
 		s.seq = ack.Seq

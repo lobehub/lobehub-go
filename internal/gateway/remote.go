@@ -64,6 +64,7 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 			return
 		}
 		send, cancel := context.WithTimeout(ctx, writeTimeout)
+		reply := response{Type: "ack", EventID: f.EventID}
 		switch {
 		case stream == nil && f.Type == "open" && f.Init != nil:
 			init := *f.Init
@@ -76,7 +77,10 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 			}
 			stream, err = s.agentPeer.Acquire(init.OperationID, init.UserID, init.StreamID, init.Epoch)
 			if err == nil {
-				err = stream.Call(send, "open", init, nil)
+				err = stream.Call(send, "open", init, &reply.viewCursors)
+				if !reply.viewCursors.valid(init.Scope) {
+					err = bridge.ErrProtocol
+				}
 			}
 		case stream != nil && f.Init == nil && (f.Type == "publish" || f.Type == "end") && validID(f.EventID):
 			err = stream.Call(send, "batch", []frame{f}, nil)
@@ -84,7 +88,6 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 			err = bridge.ErrProtocol
 		}
 		cancel()
-		reply := response{Type: "ack", EventID: f.EventID}
 		if err != nil {
 			reply = response{Type: "reject", Code: "bridge_rejected"}
 		}

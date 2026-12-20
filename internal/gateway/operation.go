@@ -72,7 +72,7 @@ func (init Init) valid() bool {
 	return true
 }
 
-func (s *Server) open(ws *websocket.Conn, init Init) string {
+func (s *Server) open(ws *websocket.Conn, init Init, cursors *viewCursors) string {
 	if !init.valid() {
 		return "invalid_init"
 	}
@@ -89,6 +89,20 @@ func (s *Server) open(ws *websocket.Conn, init Init) string {
 		// lost. Publishing a new event on a completed op is still rejected.
 		op.Init = init
 		op.publisher = ws
+		// Take the snapshot in the same critical section as the writer
+		// fence. A previous stream cannot advance these lanes afterwards.
+		current := func(lane *operation) uint64 {
+			if lane != nil && lane.viewEpoch == init.Epoch {
+				return lane.viewSeq
+			}
+			return 0
+		}
+		if init.Scope == "visitor" {
+			cursors.PublicViewSeq = current(op)
+		} else {
+			cursors.OwnerViewSeq = current(op)
+			cursors.PublicViewSeq = current(op.projections["workspace"])
+		}
 		return ""
 	}
 	if len(s.ops) >= maxOperations {

@@ -36,15 +36,33 @@ type frame struct {
 	Event   json.RawMessage `json:"event,omitempty"`
 }
 
+type viewCursors struct {
+	OwnerViewSeq  uint64 `json:"ownerViewSeq,omitempty"`
+	PublicViewSeq uint64 `json:"publicViewSeq,omitempty"`
+}
+
+func (c viewCursors) valid(scope string) bool {
+	return c.OwnerViewSeq <= 1<<53-1 && c.PublicViewSeq <= 1<<53-1 && (scope != "visitor" || c.OwnerViewSeq == 0)
+}
+
 type response struct {
+	viewCursors
 	Type    string `json:"type"`
 	EventID string `json:"eventId,omitempty"`
 	Code    string `json:"code,omitempty"`
 }
 
 type Publisher struct {
-	mu sync.Mutex
-	ws *websocket.Conn
+	mu   sync.Mutex
+	ws   *websocket.Conn
+	open viewCursors
+}
+
+// ViewCursors returns the immutable accepted watermarks at Open for this
+// epoch. Public means workspace on owner turns and visitor on share turns.
+// Empty or older peers yield zero. Neither cursor is a browser replay ID.
+func (p *Publisher) ViewCursors() (owner, public uint64) {
+	return p.open.OwnerViewSeq, p.open.PublicViewSeq
 }
 
 // Open accepts a configured gateway base URL. The browser endpoint and the
@@ -103,6 +121,12 @@ func (p *Publisher) exchange(ctx context.Context, f frame) error {
 	if reply.Type != "ack" || reply.EventID != f.EventID {
 		return errors.New("gateway reply mismatch")
 	}
+	if f.Type == "open" {
+		if !reply.viewCursors.valid(f.Init.Scope) {
+			return errors.New("gateway cursor mismatch")
+		}
+		p.open = reply.viewCursors
+	}
 	return nil
 }
 
@@ -149,6 +173,7 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 			return
 		}
 		var code string
+		reply := response{Type: "ack", EventID: f.EventID}
 		switch {
 		case init == nil && f.Type == "open" && f.Init != nil && f.EventID == "" && f.Event == nil:
 			if f.Init.RouteVersion == 0 {
@@ -159,9 +184,9 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 				break
 			}
 			if s.cluster != nil {
-				code = s.cluster.open(ctx, *f.Init, publisher)
+				code = s.cluster.open(ctx, *f.Init, publisher, &reply.viewCursors)
 			} else {
-				code = s.open(ws, *f.Init)
+				code = s.open(ws, *f.Init, &reply.viewCursors)
 			}
 			if code == "" {
 				init = f.Init
@@ -175,7 +200,6 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 		default:
 			code = "unexpected_frame"
 		}
-		reply := response{Type: "ack", EventID: f.EventID}
 		if code != "" {
 			reply = response{Type: "reject", Code: code}
 		}

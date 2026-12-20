@@ -108,22 +108,32 @@ func (c *cluster) tail(parent context.Context, id, scope, cmd string, args ...an
 	return tailScript.Run(ctx, c.db, keys, argv...)
 }
 
-func (c *cluster) open(ctx context.Context, init Init, publisher string) string {
+func (c *cluster) open(ctx context.Context, init Init, publisher string, cursors *viewCursors) string {
 	if !init.valid() {
 		return "invalid_init"
 	}
 	identity := init
 	identity.StreamID, identity.Epoch = "", 0
-	status, err := c.tail(ctx, init.OperationID, "", "open", fingerprint(string(encode(identity))), init.Epoch, init.StreamID, publisher, encode(init), rand.Text(), fingerprint(init.UserID)).Text()
-	if err != nil {
+	status, err := c.tail(ctx, init.OperationID, "", "open", fingerprint(string(encode(identity))), init.Epoch, init.StreamID, publisher, encode(init), rand.Text(), fingerprint(init.UserID), init.Scope).StringSlice()
+	if err != nil || len(status) == 0 {
 		return "gateway_unavailable"
 	}
-	if status == "" {
-		c.publishers.Add(1)
-		// DC discovery is best effort and never determines event ownership.
-		c.index(ctx, init.OperationID)
+	if status[0] != "" {
+		return status[0]
 	}
-	return status
+	if len(status) != 3 {
+		return "gateway_unavailable"
+	}
+	owner, errOwner := strconv.ParseUint(status[1], 10, 53)
+	public, errPublic := strconv.ParseUint(status[2], 10, 53)
+	if errOwner != nil || errPublic != nil || init.Scope == "visitor" && owner != 0 {
+		return "gateway_unavailable"
+	}
+	cursors.OwnerViewSeq, cursors.PublicViewSeq = owner, public
+	c.publishers.Add(1)
+	// DC discovery is best effort and never determines event ownership.
+	c.index(ctx, init.OperationID)
+	return ""
 }
 
 func (c *cluster) index(parent context.Context, id string) {

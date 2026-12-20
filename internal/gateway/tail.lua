@@ -14,9 +14,9 @@ if cmd == 'open' then
   local identity, epoch, stream, publisher, init, incarnation = unpack(ARGV,5)
   local old = redis.call('HMGET',meta,'identity','epoch','stream','status')
   if old[1] then
-    if old[1] ~= identity then return 'identity_conflict' end
+    if old[1] ~= identity then return {'identity_conflict'} end
     if tonumber(old[2]) > tonumber(epoch) or (old[2] == epoch and old[3] ~= stream) then
-      return 'stale_publisher'
+      return {'stale_publisher'}
     end
   else
     redis.call('HSET',meta,'identity',identity,'status','running','incarnation',incarnation,'owner',ARGV[11])
@@ -24,7 +24,15 @@ if cmd == 'open' then
   redis.call('HSET',meta,'init',init,'epoch',epoch,'stream',stream,'publisher',publisher)
   refresh()
   if not old[1] then notify('running') end
-  return ''
+  -- Fence the previous publisher and snapshot both independent lanes
+  -- atomically. The mux replay sequence has a different lifetime.
+  local function cursor(scope)
+    local lane = redis.call('HMGET',meta,'viewEpoch:'..scope,'viewSeq:'..scope)
+    if lane[1] == epoch then return lane[2] or '0' end
+    return '0'
+  end
+  if ARGV[12] == 'visitor' then return {'','0',cursor('visitor')} end
+  return {'',cursor('owner'),cursor('workspace')}
 end
 if cmd == 'release' then
   if redis.call('HGET',meta,'publisher') == ARGV[5] then
