@@ -133,7 +133,7 @@ func (f *fixture) request(t *testing.T, path, token string, epoch uint64, body s
 	defer res.Body.Close()
 	out, err := io.ReadAll(res.Body)
 	if err != nil || res.StatusCode != want {
-		t.Fatalf("%s got %d %s, err %v", path, res.StatusCode, out, err)
+		t.Fatalf("%s got HTTP %d, want %d, err %v", path, res.StatusCode, want, err)
 	}
 	return out
 }

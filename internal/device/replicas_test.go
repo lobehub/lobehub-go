@@ -19,6 +19,11 @@ import (
 
 func pair(t *testing.T, callback http.HandlerFunc) (*fixture, *fixture) {
 	t.Helper()
+	return configuredPair(t, callback, nil)
+}
+
+func configuredPair(t *testing.T, callback http.HandlerFunc, configure func(string, *Config)) (*fixture, *fixture) {
+	t.Helper()
 	endpoint := os.Getenv("LOOP_TEST_REDIS_URL")
 	if endpoint == "" {
 		t.Skip("set LOOP_TEST_REDIS_URL for multi-replica tests")
@@ -29,7 +34,7 @@ func pair(t *testing.T, callback http.HandlerFunc) (*fixture, *fixture) {
 	}
 	db := redis.NewClient(opt)
 	t.Cleanup(func() { db.Close() })
-	cfg := setup(t, callback)
+	base := setup(t, callback)
 	members := map[string]string{}
 	servers := map[string]*httptest.Server{}
 	for _, id := range []string{"a", "b"} {
@@ -40,10 +45,14 @@ func pair(t *testing.T, callback http.HandlerFunc) (*fixture, *fixture) {
 	shared := ClusterConfig{DB: db, Namespace: "fixture:" + rand.Text() + ":", PeerToken: secret(), Peers: members}
 	replicas := map[string]*fixture{}
 	for id, srv := range servers {
+		cfg := base
 		config := shared
 		config.InstanceID = id
 		cfg.Cluster = &config
 		cfg.Journal = filepath.Join(t.TempDir(), id+".db")
+		if configure != nil {
+			configure(id, &cfg)
+		}
 		hub, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)

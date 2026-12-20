@@ -247,6 +247,10 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 		}
 		var route location
 		route, err = c.resolve(ctx, claims.target())
+		if err == nil && route.Hub != "" && route.Version != h.cfg.RouteVersion {
+			http.Error(w, "stale terminal route", http.StatusConflict)
+			return true
+		}
 		owner = route.Hub
 	case strings.HasPrefix(r.URL.Path, "/loop/v1/terminals/"):
 		owner, err = c.cfg.DB.Get(ctx, c.alias("terminal", r.PathValue("id"))).Result()

@@ -29,6 +29,9 @@ func (h *Hub) ledger(msg peerRequest) (peerReply, error) {
 		// A reconnect wave shares group commits. No epoch leaves this
 		// method until the corresponding transaction is durable.
 		err := h.db.Batch(func(tx *bolt.Tx) error {
+			if err := h.checkRoute(tx, req, true); err != nil {
+				return err
+			}
 			n, err := tx.Bucket(sessions).NextSequence()
 			out.Epoch = n
 			return err

@@ -29,7 +29,7 @@ if redis.call('EXISTS',KEYS[2])==1 then return 0 end
 local current=redis.call('GET',KEYS[1])
 if current then
   local old=cjson.decode(current)
-  if old.Epoch>=tonumber(ARGV[2]) then return 0 end
+  if old.Version>tonumber(ARGV[6]) or old.Epoch>=tonumber(ARGV[2]) then return 0 end
   redis.call('PUBLISH',ARGV[4]..old.Hub,ARGV[5]..':'..tostring(old.Epoch))
 end
 redis.call('SET',KEYS[1],ARGV[1],'PX',ARGV[3])
@@ -74,7 +74,7 @@ func (c *replicas) take(s *session) error {
 	ctx, stop := context.WithTimeout(s.ctx, routeTimeout)
 	defer stop()
 	key := c.routeKey(s.Target)
-	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key, key + ":busy"}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target)).Int()
+	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key, key + ":busy"}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target), s.RouteVersion).Int()
 	if err != nil || result != 1 {
 		return errRouting
 	}

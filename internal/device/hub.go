@@ -234,7 +234,7 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	if full || h.ctx.Err() != nil || h.draining.Load() {
 		return nil, errors.New("session limit")
 	}
-	res, err := h.journal(peerRequest{Method: "epoch", Packet: packet{Request: Request{Target: t}}})
+	res, err := h.journal(peerRequest{Method: "epoch", Packet: packet{Request: Request{Target: t, RouteVersion: h.cfg.RouteVersion}}})
 	if err != nil || res.Epoch == 0 || res.Epoch > 1<<53-1 {
 		return nil, errRouting
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,11 @@ import (
 // migrations only. Do not inherit deployment configuration, secrets or routes.
 func startPeer(t *testing.T, root, role, jwks, ticketSecret string) *bridge.Config {
 	t.Helper()
+	return startPeerRevision(t, root, role, jwks, ticketSecret, t.TempDir(), 1)
+}
+
+func startPeerRevision(t *testing.T, root, role, jwks, ticketSecret, temp string, revision uint64) *bridge.Config {
+	t.Helper()
 	dir := filepath.Join(root, role+"-gateway")
 	cfg, err := os.ReadFile(filepath.Join(dir, "test", "loop-fixture.json"))
 	if err != nil {
@@ -39,10 +45,10 @@ func startPeer(t *testing.T, root, role, jwks, ticketSecret string) *bridge.Conf
 	if err = json.Unmarshal(cfg, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	temp := t.TempDir()
 	token := rand.Text() + rand.Text()
 	vars := map[string]string{
-		"LOOP_" + strings.ToUpper(role) + "_BRIDGE_TOKEN": token,
+		"LOOP_" + strings.ToUpper(role) + "_BRIDGE_TOKEN":   token,
+		"LOOP_" + strings.ToUpper(role) + "_BRIDGE_VERSION": strconv.FormatUint(revision, 10),
 		"SERVICE_TOKEN": rand.Text() + rand.Text(), "ADMIN_TOKEN": rand.Text() + rand.Text(),
 		"LOOP_DEVICE_RECEIPT_TOKEN": rand.Text() + rand.Text(),
 		"LOOP_GATEWAY_JWT_SECRET":   ticketSecret,
@@ -107,7 +113,7 @@ func startPeer(t *testing.T, root, role, jwks, ticketSecret string) *bridge.Conf
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return &bridge.Config{URL: "ws://" + addr, Role: role, Token: token, Version: 1, Idle: 250 * time.Millisecond}
+	return &bridge.Config{URL: "ws://" + addr, Role: role, Token: token, Version: revision, Idle: 250 * time.Millisecond}
 }
 
 func TestLocalGatewayPeers(t *testing.T) {

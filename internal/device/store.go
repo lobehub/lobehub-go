@@ -92,6 +92,33 @@ func load(tx *bolt.Tx, key []byte) (record, error) {
 	return r, err
 }
 
+// An epoch alone cannot distinguish a reconnect on an old rolling replica.
+// Record the highest route per target at the fixed shard, in the same
+// transaction as the epoch. A Redis loss must not undo this decision. A
+// fully stopped standalone process has no competing ingress generations.
+func (h *Hub) checkRoute(tx *bolt.Tx, req Request, advance bool) error {
+	if h.replicas == nil {
+		return nil
+	}
+	version := max(1, req.RouteVersion)
+	bucket := tx.Bucket(sessions)
+	key := []byte(routeID(req.Target))
+	floor := uint64(1)
+	if raw := bucket.Get(key); raw != nil {
+		if len(raw) != 8 {
+			return errConflict
+		}
+		floor = binary.BigEndian.Uint64(raw)
+	}
+	if version < floor || version > 1<<53-1 {
+		return errConflict
+	}
+	if advance && version > floor {
+		return bucket.Put(key, binary.BigEndian.AppendUint64(nil, version))
+	}
+	return nil
+}
+
 // Register before the first byte leaves the gateway. An uncertain delivery
 // survives process restarts and must never be converted to a fresh dispatch.
 func (h *Hub) reserveLocal(request Request, fingerprint, sessionDigest string) (record, bool, error) {
@@ -108,6 +135,9 @@ func (h *Hub) reserveLocal(request Request, fingerprint, sessionDigest string) (
 			return nil
 		}
 		if !errors.Is(err, errMissing) {
+			return err
+		}
+		if err := h.checkRoute(tx, request, false); err != nil {
 			return err
 		}
 		key := callKey(request.OperationID, request.ToolCallID)
