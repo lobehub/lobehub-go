@@ -133,6 +133,9 @@ func (t *turn) model(ctx context.Context) error {
 		t.speed = loop.Speed{Start: time.Now()}
 		t.observe(mDispatch, t.speed.Start.Sub(preparing))
 		evidence := t.streamAttempt(ctx, req, run)
+		if t.accessLost != nil {
+			return t.accessLost
+		}
 		ended := time.Now()
 		run.FinishedAtMs = max(run.StartedAtMs, ended.UnixMilli())
 		t.observe(mModelTotal, ended.Sub(t.speed.Start))
@@ -360,7 +363,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	sent := 0
 	connected := j.Scope != "visitor"
 	flush := func() {
-		for connected && sent < content.Len() {
+		for connected && t.accessLost == nil && sent < content.Len() {
 			end := min(content.Len(), sent+maxChunkBytes)
 			for end < content.Len() && !utf8.RuneStart(content.String()[end]) {
 				end--

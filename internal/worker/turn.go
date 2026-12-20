@@ -43,6 +43,7 @@ type turn struct {
 	engine       compiler.Compiler
 	compiled     *compiler.Compiled
 	actionChange bool
+	accessLost   error
 	privateFrom  int
 	speed        loop.Speed
 	usage        turnUsage
@@ -309,6 +310,9 @@ func (t *turn) recovery() (*v1.Recovery, error) {
 }
 
 func (t *turn) checkpoint(next phase) error {
+	if t.accessLost != nil {
+		return t.accessLost
+	}
 	defer t.elapsed(mCheckpoint, time.Now())
 	j := t.j
 	t.state.ViewSeq, t.state.PublicViewSeq, t.state.ContextJson = j.ViewSeq, j.PublicSeq, t.contextJSON
@@ -358,6 +362,15 @@ func (t *turn) sync(ctx context.Context) error {
 	res := response.Msg
 	if res.Revoked {
 		t.state.NextIntent = "stopped"
+		// A zero lease means the host has already sealed the turn. Older
+		// hosts revoke but still require a normal stopped commit.
+		if res.LeaseUntilMs == 0 {
+			t.accessLost = connect.NewError(connect.CodePermissionDenied, errors.New("turn access revoked"))
+			t.cancelBoundDevices(ctx)
+			t.retire(j.TransferEpoch)
+			t.retire(j.Epoch)
+			return t.accessLost
+		}
 		return nil
 	}
 	if res.HistoryRev != j.Revision {
