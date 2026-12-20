@@ -395,6 +395,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 		t.view.text(j.Attempt, run.Response.Content)
 	}()
 	candidate := t.compactRequest(req)
+	authorized, miss := t.input.Plan, false
 	frames := t.streamFrames(ctx, candidate)
 	complete := false
 	run.FinishReason, run.ErrorClass = "interrupted", "incomplete"
@@ -415,6 +416,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			timer.Reset(t.nextRenewal())
 		case frame, ok := <-frames:
 			if !ok {
+				if miss {
+					if ctx.Err() != nil || authorized != t.input.Plan {
+						return nil
+					}
+					candidate, seq, miss = req, 0, false
+					frames = t.streamFrames(ctx, req)
+					continue
+				}
 				if complete && run.ErrorClass == "" {
 					t.engine.AcceptCatalog(t.compiled, req.AttemptId)
 					if proto.Equal(req.Plan.Versions, t.input.Plan.Versions) {
@@ -435,9 +444,15 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
-			if candidate != req && seq == 1 && f.Complete && f.Evidence.GetDisposition() == "not_sent" && f.Evidence.GetErrorClass() == "cache_miss" {
-				candidate, seq = req, 0
-				frames = t.streamFrames(ctx, req)
+			if miss || f.Evidence.GetErrorClass() == "cache_miss" {
+				if miss || !cacheMissProof(candidate, f) {
+					run.ErrorClass = "cache_miss_conflict"
+					if f.Usage != nil && proto.Size(f) <= maxOutputBytes && (f.Evidence == nil || f.Evidence.Digest == req.PlanDigest) {
+						run.Usage = f.Usage
+					}
+					return nil
+				}
+				miss = true
 				continue
 			}
 			if f.Evidence != nil {
