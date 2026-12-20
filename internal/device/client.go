@@ -85,11 +85,19 @@ func (c Client) Dispatch(ctx context.Context, r Request) (Result, error) {
 	return c.action(ctx, "dispatch", r)
 }
 func (c Client) Probe(ctx context.Context, r Request) (Result, error) {
-	return c.action(ctx, "probe", r)
+	return c.action(ctx, "probe", r.binding())
 }
 func (c Client) Cancel(ctx context.Context, r Request) (Result, error) {
-	return c.action(ctx, "cancel", r)
+	return c.action(ctx, "cancel", r.binding())
 }
+
+// Control requests carry the frozen identity only, never another copy of
+// executable input, provider settings or a delegated prompt.
+func (r Request) binding() Request {
+	return Request{Target: r.Target, RouteVersion: r.RouteVersion, SessionEpoch: r.SessionEpoch, OperationID: r.OperationID, ToolCallID: r.ToolCallID, ActionID: r.ActionID, DispatchID: r.DispatchID}
+}
+
+func (r Request) ProbePayload() any { return r.binding() }
 func (c Client) action(ctx context.Context, kind string, r Request) (Result, error) {
 	resp, err := c.call(ctx, kind, r)
 	if err != nil {

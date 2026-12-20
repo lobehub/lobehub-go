@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,15 +39,18 @@ type Config struct {
 }
 
 type Pool struct {
-	cfg                                     Config
-	ctx                                     context.Context
-	cancel                                  context.CancelFunc
-	mu                                      sync.Mutex
-	wg                                      sync.WaitGroup
-	peers                                   map[key]*peer
-	forwarded                               atomic.Uint64
-	handshakes, reconnects, busy, wireBytes atomic.Uint64
-	connected, inflight, pendingBytes       atomic.Int64
+	cfg                                        Config
+	ctx                                        context.Context
+	cancel                                     context.CancelFunc
+	mu                                         sync.Mutex
+	wg                                         sync.WaitGroup
+	peers                                      map[key]*peer
+	forwarded                                  atomic.Uint64
+	handshakes, reconnects, busy, wireBytes    atomic.Uint64
+	dials, sent, received, readBytes, declined atomic.Uint64
+	idleCloses, idleNanos                      atomic.Uint64
+	connected, inflight, pendingBytes          atomic.Int64
+	frameCapacity, windowCapacity              atomic.Int64
 }
 
 type key struct{ target, scope string }
@@ -56,20 +60,24 @@ type peer struct {
 	refs       int
 	idle       *time.Timer
 	generation uint64
+	idleSince  time.Time
 	dial       chan struct{}
 	current    *socket
+	live       *socket // protected by Pool.mu, clears on peer disconnect
 }
 
 type socket struct {
-	pool    *Pool
-	ws      *websocket.Conn
-	cap     int
-	window  int
-	mu      sync.Mutex
-	pending map[string]chan reply
-	writer  chan struct{}
-	bytes   int
-	done    chan struct{}
+	pool         *Pool
+	link         *peer
+	ws           *websocket.Conn
+	cap          int
+	capabilities []string
+	window       int
+	mu           sync.Mutex
+	pending      map[string]chan reply
+	writer       chan struct{}
+	bytes        int
+	done         chan struct{}
 }
 
 type Stream struct {
@@ -140,15 +148,21 @@ func (p *Pool) Stats() (uint64, uint64) {
 
 type Budget struct {
 	Streams, Connections, Idle, Pending, Bytes, Handshakes, Reconnects, Rejected, Written uint64
+	Dials, Sent, Received, ReadBytes, Declined, Acknowledged, IdleCloses, IdleMillis      uint64
+	FrameCapacity, WindowCapacity                                                         uint64
 }
 
 func (p *Pool) Budget() Budget {
 	v := Budget{Connections: uint64(p.connected.Load()), Pending: uint64(p.inflight.Load()), Bytes: uint64(p.pendingBytes.Load()), Handshakes: p.handshakes.Load(), Reconnects: p.reconnects.Load(), Rejected: p.busy.Load(), Written: p.wireBytes.Load()}
+	v.Dials, v.Sent, v.Received = p.dials.Load(), p.sent.Load(), p.received.Load()
+	v.ReadBytes, v.Acknowledged, v.Declined = p.readBytes.Load(), p.forwarded.Load(), p.declined.Load()
+	v.IdleCloses, v.IdleMillis = p.idleCloses.Load(), p.idleNanos.Load()/uint64(time.Millisecond)
+	v.FrameCapacity, v.WindowCapacity = uint64(p.frameCapacity.Load()), uint64(p.windowCapacity.Load())
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, link := range p.peers {
 		v.Streams += uint64(link.refs)
-		if link.refs == 0 {
+		if link.refs == 0 && !link.idleSince.IsZero() {
 			v.Idle++
 		}
 	}
@@ -163,6 +177,7 @@ func (p *Pool) Close() {
 	for _, peer := range old {
 		if peer.idle != nil {
 			peer.idle.Stop()
+			p.endIdle(peer)
 		}
 	}
 	p.mu.Unlock()
@@ -198,6 +213,7 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 	link.generation++
 	if link.idle != nil {
 		link.idle.Stop()
+		p.endIdle(link)
 		link.idle = nil
 	}
 	link.refs++
@@ -205,7 +221,16 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 	return &Stream{life: life, cancel: cancel, pool: p, peer: link, id: streamID, instance: rand.Text(), epoch: epoch}, nil
 }
 
-// Release never starts a background dial. Only the last stream arms the idle
+// Caller holds p.mu. Each idle interval ends exactly once on reuse, shutdown
+// or expiry, even when an old timer has already started executing.
+func (p *Pool) endIdle(link *peer) {
+	if !link.idleSince.IsZero() {
+		p.idleNanos.Add(uint64(time.Since(link.idleSince)))
+		link.idleSince = time.Time{}
+	}
+}
+
+// Close never starts a background dial. Only the last stream arms the idle
 // timer. Reuse invalidates an old timer even after its callback has started.
 func (s *Stream) Close() {
 	s.cancel()
@@ -222,7 +247,14 @@ func (s *Stream) Close() {
 	if link.refs != 0 || p.ctx.Err() != nil {
 		return
 	}
+	if link.live == nil {
+		// A rejected dial or an unused acquisition owns no socket or
+		// timer. A burst of either must not exhaust the peer cache.
+		delete(p.peers, link.key)
+		return
+	}
 	generation := link.generation
+	link.idleSince = time.Now()
 	link.idle = time.AfterFunc(p.cfg.Idle, func() {
 		p.mu.Lock()
 		if p.peers[link.key] != link || link.generation != generation || link.refs != 0 {
@@ -230,18 +262,23 @@ func (s *Stream) Close() {
 			return
 		}
 		delete(p.peers, link.key)
+		p.endIdle(link)
 		p.mu.Unlock()
-		link.shutdown()
+		if link.shutdown() {
+			p.idleCloses.Add(1)
+		}
 	})
 }
 
-func (link *peer) shutdown() {
+func (link *peer) shutdown() bool {
 	link.dial <- struct{}{}
 	defer func() { <-link.dial }()
 	if link.current != nil {
-		link.current.fail()
+		closed := link.current.fail()
 		link.current = nil
+		return closed
 	}
+	return false
 }
 
 func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
@@ -273,6 +310,7 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
+	p.dials.Add(1)
 	ws, res, err := websocket.Dial(dial, u.String(), &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + p.cfg.Token}},
 		HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -290,6 +328,7 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 	}
 	ws.SetReadLimit(maxFrame)
 	var hello struct {
+		Capabilities               []string
 		Type, Role                 string
 		Protocol, RouteVersion     uint64
 		MaxFrameBytes, WindowBytes int
@@ -300,13 +339,18 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		return nil, ErrProtocol
 	}
 	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, writer: make(chan struct{}, 1), done: make(chan struct{})}
+	c.capabilities = hello.Capabilities
+	c.link = link
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
 		p.mu.Unlock()
 		ws.CloseNow()
 		return nil, ErrUnavailable
 	}
+	link.live = c
 	p.connected.Add(1)
+	p.frameCapacity.Add(int64(c.cap))
+	p.windowCapacity.Add(int64(c.window))
 	p.handshakes.Add(1)
 	p.wg.Go(func() { c.read(p.ctx) })
 	link.current = c
@@ -314,27 +358,44 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 	return c, nil
 }
 
-func (c *socket) fail() {
+func (c *socket) fail() bool {
 	c.mu.Lock()
 	select {
 	case <-c.done:
 		c.mu.Unlock()
-		return
+		return false
 	default:
 		close(c.done)
 		c.pool.connected.Add(-1)
+		c.pool.frameCapacity.Add(-int64(c.cap))
+		c.pool.windowCapacity.Add(-int64(c.window))
 	}
 	c.mu.Unlock()
+	p, link := c.pool, c.link
+	p.mu.Lock()
+	if link.live == c {
+		link.live = nil
+		if link.refs == 0 && p.peers[link.key] == link {
+			delete(p.peers, link.key)
+			link.idle.Stop()
+			p.endIdle(link)
+		}
+	}
+	p.mu.Unlock()
 	_ = c.ws.CloseNow()
+	return true
 }
 
 func (c *socket) read(ctx context.Context) {
 	defer c.fail()
 	for {
 		var ack reply
-		if wsjson.Read(ctx, c.ws, &ack) != nil {
+		kind, raw, err := c.ws.Read(ctx)
+		if err != nil || kind != websocket.MessageText || json.Unmarshal(raw, &ack) != nil {
 			return
 		}
+		c.pool.received.Add(1)
+		c.pool.readBytes.Add(uint64(len(raw)))
 		c.mu.Lock()
 		if ch := c.pending[ack.ID]; ch != nil {
 			select {
@@ -367,6 +428,7 @@ func (c *socket) send(ctx context.Context, raw []byte) error {
 		return ErrUnavailable
 	}
 	c.pool.wireBytes.Add(uint64(len(raw)))
+	c.pool.sent.Add(1)
 	return nil
 }
 
@@ -441,11 +503,25 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 			}
 			return err
 		}
+		// A v1 peer without a capability list predates negotiation. An
+		// explicit list is binding, including the probe needed after an
+		// ambiguous dispatch. Never send a write without that recovery path.
+		if caps := socket.capabilities; caps != nil && (!slices.Contains(caps, request.Type) || request.Type == "dispatch" && !slices.Contains(caps, "probe")) {
+			s.pool.declined.Add(1)
+			return ErrProtocol
+		}
 		ack, err := socket.exchange(ctx, request.ID, raw)
 		if errors.Is(err, ErrUnavailable) {
 			if s.pool.cfg.Role == "device" && request.Type == "dispatch" {
 				request.Type = "probe"
 				request.ID = rand.Text()
+				// The original action is immutable. A recovery probe must
+				// never resend executable data or expose a private prompt.
+				binding, ok := payload.(interface{ ProbePayload() any })
+				if !ok {
+					return ErrProtocol
+				}
+				request.Payload = binding.ProbePayload()
 				raw, err = json.Marshal(request)
 				if err != nil {
 					return err
@@ -457,6 +533,7 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 			return err
 		}
 		if ack.Type == "reject" {
+			s.pool.declined.Add(1)
 			return fmt.Errorf("bridge rejected %s: %.64s", kind, ack.Code)
 		}
 		if ack.Type != "ack" || ack.Seq != request.Seq {

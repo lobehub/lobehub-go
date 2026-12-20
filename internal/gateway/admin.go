@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/lobehub/lobehub-go/internal/bridge"
 )
 
 // The admin API observes the gateway's bounded cache. It cannot settle or
@@ -67,13 +66,14 @@ func (s *Server) wireAdmin() {
 			http.Error(w, "gateway unavailable", 503)
 			return
 		}
-		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc", "bridge_streams", "bridge_connections", "bridge_idle", "bridge_pending", "bridge_bytes", "bridge_handshakes", "bridge_reconnects", "bridge_rejected", "bridge_sent_bytes"} {
+		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc"} {
 			typ, suffix := "gauge", ""
-			if k == "dispatches" || k == "receipts" || k == "forwarded" || k == "tail_reads" || k == "tail_repairs" || k == "dropped_notices" || k == "rejected" || k == "slow_windows" || k == "bridge_handshakes" || k == "bridge_reconnects" || k == "bridge_rejected" || k == "bridge_sent_bytes" {
+			if k == "dispatches" || k == "receipts" || k == "forwarded" || k == "tail_reads" || k == "tail_repairs" || k == "dropped_notices" || k == "rejected" || k == "slow_windows" {
 				typ, suffix = "counter", "_total"
 			}
 			fmt.Fprintf(w, "# TYPE loop_gateway_%s%s %s\nloop_gateway_%s%s %d\n", k, suffix, typ, k, suffix, values[k])
 		}
+		writeBridgeMetrics(w, values)
 	})
 	admin.HandleFunc("GET /operations", s.operations)
 	admin.HandleFunc("GET /operations/{id}", s.operations)
@@ -231,29 +231,7 @@ func (s *Server) stats() map[string]uint64 {
 		n["device_pending"] = stats.Pending
 		n["devices"], n["terminals"], n["dispatches"], n["receipts"] = stats.Devices, stats.Terminals, stats.Dispatches, stats.Receipts
 	}
-	if s.agentPeer != nil {
-		n["bridges"], n["forwarded"] = s.agentPeer.Stats()
-	}
-	if s.devicePeer != nil {
-		peers, frames := s.devicePeer.Stats()
-		n["bridges"] += peers
-		n["forwarded"] += frames
-	}
-	for _, p := range []*bridge.Pool{s.agentPeer, s.devicePeer} {
-		if p == nil {
-			continue
-		}
-		b := p.Budget()
-		n["bridge_streams"] += b.Streams
-		n["bridge_connections"] += b.Connections
-		n["bridge_idle"] += b.Idle
-		n["bridge_pending"] += b.Pending
-		n["bridge_bytes"] += b.Bytes
-		n["bridge_handshakes"] += b.Handshakes
-		n["bridge_reconnects"] += b.Reconnects
-		n["bridge_rejected"] += b.Rejected
-		n["bridge_sent_bytes"] += b.Written
-	}
+	s.bridgeStats(n)
 	return n
 }
 

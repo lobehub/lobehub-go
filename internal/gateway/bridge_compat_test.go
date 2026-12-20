@@ -137,7 +137,7 @@ func TestLocalGatewayPeers(t *testing.T) {
 	ticketSecret := rand.Text() + rand.Text()
 	agent := startPeer(t, root, "agent", keys, ticketSecret)
 	dev := startPeer(t, root, "device", keys, ticketSecret)
-	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: ticketSecret, AgentBridge: agent, DeviceBridge: dev}
+	cfg := Config{ServiceToken: rand.Text() + rand.Text(), AdminToken: rand.Text() + rand.Text(), JWTSecret: ticketSecret, AgentBridge: agent, DeviceBridge: dev}
 	gw, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -263,11 +263,24 @@ func TestLocalGatewayPeers(t *testing.T) {
 		t.Fatal(got, e)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for gw.stats()["bridges"] > 0 {
+	for gw.stats()["bridges"] > 0 || gw.stats()["bridge_idle_closes"] < 2 {
 		if time.Now().After(deadline) {
 			t.Fatal("idle bridge not reclaimed")
 		}
 		time.Sleep(25 * time.Millisecond)
+	}
+	stats := gw.stats()
+	metrics := string(adminRead(t, &testServer{Server: gw, url: ts.URL}, "/metrics", "", 200))
+	for _, role := range []string{"agent", "device"} {
+		prefix := "bridge_" + role + "_"
+		if stats[prefix+"handshakes"] == 0 || stats[prefix+"idle_closes"] == 0 || stats[prefix+"sent_frames"] == 0 ||
+			stats[prefix+"acknowledged"] != stats[prefix+"sent_frames"] || stats[prefix+"received_bytes"] == 0 ||
+			stats[prefix+"window_capacity_bytes"] != 0 || stats[prefix+"idle_milliseconds"] == 0 {
+			t.Fatal("invalid per-role budget", stats)
+		}
+		if !strings.Contains(metrics, `loop_gateway_peer_sent_frames_total{role="`+role+`"} `) || strings.Contains(metrics, init.OperationID) {
+			t.Fatal("invalid metric dimensions")
+		}
 	}
 	if got, e := client.Probe(ctx, r); e != nil || got.Status != "completed" {
 		t.Fatal(got, e)

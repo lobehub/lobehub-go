@@ -13,6 +13,15 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+type testAction struct {
+	ID    string `json:"dispatchId"`
+	Input string `json:"arguments"`
+}
+
+func (a testAction) ProbePayload() any {
+	return map[string]string{"dispatchId": a.ID}
+}
+
 func TestLostDeviceAckOnlyProbesOriginalAction(t *testing.T) {
 	var writes, probes atomic.Int32
 	p, dials := rolePool(t, "device", func(ws *websocket.Conn) {
@@ -26,9 +35,15 @@ func TestLostDeviceAckOnlyProbesOriginalAction(t *testing.T) {
 		}
 		switch f.Type {
 		case "dispatch":
+			if p["arguments"] != "private" {
+				t.Error("missing arguments")
+			}
 			writes.Add(1)
 			return
 		case "probe":
+			if len(p) != 1 {
+				t.Error("executable input sent with probe")
+			}
 			probes.Add(1)
 		default:
 			t.Error("unexpected request", f.Type)
@@ -37,7 +52,7 @@ func TestLostDeviceAckOnlyProbesOriginalAction(t *testing.T) {
 		_, _, _ = ws.Read(t.Context())
 	})
 	var result struct{ Status string }
-	if err := acquire(t, p).Call(t.Context(), "dispatch", map[string]string{"dispatchId": "stable"}, &result); err != nil || result.Status != "pending" {
+	if err := acquire(t, p).Call(t.Context(), "dispatch", testAction{ID: "stable", Input: "private"}, &result); err != nil || result.Status != "pending" {
 		t.Fatal(result, err)
 	}
 	if writes.Load() != 1 || probes.Load() != 1 || dials.Load() != 2 {

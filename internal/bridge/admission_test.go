@@ -108,3 +108,49 @@ func TestOnePendingCallPerStream(t *testing.T) {
 		t.Fatal(p.Budget())
 	}
 }
+
+func TestUnsupportedHandshakeAndRecoveryCapability(t *testing.T) {
+	for _, upgrade := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unsupported", true: "no_probe"}[upgrade], func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Upgrade") == "" {
+					t.Error("unexpected fallback")
+					w.WriteHeader(400)
+					return
+				}
+				if !upgrade {
+					w.WriteHeader(http.StatusUpgradeRequired)
+					return
+				}
+				ws, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer ws.CloseNow()
+				if wsjson.Write(t.Context(), ws, map[string]any{"type": "hello", "protocol": 1, "role": "device", "routeVersion": 2, "maxFrameBytes": 4096, "windowBytes": 8192, "capabilities": []string{"lookup", "dispatch"}}) != nil {
+					return
+				}
+				if _, _, err := ws.Read(t.Context()); err == nil {
+					t.Error("business payload escaped before capability negotiation")
+				}
+			}))
+			defer server.Close()
+			p, err := New(Config{URL: strings.Replace(server.URL, "http", "ws", 1), Role: "device", Version: 2, Token: rand.Text() + rand.Text()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			s := acquire(t, p)
+			if err := s.Call(t.Context(), "dispatch", testAction{ID: "d", Input: "private"}, nil); !errors.Is(err, ErrProtocol) {
+				t.Fatal(err)
+			}
+			if b := p.Budget(); b.Dials != 1 || b.Reconnects != 0 || b.Sent != 0 || b.Written != 0 || (upgrade && (b.FrameCapacity != 4096 || b.WindowCapacity != 8192 || b.Declined != 1)) {
+				t.Fatal(b)
+			}
+			s.Close()
+			if !upgrade && p.Budget().Idle != 0 {
+				t.Fatal("retained rejected peer")
+			}
+		})
+	}
+}

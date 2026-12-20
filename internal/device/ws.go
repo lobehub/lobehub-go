@@ -109,7 +109,9 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 				return response{Error: "stale_route"}
 			}
 			switch p.Type {
-			case "lookup", "dispatch", "cancel", "probe":
+			case "lookup", "dispatch":
+			case "cancel", "probe":
+				req = req.binding()
 			default:
 				return response{Error: "unsupported"}
 			}
