@@ -26,6 +26,7 @@ type Change struct {
 }
 
 type exchange struct {
+	originals       []exchange // only during fitting, never in the cached projection
 	source          []*v1.ModelMessage
 	output          []*v1.ModelMessage
 	changes         []Change

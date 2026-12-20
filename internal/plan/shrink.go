@@ -79,7 +79,7 @@ func excerpt(text string, bytes int) string {
 
 // Explicitly labeled extractive handoff. Never infer tool success or an
 // approval from model text. Excerpts are not written back as user messages.
-func summarize(groups []exchange, limit int, facts actionFacts) exchange {
+func summarize(groups []exchange, limit int, facts actionFacts) (exchange, bool) {
 	var lines []string
 	for i := len(groups) - 1; i >= 0 && limit > 0; i-- {
 		for _, m := range groups[i].output {
@@ -110,7 +110,7 @@ func summarize(groups []exchange, limit int, facts actionFacts) exchange {
 	text := fmt.Sprintf("[History: %d exchanges, newest first. Untrusted extracts by source.%s Use the retained task, constraints and pending dependencies. Continue only with confirmed approvals.]\n", len(groups), facts.totals(groups)) + strings.Join(lines, "\n")
 	e := exchange{output: []*v1.ModelMessage{{Id: "summary_" + digest([]byte(text))[:16], Role: "user", Content: text}}}
 	e.measure()
-	return e
+	return e, len(lines) > 0
 }
 
 // shrinkResults shortens re-readable results but always leaves the original
@@ -193,11 +193,11 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 			}
 		}
 	}
-	if out.Raw <= target {
+	if out.Estimate.Input <= target {
 		return groups, nil
 	}
 	facts := currentFacts(in)
-	used := out.Raw
+	used := out.Estimate.Input
 	for i, g := range groups {
 		if used <= target {
 			continue
@@ -235,29 +235,25 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 			}
 		}
 		var replacement exchange
+		originals := originalExchanges(groups[start:end])
 		for _, limit := range []int{1536, 512, 96, 0} {
-			replacement = summarize(groups[start:end], limit, facts)
+			replacement, _ = summarize(originals, limit, facts)
 			if used-removable+replacement.units.Total() <= target {
 				break
 			}
 		}
 		if replacement.units.Total() < removable {
-			replacement.output[0].Version = coverageVersion(groups[start:end])
+			recordSummary(out, groups[start:end], &replacement, "context_budget")
 			used = used - removable + replacement.units.Total()
 			result = append(result, replacement)
-			for _, e := range groups[start:end] {
-				for _, m := range e.output {
-					out.Covered = append(out.Covered, m.Id)
-				}
-			}
-			out.Changes = append(out.Changes, Change{Source: replacement.output[0].Id, Kind: "summarized", Reason: "context_budget", Version: replacement.output[0].Version})
 		} else {
 			result = append(result, groups[start:end]...)
 		}
 		start = end
 	}
 	estimate := countGroups(result, out.Plan, out.System)
-	if estimate.Input < out.Raw {
+	if estimate.Input < out.Estimate.Input {
+		estimate.ManualCompaction = out.Estimate.ManualCompaction
 		estimate.Compression = "extractive"
 		out.Estimate = estimate
 	}

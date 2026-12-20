@@ -345,6 +345,9 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	}
 	out.Estimate = FromUnits(plan, sys, tools, total)
 	out.Raw = out.Estimate.Input
+	if plan.ManualCompactThrough != "" {
+		all = applyManual(all, len(sources), out, in)
+	}
 	if !in.Preview {
 		all, err = fit(all, out, in)
 		if err != nil {
