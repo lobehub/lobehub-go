@@ -1,5 +1,5 @@
 ffad0223d2d07cf650d394d5fa552ef72257292f3690e7e8892652eb3fbc16a5  lobehub/loop/v1/action.proto
-6729ea9b3d66843d85c0dbf0c100a5262dd0040e653d95e288aaba456cc4adf7  lobehub/loop/v1/control.proto
+198e253355ddf47e8ea1be5b7377d2798c73cf54278ca63dccc27004d97fa5e4  lobehub/loop/v1/control.proto
 97b8199ce6f49bd5940c0d01511a137d92e9e2c3daccca1d99903fc0c94bceba  lobehub/loop/v1/loop.proto
 1cc7cfc59c976dded213304e094c585d583764178df485a9352af0802bc0547f  lobehub/loop/v1/plan.proto
 838de1f22b54763961d2928d3d88388fd33867da2edc28b2d688f432f20b079c  lobehub/loop/v1/trace.proto

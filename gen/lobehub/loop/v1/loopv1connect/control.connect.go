@@ -38,12 +38,16 @@ const (
 	// ViewServiceCapabilitiesProcedure is the fully-qualified name of the ViewService's Capabilities
 	// RPC.
 	ViewServiceCapabilitiesProcedure = "/lobehub.loop.v1.ViewService/Capabilities"
+	// ViewServiceListDevicesProcedure is the fully-qualified name of the ViewService's ListDevices RPC.
+	ViewServiceListDevicesProcedure = "/lobehub.loop.v1.ViewService/ListDevices"
 )
 
 // ViewServiceClient is a client for the lobehub.loop.v1.ViewService service.
 type ViewServiceClient interface {
 	GetSnapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
 	Capabilities(context.Context, *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error)
+	// Intersect host-authorized candidates with this deployment's live route.
+	ListDevices(context.Context, *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error)
 }
 
 // NewViewServiceClient constructs a client for the lobehub.loop.v1.ViewService service. By default,
@@ -69,6 +73,12 @@ func NewViewServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(viewServiceMethods.ByName("Capabilities")),
 			connect.WithClientOptions(opts...),
 		),
+		listDevices: connect.NewClient[v1.ListDevicesRequest, v1.ListDevicesResponse](
+			httpClient,
+			baseURL+ViewServiceListDevicesProcedure,
+			connect.WithSchema(viewServiceMethods.ByName("ListDevices")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -76,6 +86,7 @@ func NewViewServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 type viewServiceClient struct {
 	getSnapshot  *connect.Client[v1.SnapshotRequest, v1.SnapshotResponse]
 	capabilities *connect.Client[v1.CapabilitiesRequest, v1.CapabilitiesResponse]
+	listDevices  *connect.Client[v1.ListDevicesRequest, v1.ListDevicesResponse]
 }
 
 // GetSnapshot calls lobehub.loop.v1.ViewService.GetSnapshot.
@@ -88,10 +99,17 @@ func (c *viewServiceClient) Capabilities(ctx context.Context, req *connect.Reque
 	return c.capabilities.CallUnary(ctx, req)
 }
 
+// ListDevices calls lobehub.loop.v1.ViewService.ListDevices.
+func (c *viewServiceClient) ListDevices(ctx context.Context, req *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error) {
+	return c.listDevices.CallUnary(ctx, req)
+}
+
 // ViewServiceHandler is an implementation of the lobehub.loop.v1.ViewService service.
 type ViewServiceHandler interface {
 	GetSnapshot(context.Context, *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error)
 	Capabilities(context.Context, *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error)
+	// Intersect host-authorized candidates with this deployment's live route.
+	ListDevices(context.Context, *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error)
 }
 
 // NewViewServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -113,12 +131,20 @@ func NewViewServiceHandler(svc ViewServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(viewServiceMethods.ByName("Capabilities")),
 		connect.WithHandlerOptions(opts...),
 	)
+	viewServiceListDevicesHandler := connect.NewUnaryHandler(
+		ViewServiceListDevicesProcedure,
+		svc.ListDevices,
+		connect.WithSchema(viewServiceMethods.ByName("ListDevices")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/lobehub.loop.v1.ViewService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ViewServiceGetSnapshotProcedure:
 			viewServiceGetSnapshotHandler.ServeHTTP(w, r)
 		case ViewServiceCapabilitiesProcedure:
 			viewServiceCapabilitiesHandler.ServeHTTP(w, r)
+		case ViewServiceListDevicesProcedure:
+			viewServiceListDevicesHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -134,4 +160,8 @@ func (UnimplementedViewServiceHandler) GetSnapshot(context.Context, *connect.Req
 
 func (UnimplementedViewServiceHandler) Capabilities(context.Context, *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ViewService.Capabilities is not implemented"))
+}
+
+func (UnimplementedViewServiceHandler) ListDevices(context.Context, *connect.Request[v1.ListDevicesRequest]) (*connect.Response[v1.ListDevicesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ViewService.ListDevices is not implemented"))
 }

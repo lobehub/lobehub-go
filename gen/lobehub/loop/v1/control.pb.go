@@ -21,6 +21,197 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Never a global inventory. An empty candidate list must not enumerate peers.
+type ListDevicesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	WorkspaceId   string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	DeviceIds     []string               `protobuf:"bytes,3,rep,name=device_ids,json=deviceIds,proto3" json:"device_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDevicesRequest) Reset() {
+	*x = ListDevicesRequest{}
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDevicesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDevicesRequest) ProtoMessage() {}
+
+func (x *ListDevicesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDevicesRequest.ProtoReflect.Descriptor instead.
+func (*ListDevicesRequest) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ListDevicesRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *ListDevicesRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ListDevicesRequest) GetDeviceIds() []string {
+	if x != nil {
+		return x.DeviceIds
+	}
+	return nil
+}
+
+type DevicePresence struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// Public capability flags only. No keys, grants, paths or MCP arguments.
+	CapabilitiesJson string `protobuf:"bytes,2,opt,name=capabilities_json,json=capabilitiesJson,proto3" json:"capabilities_json,omitempty"`
+	Platform         string `protobuf:"bytes,3,opt,name=platform,proto3" json:"platform,omitempty"`
+	SessionEpoch     uint64 `protobuf:"varint,4,opt,name=session_epoch,json=sessionEpoch,proto3" json:"session_epoch,omitempty"`
+	Authority        string `protobuf:"bytes,5,opt,name=authority,proto3" json:"authority,omitempty"`
+	RouteVersion     uint64 `protobuf:"varint,6,opt,name=route_version,json=routeVersion,proto3" json:"route_version,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *DevicePresence) Reset() {
+	*x = DevicePresence{}
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DevicePresence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DevicePresence) ProtoMessage() {}
+
+func (x *DevicePresence) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DevicePresence.ProtoReflect.Descriptor instead.
+func (*DevicePresence) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DevicePresence) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *DevicePresence) GetCapabilitiesJson() string {
+	if x != nil {
+		return x.CapabilitiesJson
+	}
+	return ""
+}
+
+func (x *DevicePresence) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *DevicePresence) GetSessionEpoch() uint64 {
+	if x != nil {
+		return x.SessionEpoch
+	}
+	return 0
+}
+
+func (x *DevicePresence) GetAuthority() string {
+	if x != nil {
+		return x.Authority
+	}
+	return ""
+}
+
+func (x *DevicePresence) GetRouteVersion() uint64 {
+	if x != nil {
+		return x.RouteVersion
+	}
+	return 0
+}
+
+type ListDevicesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Advisory only. Dispatch must still validate the live session and route.
+	Items         []*DevicePresence `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDevicesResponse) Reset() {
+	*x = ListDevicesResponse{}
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDevicesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDevicesResponse) ProtoMessage() {}
+
+func (x *ListDevicesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDevicesResponse.ProtoReflect.Descriptor instead.
+func (*ListDevicesResponse) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ListDevicesResponse) GetItems() []*DevicePresence {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 type Command struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Seq       uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -40,7 +231,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[0]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -52,7 +243,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[0]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -65,7 +256,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{0}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Command) GetSeq() uint64 {
@@ -152,7 +343,7 @@ type SyncRequest struct {
 
 func (x *SyncRequest) Reset() {
 	*x = SyncRequest{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -164,7 +355,7 @@ func (x *SyncRequest) String() string {
 func (*SyncRequest) ProtoMessage() {}
 
 func (x *SyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -177,7 +368,7 @@ func (x *SyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncRequest.ProtoReflect.Descriptor instead.
 func (*SyncRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{1}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SyncRequest) GetTurnId() string {
@@ -238,7 +429,7 @@ type SyncResponse struct {
 
 func (x *SyncResponse) Reset() {
 	*x = SyncResponse{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -250,7 +441,7 @@ func (x *SyncResponse) String() string {
 func (*SyncResponse) ProtoMessage() {}
 
 func (x *SyncResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -263,7 +454,7 @@ func (x *SyncResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncResponse.ProtoReflect.Descriptor instead.
 func (*SyncResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{2}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SyncResponse) GetAcceptedSeq() uint64 {
@@ -333,7 +524,7 @@ type Recovery struct {
 
 func (x *Recovery) Reset() {
 	*x = Recovery{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +536,7 @@ func (x *Recovery) String() string {
 func (*Recovery) ProtoMessage() {}
 
 func (x *Recovery) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +549,7 @@ func (x *Recovery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Recovery.ProtoReflect.Descriptor instead.
 func (*Recovery) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{3}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Recovery) GetNextRun() uint32 {
@@ -441,7 +632,7 @@ type ParkRequest struct {
 
 func (x *ParkRequest) Reset() {
 	*x = ParkRequest{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -453,7 +644,7 @@ func (x *ParkRequest) String() string {
 func (*ParkRequest) ProtoMessage() {}
 
 func (x *ParkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -466,7 +657,7 @@ func (x *ParkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParkRequest.ProtoReflect.Descriptor instead.
 func (*ParkRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{4}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ParkRequest) GetTurnId() string {
@@ -542,7 +733,7 @@ type ParkResponse struct {
 
 func (x *ParkResponse) Reset() {
 	*x = ParkResponse{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -554,7 +745,7 @@ func (x *ParkResponse) String() string {
 func (*ParkResponse) ProtoMessage() {}
 
 func (x *ParkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -567,7 +758,7 @@ func (x *ParkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParkResponse.ProtoReflect.Descriptor instead.
 func (*ParkResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{5}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ParkResponse) GetParked() bool {
@@ -594,7 +785,7 @@ type CapabilitiesRequest struct {
 
 func (x *CapabilitiesRequest) Reset() {
 	*x = CapabilitiesRequest{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -606,7 +797,7 @@ func (x *CapabilitiesRequest) String() string {
 func (*CapabilitiesRequest) ProtoMessage() {}
 
 func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -619,7 +810,7 @@ func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{6}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CapabilitiesRequest) GetProtocol() string {
@@ -649,7 +840,7 @@ type CapabilitiesResponse struct {
 
 func (x *CapabilitiesResponse) Reset() {
 	*x = CapabilitiesResponse{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +852,7 @@ func (x *CapabilitiesResponse) String() string {
 func (*CapabilitiesResponse) ProtoMessage() {}
 
 func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -674,7 +865,7 @@ func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{7}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CapabilitiesResponse) GetProtocol() string {
@@ -728,7 +919,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -740,7 +931,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -753,7 +944,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{8}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SnapshotRequest) GetOperationId() string {
@@ -834,7 +1025,7 @@ type SnapshotResponse struct {
 
 func (x *SnapshotResponse) Reset() {
 	*x = SnapshotResponse{}
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -846,7 +1037,7 @@ func (x *SnapshotResponse) String() string {
 func (*SnapshotResponse) ProtoMessage() {}
 
 func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_control_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_control_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -859,7 +1050,7 @@ func (x *SnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{9}
+	return file_lobehub_loop_v1_control_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SnapshotResponse) GetOperationId() string {
@@ -957,7 +1148,21 @@ var File_lobehub_loop_v1_control_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\n" +
-	"\x1dlobehub/loop/v1/control.proto\x12\x0flobehub.loop.v1\x1a\x1clobehub/loop/v1/action.proto\x1a\x1alobehub/loop/v1/plan.proto\"\xa5\x02\n" +
+	"\x1dlobehub/loop/v1/control.proto\x12\x0flobehub.loop.v1\x1a\x1clobehub/loop/v1/action.proto\x1a\x1alobehub/loop/v1/plan.proto\"o\n" +
+	"\x12ListDevicesRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1d\n" +
+	"\n" +
+	"device_ids\x18\x03 \x03(\tR\tdeviceIds\"\xde\x01\n" +
+	"\x0eDevicePresence\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12+\n" +
+	"\x11capabilities_json\x18\x02 \x01(\tR\x10capabilitiesJson\x12\x1a\n" +
+	"\bplatform\x18\x03 \x01(\tR\bplatform\x12#\n" +
+	"\rsession_epoch\x18\x04 \x01(\x04R\fsessionEpoch\x12\x1c\n" +
+	"\tauthority\x18\x05 \x01(\tR\tauthority\x12#\n" +
+	"\rroute_version\x18\x06 \x01(\x04R\frouteVersion\"L\n" +
+	"\x13ListDevicesResponse\x125\n" +
+	"\x05items\x18\x01 \x03(\v2\x1f.lobehub.loop.v1.DevicePresenceR\x05items\"\xa5\x02\n" +
 	"\aCommand\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1d\n" +
 	"\n" +
@@ -1056,10 +1261,11 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\aactions\x18\v \x03(\v2\x17.lobehub.loop.v1.ActionR\aactions\x12!\n" +
 	"\fcontext_json\x18\f \x01(\tR\vcontextJson\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\r \x01(\tR\tattemptId2\xbe\x01\n" +
+	"attempt_id\x18\r \x01(\tR\tattemptId2\x98\x02\n" +
 	"\vViewService\x12R\n" +
 	"\vGetSnapshot\x12 .lobehub.loop.v1.SnapshotRequest\x1a!.lobehub.loop.v1.SnapshotResponse\x12[\n" +
-	"\fCapabilities\x12$.lobehub.loop.v1.CapabilitiesRequest\x1a%.lobehub.loop.v1.CapabilitiesResponseB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"\fCapabilities\x12$.lobehub.loop.v1.CapabilitiesRequest\x1a%.lobehub.loop.v1.CapabilitiesResponse\x12X\n" +
+	"\vListDevices\x12#.lobehub.loop.v1.ListDevicesRequest\x1a$.lobehub.loop.v1.ListDevicesResponseB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_control_proto_rawDescOnce sync.Once
@@ -1073,42 +1279,48 @@ func file_lobehub_loop_v1_control_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_control_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_lobehub_loop_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_lobehub_loop_v1_control_proto_goTypes = []any{
-	(*Command)(nil),              // 0: lobehub.loop.v1.Command
-	(*SyncRequest)(nil),          // 1: lobehub.loop.v1.SyncRequest
-	(*SyncResponse)(nil),         // 2: lobehub.loop.v1.SyncResponse
-	(*Recovery)(nil),             // 3: lobehub.loop.v1.Recovery
-	(*ParkRequest)(nil),          // 4: lobehub.loop.v1.ParkRequest
-	(*ParkResponse)(nil),         // 5: lobehub.loop.v1.ParkResponse
-	(*CapabilitiesRequest)(nil),  // 6: lobehub.loop.v1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil), // 7: lobehub.loop.v1.CapabilitiesResponse
-	(*SnapshotRequest)(nil),      // 8: lobehub.loop.v1.SnapshotRequest
-	(*SnapshotResponse)(nil),     // 9: lobehub.loop.v1.SnapshotResponse
-	(*Action)(nil),               // 10: lobehub.loop.v1.Action
-	(*Versions)(nil),             // 11: lobehub.loop.v1.Versions
-	(*Plan)(nil),                 // 12: lobehub.loop.v1.Plan
-	(*GatewayRoute)(nil),         // 13: lobehub.loop.v1.GatewayRoute
+	(*ListDevicesRequest)(nil),   // 0: lobehub.loop.v1.ListDevicesRequest
+	(*DevicePresence)(nil),       // 1: lobehub.loop.v1.DevicePresence
+	(*ListDevicesResponse)(nil),  // 2: lobehub.loop.v1.ListDevicesResponse
+	(*Command)(nil),              // 3: lobehub.loop.v1.Command
+	(*SyncRequest)(nil),          // 4: lobehub.loop.v1.SyncRequest
+	(*SyncResponse)(nil),         // 5: lobehub.loop.v1.SyncResponse
+	(*Recovery)(nil),             // 6: lobehub.loop.v1.Recovery
+	(*ParkRequest)(nil),          // 7: lobehub.loop.v1.ParkRequest
+	(*ParkResponse)(nil),         // 8: lobehub.loop.v1.ParkResponse
+	(*CapabilitiesRequest)(nil),  // 9: lobehub.loop.v1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil), // 10: lobehub.loop.v1.CapabilitiesResponse
+	(*SnapshotRequest)(nil),      // 11: lobehub.loop.v1.SnapshotRequest
+	(*SnapshotResponse)(nil),     // 12: lobehub.loop.v1.SnapshotResponse
+	(*Action)(nil),               // 13: lobehub.loop.v1.Action
+	(*Versions)(nil),             // 14: lobehub.loop.v1.Versions
+	(*Plan)(nil),                 // 15: lobehub.loop.v1.Plan
+	(*GatewayRoute)(nil),         // 16: lobehub.loop.v1.GatewayRoute
 }
 var file_lobehub_loop_v1_control_proto_depIdxs = []int32{
-	10, // 0: lobehub.loop.v1.Command.action:type_name -> lobehub.loop.v1.Action
-	11, // 1: lobehub.loop.v1.SyncRequest.versions:type_name -> lobehub.loop.v1.Versions
-	0,  // 2: lobehub.loop.v1.SyncResponse.commands:type_name -> lobehub.loop.v1.Command
-	12, // 3: lobehub.loop.v1.SyncResponse.plan:type_name -> lobehub.loop.v1.Plan
-	10, // 4: lobehub.loop.v1.Recovery.actions:type_name -> lobehub.loop.v1.Action
-	0,  // 5: lobehub.loop.v1.Recovery.commands:type_name -> lobehub.loop.v1.Command
-	3,  // 6: lobehub.loop.v1.ParkRequest.recovery:type_name -> lobehub.loop.v1.Recovery
-	13, // 7: lobehub.loop.v1.CapabilitiesResponse.gateway:type_name -> lobehub.loop.v1.GatewayRoute
-	10, // 8: lobehub.loop.v1.SnapshotResponse.actions:type_name -> lobehub.loop.v1.Action
-	8,  // 9: lobehub.loop.v1.ViewService.GetSnapshot:input_type -> lobehub.loop.v1.SnapshotRequest
-	6,  // 10: lobehub.loop.v1.ViewService.Capabilities:input_type -> lobehub.loop.v1.CapabilitiesRequest
-	9,  // 11: lobehub.loop.v1.ViewService.GetSnapshot:output_type -> lobehub.loop.v1.SnapshotResponse
-	7,  // 12: lobehub.loop.v1.ViewService.Capabilities:output_type -> lobehub.loop.v1.CapabilitiesResponse
-	11, // [11:13] is the sub-list for method output_type
-	9,  // [9:11] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	1,  // 0: lobehub.loop.v1.ListDevicesResponse.items:type_name -> lobehub.loop.v1.DevicePresence
+	13, // 1: lobehub.loop.v1.Command.action:type_name -> lobehub.loop.v1.Action
+	14, // 2: lobehub.loop.v1.SyncRequest.versions:type_name -> lobehub.loop.v1.Versions
+	3,  // 3: lobehub.loop.v1.SyncResponse.commands:type_name -> lobehub.loop.v1.Command
+	15, // 4: lobehub.loop.v1.SyncResponse.plan:type_name -> lobehub.loop.v1.Plan
+	13, // 5: lobehub.loop.v1.Recovery.actions:type_name -> lobehub.loop.v1.Action
+	3,  // 6: lobehub.loop.v1.Recovery.commands:type_name -> lobehub.loop.v1.Command
+	6,  // 7: lobehub.loop.v1.ParkRequest.recovery:type_name -> lobehub.loop.v1.Recovery
+	16, // 8: lobehub.loop.v1.CapabilitiesResponse.gateway:type_name -> lobehub.loop.v1.GatewayRoute
+	13, // 9: lobehub.loop.v1.SnapshotResponse.actions:type_name -> lobehub.loop.v1.Action
+	11, // 10: lobehub.loop.v1.ViewService.GetSnapshot:input_type -> lobehub.loop.v1.SnapshotRequest
+	9,  // 11: lobehub.loop.v1.ViewService.Capabilities:input_type -> lobehub.loop.v1.CapabilitiesRequest
+	0,  // 12: lobehub.loop.v1.ViewService.ListDevices:input_type -> lobehub.loop.v1.ListDevicesRequest
+	12, // 13: lobehub.loop.v1.ViewService.GetSnapshot:output_type -> lobehub.loop.v1.SnapshotResponse
+	10, // 14: lobehub.loop.v1.ViewService.Capabilities:output_type -> lobehub.loop.v1.CapabilitiesResponse
+	2,  // 15: lobehub.loop.v1.ViewService.ListDevices:output_type -> lobehub.loop.v1.ListDevicesResponse
+	13, // [13:16] is the sub-list for method output_type
+	10, // [10:13] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_control_proto_init() }
@@ -1124,7 +1336,7 @@ func file_lobehub_loop_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_control_proto_rawDesc), len(file_lobehub_loop_v1_control_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
