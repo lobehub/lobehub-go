@@ -188,7 +188,7 @@ func stageCommit(j *job, result *v1.ModelResult) error {
 	// this worker disappears before the independent TraceService.Seal.
 	// The digest binds the producer assertion to this exact result.
 	result.TraceSealStatus = ""
-	if j.Extended && !j.TraceIncomplete && j.TraceSeq > 0 && result.TraceSeq == j.TraceSeq {
+	if j.Extended && !j.MissingCheckpoint && !j.TraceIncomplete && j.TraceSeq > 0 && result.TraceSeq == j.TraceSeq {
 		result.TraceSealStatus = j.Reason
 	}
 	wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(result)

@@ -42,7 +42,7 @@ func TestSealedResponseAndCommitShareOneDurableBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := msg.GetResult()
-	if len(result.GetRuns()) != 1 || !proto.Equal(result.Runs[0], cold.state.Runs[0]) || result.TraceSeq != 1 || msg.SeenSeq != cold.j.Seen {
+	if len(result.GetRuns()) != 1 || !proto.Equal(result.Runs[0], cold.state.Runs[0]) || result.TraceSeq != 1 || result.TraceSealStatus != "done" || msg.SeenSeq != cold.j.Seen {
 		t.Fatal("commit must represent the recovered response")
 	}
 	data, err := wire.Marshal(result)
@@ -51,6 +51,36 @@ func TestSealedResponseAndCommitShareOneDurableBoundary(t *testing.T) {
 	}
 	if count, _, _ := queueStats(t, cold); count != 1 {
 		t.Fatal("durable evidence missing")
+	}
+}
+
+func TestCommitBindsOnlyCompleteProducerCaptures(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		seq                 uint64
+		incomplete, missing bool
+		status              string
+	}{
+		{"complete", 3, false, false, "done"},
+		{"lost input", 3, true, false, ""},
+		{"missing checkpoint", 3, false, true, ""},
+		{"empty", 0, false, false, ""},
+		{"stale range", 2, false, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &job{Extended: true, TraceSeq: 3, TraceIncomplete: tc.incomplete, MissingCheckpoint: tc.missing}
+			result := &v1.ModelResult{TraceSeq: tc.seq, TraceSealStatus: "stale"}
+			if err := stageCommit(j, result); err != nil {
+				t.Fatal(err)
+			}
+			msg := new(v1.CommitRequest)
+			if err := proto.Unmarshal(j.Commit, msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.GetResult().GetTraceSealStatus() != tc.status {
+				t.Fatal("invalid producer seal")
+			}
+		})
 	}
 }
 

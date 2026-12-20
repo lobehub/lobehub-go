@@ -139,7 +139,6 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	}
 	if j.Phase == dispatched {
 		// A dispatch with no locally durable response is uncertain. Never replay it.
-		j.TraceIncomplete = true
 		t.state.NextIntent = "interrupted"
 		if err := t.checkpoint(running); err != nil {
 			return err
