@@ -499,10 +499,13 @@ type AcquireResponse struct {
 	Recovery *Recovery `protobuf:"bytes,18,opt,name=recovery,proto3" json:"recovery,omitempty"`
 	// Share turns are delivered only to their signed, operation-scoped viewer.
 	// user_id remains the execution identity and is never derived from this field.
-	ViewerUserId  *string `protobuf:"bytes,19,opt,name=viewer_user_id,json=viewerUserId,proto3,oneof" json:"viewer_user_id,omitempty"`
-	ViewScope     string  `protobuf:"bytes,20,opt,name=view_scope,json=viewScope,proto3" json:"view_scope,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ViewerUserId *string `protobuf:"bytes,19,opt,name=viewer_user_id,json=viewerUserId,proto3,oneof" json:"viewer_user_id,omitempty"`
+	ViewScope    string  `protobuf:"bytes,20,opt,name=view_scope,json=viewScope,proto3" json:"view_scope,omitempty"`
+	// Immutable source of an approval-created successor. Send with history_rev
+	// only as an owner hint. A viewer must still re-read the authorized state.
+	OriginActionId *string `protobuf:"bytes,21,opt,name=origin_action_id,json=originActionId,proto3,oneof" json:"origin_action_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AcquireResponse) Reset() {
@@ -671,6 +674,13 @@ func (x *AcquireResponse) GetViewerUserId() string {
 func (x *AcquireResponse) GetViewScope() string {
 	if x != nil {
 		return x.ViewScope
+	}
+	return ""
+}
+
+func (x *AcquireResponse) GetOriginActionId() string {
+	if x != nil && x.OriginActionId != nil {
+		return *x.OriginActionId
 	}
 	return ""
 }
@@ -1921,7 +1931,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	" \x01(\tR\tsignature\x12\x1a\n" +
 	"\bprovider\x18\v \x01(\tR\bprovider\x12\x1b\n" +
 	"\troute_ref\x18\f \x01(\tR\brouteRef\x12\x18\n" +
-	"\aversion\x18\r \x01(\tR\aversion\"\xf0\x05\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"\xb4\x06\n" +
 	"\x0fAcquireResponse\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
@@ -1946,9 +1956,11 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\brecovery\x18\x12 \x01(\v2\x19.lobehub.loop.v1.RecoveryR\brecovery\x12)\n" +
 	"\x0eviewer_user_id\x18\x13 \x01(\tH\x01R\fviewerUserId\x88\x01\x01\x12\x1d\n" +
 	"\n" +
-	"view_scope\x18\x14 \x01(\tR\tviewScopeB\x0f\n" +
+	"view_scope\x18\x14 \x01(\tR\tviewScope\x12-\n" +
+	"\x10origin_action_id\x18\x15 \x01(\tH\x02R\x0eoriginActionId\x88\x01\x01B\x0f\n" +
 	"\r_workspace_idB\x11\n" +
-	"\x0f_viewer_user_id\"\xb6\x04\n" +
+	"\x0f_viewer_user_idB\x13\n" +
+	"\x11_origin_action_id\"\xb6\x04\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +
