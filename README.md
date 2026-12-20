@@ -34,7 +34,8 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
 | `LOOP_WORKER_URL` | Host | Worker base URL |
-| `LOOP_DEPLOYMENT_ID` | Host | Stable deployment identity for pending work |
+| `LOOP_DEPLOYMENT_ID` | Host, participating workers and replicated gateways | Stable deployment identity for pending work |
+| `LOOP_CHECKPOINT_REDIS_URL` | Worker | Optional [cross-worker recovery](docs/worker.md#cross-worker-recovery), private Redis over TLS |
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
@@ -60,7 +61,9 @@ docker build --target gateway -t loop-gateway .
 docker build --target worker -t loop-worker .
 ```
 
-Run a single worker per private persistent journal volume. The image runs as
+Run one worker per private persistent journal volume. To transfer work
+between workers, give each process a separate journal and configure the
+same checkpoint deployment and endpoint on every participating worker. The image runs as
 UID 65532. Mount a writable volume at `/journal` and protect it as sensitive
 data. The journal can contain uncommitted model output. Do not put it on an
 ephemeral container filesystem for a deployment. A wake is acknowledged after

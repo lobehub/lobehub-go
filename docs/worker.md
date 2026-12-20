@@ -15,6 +15,69 @@ drains the backlog without a new window between batches. Retry delays are
 preserved and a restart reuses the durable due key. Neither settlement nor
 history reads wait for this queue.
 
+## Cross-worker recovery
+
+By default a restart reopens the local journal. For independent hosts in
+one deployment, set `LOOP_CHECKPOINT_REDIS_URL` on every worker and set
+`LOOP_DEPLOYMENT_ID` to the host's identifier. This opts the worker into
+`checkpoint.redis.v1` on acquisition. Configure Redis over `rediss://`
+outside loopback, protect stored data, require private access, use a
+primary endpoint, and provision persistence and memory without eviction.
+Each worker still needs its own bbolt volume. Tokens must match across
+workers in this deployment. Drain existing claims and diagnostic queues
+before rotating the service token used to authenticate shared records.
+The gateway replay store and the worker journal can be configured independently.
+
+1. The host records the store, claim and worker identifiers in the existing
+   operation. Shared claims expire after 120 seconds. A heartbeat normally
+   runs at 90 seconds, with an earlier check near the deadline. It also
+   renews the run slot. The host schedules expiry and Wake in its outbox.
+   After three abandoned attempts the operation is interrupted. Park
+   transfers the wait to the host and retires the active lease.
+2. The worker saves changed business segments to its journal, then mirrors
+   the changed runs and cursor under a revision check before issuing the
+   next effect. The signed head commits to the ordered run hashes, the
+   inbox cursor, subject, history revision, claim and prior dispatch.
+   Host authorization and accounting remain mandatory. Redis hints carry
+   only a job key and accepted sequence. One process subscription covers
+   all active turns, and a missed hint is resolved by Sync or seal conflict.
+3. When a lease expires, the host moves the operation back to queued under
+   lock. The next owner claims a new epoch and freezes the prior one. It
+   loads a fresh authorized plan, graph history, actions and later commands.
+   Only the named previous checkpoint can supply completed runs. A Sync
+   receipt must be recorded before effects resume. If the destination dies
+   before receipt, the next owner imports the original source.
+4. If a dispatched attempt has no confirmed result, the worker preserves
+   an authenticated draft when available and interrupts. Up to 64 KiB of
+   visible UTF-8 text is retained, excluding tool arguments, signatures and
+   reasoning. Draft writes are asynchronous, bounded and may drop under
+   load. A lost or inconsistent checkpoint allows an interrupted outcome
+   only. Check the host attempt ledger before considering a manual retry.
+5. Park, Commit and successful transfer schedule removal of superseded
+   checkpoints. An epoch fence and any missed cleanup expire after 24
+   hours. The shared store can contain conversation content. Limit access
+   and include it in the deployment's retention and deletion procedures.
+
+The local diagnostic sender remains active. Each checkpoint also offers
+new step records to an independently bounded fallback queue. Eight
+partitions each allow 16 MiB of signed payloads and 16,384 entries. A
+host acknowledgement retires the copy. After 30 seconds any worker may
+submit an unacknowledged original. The fallback never reconstructs or
+seals an operation from missing records. Loss or a missing terminal
+remains visible through host reconciliation. Pending data expires in
+24 hours. Recovery of business state never reads the diagnostic queue.
+Track `loop_worker_trace_fallback_gap_total`,
+`loop_worker_trace_fallback_recovered_total`, `loop_worker_draft_queue`
+and `loop_worker_draft_dropped_total`. Gaps in this backup can still be
+covered by the original sender.
+
+Exercise takeover with a dedicated local Redis database. Tests use
+random deployment names and synthetic credentials.
+
+```sh
+LOOP_TEST_REDIS_URL=redis://127.0.0.1:6379/12 go test -race -count=1 ./internal/worker -run 'TestShared|TestFairQueue'
+```
+
 ## Private scrape
 
 Set `LOOP_WORKER_METRICS_TOKEN` to its own random value of at least 32 bytes
