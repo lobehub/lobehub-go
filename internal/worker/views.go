@@ -20,17 +20,24 @@ import (
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", delegatedFeature}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", delegatedFeature}
 }
 
-func (s *Service) Capabilities(_ context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
+func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
 	if !s.ready.Load() {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
 	}
 	if r.Msg.Protocol != protocol || len(r.Msg.Required) > 128 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unsupported protocol"))
 	}
-	result := &v1.CapabilitiesResponse{Supported: features(), Version: 1, Protocol: protocol}
+	route, err := s.gatewayRoute(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := &v1.CapabilitiesResponse{Gateway: route, Supported: features(), Version: 1, Protocol: protocol}
+	if route.DeviceAuthority == "disabled" {
+		result.Supported = slices.DeleteFunc(result.Supported, func(f string) bool { return f == "device.v1" || f == "hetero.v1" })
+	}
 	for _, flag := range r.Msg.Required {
 		if !slices.Contains(result.Supported, flag) {
 			result.Missing = append(result.Missing, flag)

@@ -183,6 +183,9 @@ func (h *Hub) peer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) handle(ctx context.Context, p packet) response {
+	if p.Request.Authority != "" && p.Request.Authority != "go" || p.Type != "probe" && p.Type != "lookup" && max(1, p.Request.RouteVersion) != h.cfg.RouteVersion {
+		return response{Error: "stale_route"}
+	}
 	if h.replicas == nil || p.Type == "probe" || !p.Request.Target.valid() {
 		return h.local(ctx, p)
 	}
@@ -197,7 +200,7 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 	if route.Hub == "" {
 		switch p.Type {
 		case "lookup":
-			return response{Info: Info{Target: p.Request.Target}}
+			return response{Info: Info{Target: p.Request.Target, Authority: "go", RouteVersion: h.cfg.RouteVersion}}
 		case "cancel":
 			p.Type = "probe"
 			return h.local(ctx, p)

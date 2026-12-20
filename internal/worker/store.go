@@ -42,6 +42,8 @@ const (
 )
 
 type job struct {
+	DeviceAuthority                            string
+	AgentAuthority                             string
 	Turn, ClaimID                              string
 	Generation, Seen                           uint64
 	Phase                                      phase
@@ -140,6 +142,9 @@ func (s *journal) enqueueTarget(w *v1.WakeRequest) (uint64, error) {
 				return err
 			}
 			if existing.WorkspaceKey != "" && j.WorkspaceKey != "" && existing.WorkspaceKey != j.WorkspaceKey {
+				return errMismatch
+			}
+			if max(1, existing.RouteVersion) != max(1, j.RouteVersion) {
 				return errMismatch
 			}
 			return nil

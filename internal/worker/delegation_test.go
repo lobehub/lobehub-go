@@ -192,6 +192,7 @@ func TestDelegatedCLIExecution(t *testing.T) {
 	for _, scenario := range []string{"immediate", "handoff", "stop", "lost", "registration", "error", "interrupted"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}}
+			h.plan.Gateway = &v1.GatewayRoute{Engine: "go-v1", Mode: "standalone", AgentAuthority: "go", AgentRouteVersion: 1, DeviceAuthority: "go", DeviceRouteVersion: 5}
 			cfg := Config{ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
 			ws, browser, wake := launchCLI(t, h, cfg)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

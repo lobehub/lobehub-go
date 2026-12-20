@@ -31,6 +31,7 @@ type Target struct {
 
 type Info struct {
 	Target
+	Authority        string          `json:"authority,omitempty"`
 	RouteVersion     uint64          `json:"routeVersion,omitempty"`
 	Online           bool            `json:"online"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
@@ -42,6 +43,7 @@ type Info struct {
 
 type Request struct {
 	Target
+	Authority        string          `json:"authority,omitempty"`
 	RouteVersion     uint64          `json:"routeVersion,omitempty"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
 	OperationID      string          `json:"operationId"`
@@ -94,7 +96,7 @@ func (c Client) Cancel(ctx context.Context, r Request) (Result, error) {
 // Control requests carry the frozen identity only, never another copy of
 // executable input, provider settings or a delegated prompt.
 func (r Request) binding() Request {
-	return Request{Target: r.Target, RouteVersion: r.RouteVersion, SessionEpoch: r.SessionEpoch, OperationID: r.OperationID, ToolCallID: r.ToolCallID, ActionID: r.ActionID, DispatchID: r.DispatchID}
+	return Request{Target: r.Target, Authority: r.Authority, RouteVersion: r.RouteVersion, SessionEpoch: r.SessionEpoch, OperationID: r.OperationID, ToolCallID: r.ToolCallID, ActionID: r.ActionID, DispatchID: r.DispatchID}
 }
 
 func (r Request) ProbePayload() any { return r.binding() }

@@ -86,7 +86,7 @@ func forwardPublisher(ctx context.Context, ws *websocket.Conn, version uint64, a
 			if init.RouteVersion == 0 {
 				init.RouteVersion = 1
 			}
-			if init.RouteVersion != version || !init.valid() {
+			if init.RouteVersion != version || init.AgentAuthority != "" && init.AgentAuthority != "edge" || !init.valid() {
 				err = bridge.ErrProtocol
 				break
 			}

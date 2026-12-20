@@ -186,6 +186,9 @@ func (t *turn) restore() error {
 	defer t.elapsed(mRestore, time.Now())
 	j, in := t.j, t.input
 	plan := in.Plan
+	if err := j.bindGateway(plan.GetGateway()); err != nil {
+		return err
+	}
 	if plan.GetRoute().GetModel() == "" || plan.Route.Provider == "" || plan.Budget == nil || plan.Versions == nil || plan.Generation != j.Generation {
 		return invalid("invalid plan")
 	}
@@ -322,6 +325,9 @@ func (t *turn) sync(ctx context.Context) error {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
 	}
 	if res.Plan != nil {
+		if !proto.Equal(t.input.Plan.Gateway, res.Plan.Gateway) {
+			return invalid("gateway route cannot change during execution")
+		}
 		if (j.Scope == "visitor") != slices.Contains(res.Plan.Features, "visitor.v1") {
 			return invalid("view scope cannot change during execution")
 		}

@@ -19,6 +19,7 @@ import (
 // Init binds one dedicated Worker socket to one operation and ownership epoch.
 // Keep StreamID unchanged when resuming a failed connection in the same epoch.
 type Init struct {
+	AgentAuthority string `json:"agentAuthority,omitempty"`
 	OperationID    string `json:"operationId"`
 	StreamID       string `json:"streamId"`
 	Epoch          uint64 `json:"epoch"`
@@ -181,7 +182,7 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 			if f.Init.RouteVersion == 0 {
 				f.Init.RouteVersion = 1
 			}
-			if f.Init.RouteVersion != s.cfg.AgentRouteVersion {
+			if f.Init.RouteVersion != s.cfg.AgentRouteVersion || f.Init.AgentAuthority != "" && f.Init.AgentAuthority != "go" {
 				code = "stale_route"
 				break
 			}

@@ -27,7 +27,7 @@ func (t *turn) deviceTarget(p *v1.Proposal) device.Target {
 	return device.Target{UserID: t.j.User, WorkspaceID: t.j.Workspace, DeviceID: p.Target}
 }
 func (t *turn) boundRequest(p *v1.Proposal, f deviceBinding) device.Request {
-	return device.Request{Target: t.deviceTarget(p), RouteVersion: f.Route, SessionEpoch: f.Session, OperationID: t.j.Turn, ToolCallID: p.Call.Id, ActionID: p.ActionId, DispatchID: p.DispatchId}
+	return device.Request{Target: t.deviceTarget(p), Authority: t.j.DeviceAuthority, RouteVersion: f.Route, SessionEpoch: f.Session, OperationID: t.j.Turn, ToolCallID: p.Call.Id, ActionID: p.ActionId, DispatchID: p.DispatchId}
 }
 func claimRequest(j *job, p *v1.Proposal, executor string, version uint64) *v1.ClaimRequest {
 	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target}

@@ -347,6 +347,9 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			if err != nil {
 				return err
 			}
+			if info.Target != t.deviceTarget(p) || !deviceRoute(t.input.Plan.Gateway, info.Authority, info.RouteVersion) {
+				return invalid("device gateway route changed")
+			}
 			binding = deviceBinding{Gateway: fingerprint([]byte(t.cfg.GatewayURL)), Route: info.RouteVersion, Session: info.SessionEpoch, Started: time.Now().UnixMilli(), Version: a.Version}
 		}
 		claim, err := t.actions.Claim(ctx, request(claimRequest(j, p, a.Executor, a.Version), t.cfg.ServiceToken))

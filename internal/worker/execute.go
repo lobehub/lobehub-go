@@ -31,11 +31,13 @@ func (s *Service) open(ctx context.Context, j *job) (*gateway.Publisher, error) 
 func (j *job) registration() gateway.Init {
 	if j.Scope == "visitor" {
 		return gateway.Init{
-			OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.Viewer, Scope: "visitor", RouteVersion: j.RouteVersion,
+			AgentAuthority: j.AgentAuthority,
+			OperationID:    j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.Viewer, Scope: "visitor", RouteVersion: j.RouteVersion,
 		}
 	}
 	reg := gateway.Init{
-		OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
+		AgentAuthority: j.AgentAuthority,
+		OperationID:    j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
 		RouteVersion: j.RouteVersion,
 	}
 	// Re-open with the admitted base revision, including after a terminal

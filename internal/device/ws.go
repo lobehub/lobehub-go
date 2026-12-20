@@ -105,7 +105,7 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			if !req.Target.valid() || p.Type != "lookup" && !req.valid() {
 				return response{Error: "invalid_target"}
 			}
-			if p.Type != "lookup" && p.Type != "probe" && max(1, req.RouteVersion) != pool.Version() {
+			if req.Authority != "" && req.Authority != "edge" || p.Type != "lookup" && p.Type != "probe" && max(1, req.RouteVersion) != pool.Version() {
 				return response{Error: "stale_route"}
 			}
 			switch p.Type {
@@ -133,6 +133,7 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 					return response{Error: "invalid_device_target"}
 				}
 				out.Info.RouteVersion = pool.Version()
+				out.Info.Authority = "edge"
 			}
 			return out
 		})
@@ -171,14 +172,16 @@ func (h *Hub) local(ctx context.Context, p packet) response {
 	h.mu.Unlock()
 	if p.Type == "lookup" {
 		if current == nil || !h.current(current, false) {
-			return response{Info: Info{Target: r.Target}}
+			return response{Info: Info{Target: r.Target, Authority: "go", RouteVersion: h.cfg.RouteVersion}}
 		}
-		return response{Info: current.Info}
+		info := current.Info
+		info.Authority = "go"
+		return response{Info: info}
 	}
 	if !r.valid() {
 		return response{Error: "invalid_dispatch"}
 	}
-	if p.Type != "probe" && max(1, r.RouteVersion) != h.cfg.RouteVersion {
+	if r.Authority != "" && r.Authority != "go" || p.Type != "probe" && max(1, r.RouteVersion) != h.cfg.RouteVersion {
 		return response{Error: "stale_route"}
 	}
 	switch p.Type {
