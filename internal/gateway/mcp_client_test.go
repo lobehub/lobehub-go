@@ -61,9 +61,12 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	started := time.Now()
 	target := device.Target{UserID: "owner", DeviceID: "test", WorkspaceID: "team"}
-	const op = "op_go_localmcp"
+	// Tool-call IDs are scoped to an operation. A stale reconnect or another
+	// operation using the same ID must never stop the surviving request.
+	const op, tool = "op_go_localmcp", "tool"
 	const proof = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	opened, closed := make(chan string, 8), make(chan string, 8)
+	allowThird := make(chan struct{})
 	var redemptions, calls atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -79,7 +82,7 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 		if r.URL.Path == "/api/loop/v1/device/mcp" {
 			id := fmt.Sprint(redemptions.Add(1))
 			if r.Header.Get("X-Workspace-Id") != target.WorkspaceID || r.Header.Get("X-API-Key") != "fixture" ||
-				msg.Proof != proof || msg.TurnID != op || msg.ToolCallID != "tool"+id ||
+				msg.Proof != proof || msg.TurnID != op+id || msg.ToolCallID != tool ||
 				msg.DispatchID != "dispatch"+id || msg.ActionID != "action"+id || msg.DeviceID != target.DeviceID {
 				w.WriteHeader(409)
 				return
@@ -108,14 +111,18 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 			out["tools"] = []any{map[string]any{"name": "write", "inputSchema": schema}}
 		case "tools/call":
 			calls.Add(1)
-			if r.URL.Path != "/mcp/3" {
-				opened <- r.URL.Path
-				select {
-				case <-r.Context().Done():
-					closed <- r.URL.Path
-				case <-ctx.Done():
-				}
+			opened <- r.URL.Path
+			var release <-chan struct{}
+			if r.URL.Path == "/mcp/3" {
+				release = allowThird
+			}
+			select {
+			case <-r.Context().Done():
+				closed <- r.URL.Path
 				return
+			case <-ctx.Done():
+				return
+			case <-release:
 			}
 			out["content"] = []any{map[string]string{"type": "text", "text": "done"}}
 		default:
@@ -174,7 +181,7 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	}
 	makeRequest := func(info device.Info, id string) device.Request {
 		return device.Request{Target: target, SessionEpoch: info.SessionEpoch, Authority: info.Authority, RouteVersion: info.RouteVersion, CapabilitiesHash: info.CapabilitiesHash,
-			OperationID: op, ActionID: "action" + id, DispatchID: "dispatch" + id, ToolCallID: "tool" + id, Identifier: "lobe-device-mcp", ToolName: "execute", DeadlineMS: time.Now().Add(15 * time.Second).UnixMilli(),
+			OperationID: op + id, ActionID: "action" + id, DispatchID: "dispatch" + id, ToolCallID: tool, Identifier: "lobe-device-mcp", ToolName: "execute", DeadlineMS: time.Now().Add(15 * time.Second).UnixMilli(),
 			Arguments: encode(map[string]string{"actionId": "action" + id, "dispatchId": "dispatch" + id, "proof": proof})}
 	}
 	checkWire := func(ch <-chan string, path string) {
@@ -233,9 +240,15 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	if got, e := caller.Probe(ctx, second); e != nil || got.Status != "unknown" {
 		t.Fatal("lost outcome", got.Status, e)
 	}
-	if got, e := caller.Dispatch(ctx, makeRequest(next, "3")); e != nil || got.Status != "completed" || !strings.Contains(string(got.Result), "done") {
-		t.Fatal("fresh action failed", got.Status, e)
-	}
+	// Hold request 3 open until request 4 has been stopped and detached on
+	// the same authenticated connection.
+	third := makeRequest(next, "3")
+	survivor := make(chan device.Result, 1)
+	go func() {
+		got, _ := caller.Dispatch(ctx, third)
+		survivor <- got
+	}()
+	checkWire(opened, "/mcp/3")
 	// Stop before the CLI sends completionWatch. No completion frame should
 	// be manufactured just to release a synchronous waiter.
 	early := makeRequest(next, "4")
@@ -247,10 +260,13 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 		result <- got
 	}()
 	checkWire(opened, "/mcp/4")
+	if got, e := caller.Cancel(ctx, second); e != nil || got.Status != "unknown" {
+		t.Fatal("stale cancellation changed the lost outcome", got.Status, e)
+	}
 	for _, mutate := range []func(*device.Request){
 		func(r *device.Request) { r.ActionID = "other" },
 		func(r *device.Request) { r.ToolCallID = "other" },
-		func(r *device.Request) { r.OperationID = "op_go_other" },
+		func(r *device.Request) { r.OperationID = third.OperationID },
 		func(r *device.Request) { r.SessionEpoch = initial.SessionEpoch },
 		func(r *device.Request) { r.WorkspaceID = "other" },
 	} {
@@ -284,6 +300,32 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	if got, e := caller.Dispatch(ctx, early); e != nil || got.Status != "unknown" {
 		t.Fatal("cancelled dispatch replay", got.Status, e)
 	}
+	select {
+	case <-survivor:
+		t.Fatal("sibling cancellation ended the surviving operation")
+	case <-closed:
+		t.Fatal("sibling cancellation closed the surviving tool stream")
+	default:
+	}
+	close(allowThird)
+	select {
+	case got := <-survivor:
+		if got.Status != "completed" || !strings.Contains(string(got.Result), "done") {
+			t.Fatal("survivor lost its result", got.Status)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("sibling cancellation blocked the surviving operation")
+	}
+	if info, e := caller.Lookup(ctx, target); e != nil || !info.Online || info.SessionEpoch != next.SessionEpoch {
+		t.Fatal("sibling cancellation detached the device", e)
+	}
+	if got, e := caller.Probe(ctx, early); e != nil || got.Status != "unknown" {
+		t.Fatal("survivor result crossed into cancelled action", got.Status, e)
+	}
+	if got, e := caller.Probe(ctx, third); e != nil || got.Status != "completed" || !strings.Contains(string(got.Result), "done") {
+		t.Fatal("surviving action lost its receipt", got.Status, e)
+	}
+	t.Log("overlapping operations sharing toolCallId isolated across cancellation and stale reconnect")
 	if _, err = fmt.Fprintln(input, "verify"); err != nil {
 		t.Fatal(err)
 	}
