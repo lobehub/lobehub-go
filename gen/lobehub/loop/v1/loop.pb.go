@@ -1116,20 +1116,23 @@ func (x *StreamModelResponse) GetResponseId() string {
 }
 
 type ModelResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	OutputText    string                 `protobuf:"bytes,2,opt,name=output_text,json=outputText,proto3" json:"output_text,omitempty"`
-	Reasoning     string                 `protobuf:"bytes,3,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	ErrorMessage  string                 `protobuf:"bytes,4,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	FinishReason  string                 `protobuf:"bytes,5,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
-	Usage         *TokenUsage            `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
-	Runs          []*RunRecord           `protobuf:"bytes,7,rep,name=runs,proto3" json:"runs,omitempty"`
-	Actions       []*Action              `protobuf:"bytes,8,rep,name=actions,proto3" json:"actions,omitempty"`
-	TraceSeq      uint64                 `protobuf:"varint,9,opt,name=trace_seq,json=traceSeq,proto3" json:"trace_seq,omitempty"`
-	ContextJson   string                 `protobuf:"bytes,10,opt,name=context_json,json=contextJson,proto3" json:"context_json,omitempty"`
-	CauseId       string                 `protobuf:"bytes,11,opt,name=cause_id,json=causeId,proto3" json:"cause_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId    string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	OutputText   string                 `protobuf:"bytes,2,opt,name=output_text,json=outputText,proto3" json:"output_text,omitempty"`
+	Reasoning    string                 `protobuf:"bytes,3,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	ErrorMessage string                 `protobuf:"bytes,4,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	FinishReason string                 `protobuf:"bytes,5,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
+	Usage        *TokenUsage            `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
+	Runs         []*RunRecord           `protobuf:"bytes,7,rep,name=runs,proto3" json:"runs,omitempty"`
+	Actions      []*Action              `protobuf:"bytes,8,rep,name=actions,proto3" json:"actions,omitempty"`
+	TraceSeq     uint64                 `protobuf:"varint,9,opt,name=trace_seq,json=traceSeq,proto3" json:"trace_seq,omitempty"`
+	ContextJson  string                 `protobuf:"bytes,10,opt,name=context_json,json=contextJson,proto3" json:"context_json,omitempty"`
+	CauseId      string                 `protobuf:"bytes,11,opt,name=cause_id,json=causeId,proto3" json:"cause_id,omitempty"`
+	// Optional producer seal, bound to this commit's epoch, trace_seq and digest.
+	// Empty for older or incomplete captures. Publication still requires every step.
+	TraceSealStatus string `protobuf:"bytes,12,opt,name=trace_seal_status,json=traceSealStatus,proto3" json:"trace_seal_status,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ModelResult) Reset() {
@@ -1235,6 +1238,13 @@ func (x *ModelResult) GetContextJson() string {
 func (x *ModelResult) GetCauseId() string {
 	if x != nil {
 		return x.CauseId
+	}
+	return ""
+}
+
+func (x *ModelResult) GetTraceSealStatus() string {
+	if x != nil {
+		return x.TraceSealStatus
 	}
 	return ""
 }
@@ -2046,7 +2056,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	" \x01(\v2 .lobehub.loop.v1.RequestEvidenceR\bevidence\x12/\n" +
 	"\x13reasoning_signature\x18\v \x01(\tR\x12reasoningSignature\x12\x1f\n" +
 	"\vresponse_id\x18\f \x01(\tR\n" +
-	"responseId\"\xa6\x03\n" +
+	"responseId\"\xd2\x03\n" +
 	"\vModelResult\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x1f\n" +
@@ -2061,7 +2071,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\ttrace_seq\x18\t \x01(\x04R\btraceSeq\x12!\n" +
 	"\fcontext_json\x18\n" +
 	" \x01(\tR\vcontextJson\x12\x19\n" +
-	"\bcause_id\x18\v \x01(\tR\acauseId\"\xb4\x02\n" +
+	"\bcause_id\x18\v \x01(\tR\acauseId\x12*\n" +
+	"\x11trace_seal_status\x18\f \x01(\tR\x0ftraceSealStatus\"\xb4\x02\n" +
 	"\rCommitRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x1b\n" +
 	"\tcommit_id\x18\x02 \x01(\tR\bcommitId\x12\x14\n" +
