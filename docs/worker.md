@@ -174,6 +174,12 @@ requests lacking this pair, use the following query.
 
 Check write, cost, input and output totals against their respective
 `*_reports_total` counters. Cache reads and writes are input subcounts.
+`cache_read_unpaired_reports_total` and `cache_read_unpaired_tokens_total`
+track reported reads without a full input count. Exclude both from hit
+ratios. `estimated_output_tokens_total` covers observed output blocks on
+requests with no output count, with coverage in `estimated_output_reports_total`.
+This estimate excludes unobserved generation. The host only accounts for
+provider reports.
 `estimated_input_tokens_total` covers requests missing full input. Compare
 `prediction_absolute_error_tokens_total` against `prediction_samples_total`
 to recover mean absolute error on comparable reported calls. These metrics

@@ -21,7 +21,7 @@ func TestUsageReadCoverageAndWeightedHitRate(t *testing.T) {
 	req, e := usageCase()
 	var u turnUsage
 	var metrics usageMetrics
-	record := func(value *v1.TokenUsage) { u.record(req, &v1.RunRecord{Usage: value}, nil, e, &metrics) }
+	record := func(value *v1.TokenUsage) { u.record(req, &v1.RunRecord{Usage: value}, nil, e, 0, &metrics) }
 	record(nil)
 	if data := u.totals.panel(); data["inputTokens"] != nil || data["readTokens"] != nil || data["costMicros"] != nil || data["hitRate"] != nil {
 		t.Fatal("missing data was converted to zero", data)
@@ -41,6 +41,9 @@ func TestUsageReadCoverageAndWeightedHitRate(t *testing.T) {
 	}
 	if data["hitRate"] != 0.75 {
 		t.Fatal("unweighted or missing-as-zero", data)
+	}
+	if data["unpairedReadReports"] != uint64(1) || data["unpairedReadTokens"] != uint64(1) || data["estimatedOutputTokens"] != nil {
+		t.Fatal("unpaired or missing observations", data)
 	}
 	var b strings.Builder
 	metrics.write(&b)
@@ -127,12 +130,12 @@ func TestCalibrationHoldoutAndInvalidation(t *testing.T) {
 			run := &v1.RunRecord{Usage: &v1.TokenUsage{Source: "provider", InputTokens: proto.Uint64(150)}}
 			ev := &v1.RequestEvidence{Protocol: "chatCompletion"}
 			for range 4 {
-				u.record(req, run, ev, e, &metrics)
+				u.record(req, run, ev, e, 0, &metrics)
 				if u.prediction["factor"] != nil || u.prediction["prediction"] != uint64(100) {
 					t.Fatal("leaked current truth")
 				}
 			}
-			u.record(req, &v1.RunRecord{}, ev, e, &metrics)
+			u.record(req, &v1.RunRecord{}, ev, e, 0, &metrics)
 			if u.prediction["prediction"] != uint64(150) || u.prediction["factor"] != 1.5 || u.prediction["samples"] != 4 || math.Abs(u.prediction["p95RelativeError"].(float64)-1.0/3) > 1e-9 || u.prediction["signedMedian"].(float64) >= 0 {
 				t.Fatal("held-out rolling prediction", u.prediction)
 			}
@@ -162,12 +165,12 @@ func TestCalibrationHoldoutAndInvalidation(t *testing.T) {
 			case "failure":
 				run.ErrorClass = "error"
 			}
-			u.record(req, run, ev, e, &metrics)
+			u.record(req, run, ev, e, 0, &metrics)
 			if u.prediction["factor"] != nil {
 				t.Fatalf("crossed incompatible boundary: %v", u.prediction)
 			}
 			req, e = usageCase()
-			u.record(req, &v1.RunRecord{}, nil, e, &metrics)
+			u.record(req, &v1.RunRecord{}, nil, e, 0, &metrics)
 			if u.prediction["factor"] != nil || u.prediction["samples"] != 0 {
 				t.Fatal("restored old calibration", u.prediction)
 			}
@@ -186,16 +189,16 @@ func TestReportedZeroAndLateReceipt(t *testing.T) {
 		t.Fatal("estimate relabelled as reported")
 	}
 	run := &v1.RunRecord{Usage: merged}
-	u.record(req, run, nil, e, &metrics)
+	u.record(req, run, nil, e, 0, &metrics)
 	if data := u.totals.panel(); data["readReports"] != uint64(1) || data["readTokens"] != uint64(0) || data["hitRate"] != nil {
 		t.Fatal("wrong zero denominator", data)
 	}
-	u.record(req, &v1.RunRecord{}, nil, e, &metrics)
+	u.record(req, &v1.RunRecord{}, nil, e, 0, &metrics)
 	if u.prediction["absoluteErrorAtZero"] != float64(100) || u.prediction["samples"] != 0 {
 		t.Fatal(u.prediction)
 	}
 	for range calibrationSize + 5 {
-		u.record(req, &v1.RunRecord{Usage: &v1.TokenUsage{InputTokens: proto.Uint64(101)}}, nil, e, &metrics)
+		u.record(req, &v1.RunRecord{Usage: &v1.TokenUsage{InputTokens: proto.Uint64(101)}}, nil, e, 0, &metrics)
 	}
 	if u.prediction["samples"] != calibrationSize {
 		t.Fatal("unbounded window")
@@ -233,7 +236,7 @@ func TestUsageMetricCardinalityAndConcurrentScrape(t *testing.T) {
 		wg.Go(func() {
 			scope := usageScope{provider: "private" + string(rune('a'+i)), protocol: "private-wire"}
 			for range 250 {
-				m.observe(scope, false, &v1.TokenUsage{}, 100, true)
+				m.observe(scope, false, &v1.TokenUsage{}, 100, 0, true)
 			}
 		})
 	}

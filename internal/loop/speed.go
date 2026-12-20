@@ -20,6 +20,10 @@ func (s *Speed) Observe(now time.Time, kind string, cumulative uint64) {
 	if s.first.IsZero() {
 		s.first = now
 		s.kind = kind
+	}
+	// Reasoning, text and several calls can share a single provider block.
+	// All of its tokens already existed at the start of the measured span.
+	if s.first.Equal(now) {
 		s.firstCount = cumulative
 	}
 	if kind == "text" && s.visible.IsZero() {
@@ -28,6 +32,10 @@ func (s *Speed) Observe(now time.Time, kind string, cumulative uint64) {
 	s.last = now
 	s.lastCount = cumulative
 }
+
+// EstimatedOutput counts only observed content. Zero means no countable
+// block arrived, never an assertion about the provider's billable output.
+func (s Speed) EstimatedOutput() uint64 { return s.lastCount }
 
 // Boundaries exposes only monotonic process-local times. Zero indicates an
 // absent observation, never a zero-latency sample.

@@ -36,6 +36,14 @@ func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run
 		panel["blocked"] = blocked
 	}
 	if disposition == "sent" {
+		if n := t.speed.EstimatedOutput(); n > 0 && (!loop.ProviderUsage(run.Usage) || run.Usage.OutputTokens == nil) {
+			values, ok := panel["usage"].(map[string]any)
+			if !ok {
+				values = map[string]any{"source": "estimated"}
+				panel["usage"] = values
+			}
+			values["estimatedOutputTokens"] = n
+		}
 		panel["usageSummary"] = t.usage.totals.panel()
 		if t.usage.prediction != nil {
 			panel["calibration"] = t.usage.prediction
@@ -163,7 +171,7 @@ func (t *turn) model(ctx context.Context) error {
 			run.ErrorClass = evidence.ErrorClass
 		}
 		if disposition == "sent" {
-			t.usage.record(req, run, evidence, out.Estimate, &t.metrics.usage)
+			t.usage.record(req, run, evidence, out.Estimate, t.speed.EstimatedOutput(), &t.metrics.usage)
 		}
 		var blocked map[string]any
 		if disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
@@ -448,7 +456,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				if miss || !cacheMissProof(candidate, f) {
 					run.ErrorClass = "cache_miss_conflict"
 					if f.Usage != nil && proto.Size(f) <= maxOutputBytes && (f.Evidence == nil || f.Evidence.Digest == req.PlanDigest) {
-						run.Usage = f.Usage
+						run.Usage = loop.MergeUsage(run.Usage, f.Usage)
 					}
 					return nil
 				}

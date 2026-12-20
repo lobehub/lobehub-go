@@ -38,6 +38,12 @@ func (m *missAdapter) StreamModel(ctx context.Context, req *connect.Request[v1.S
 		f.TextDelta = "unexpected"
 	case "usage":
 		f.Usage = &v1.TokenUsage{InputTokens: proto.Uint64(0)}
+	case "post-usage":
+		if err := stream.Send(&v1.StreamModelResponse{AttemptId: q.AttemptId, Seq: 1, Usage: &v1.TokenUsage{InputTokens: proto.Uint64(7), EvidenceVersion: 1}}); err != nil {
+			return err
+		}
+		f.Seq = 2
+		f.Usage = &v1.TokenUsage{OutputTokens: proto.Uint64(4), EvidenceVersion: 2}
 	case "tool":
 		f.ToolCalls = []*v1.ToolCall{{Name: "lookup", Id: "other", ArgumentsJson: "{}"}}
 	}
@@ -54,7 +60,7 @@ func (m *missAdapter) StreamModel(ctx context.Context, req *connect.Request[v1.S
 }
 
 func TestCacheMissRequiresIsolatedProof(t *testing.T) {
-	for _, mode := range []string{"valid", "wrong", "unbound", "dispatched", "partial", "usage", "tool", "late", "broken"} {
+	for _, mode := range []string{"valid", "wrong", "unbound", "dispatched", "partial", "usage", "tool", "late", "broken", "post-usage"} {
 		t.Run(mode, func(t *testing.T) {
 			h, worker, wake := newPlanHost(t, "tool")
 			_, handler := rpc.NewAdapterServiceHandler(&missAdapter{h, mode})
@@ -81,6 +87,9 @@ func TestCacheMissRequiresIsolatedProof(t *testing.T) {
 				if usage == nil || usage.InputTokens == nil || mode == "late" && usage.GetInputTokens() != 8 {
 					t.Fatal("lost a reported input count")
 				}
+			}
+			if mode == "post-usage" && (runs[1].Usage.GetInputTokens() != 7 || runs[1].Usage.GetOutputTokens() != 4) {
+				t.Fatal("a contradictory late miss erased a measured counter")
 			}
 		})
 	}

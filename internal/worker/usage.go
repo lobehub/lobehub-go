@@ -15,6 +15,8 @@ type usageTotals struct {
 	requests, inputReports, inputTokens, estimatedInputTokens           uint64
 	readReports, readTokens, readInputTokens, writeReports, writeTokens uint64
 	costReports, costMicros, outputReports, outputTokens                uint64
+	unpairedReadReports, unpairedReadTokens                             uint64
+	estimatedOutputReports, estimatedOutputTokens                       uint64
 	predictionSamples, predictionError                                  uint64
 }
 
@@ -26,7 +28,7 @@ func validCounter(v *uint64) bool { return v != nil && *v <= maxSafeCounter }
 // omitted a field. The event contains a fixed numeric projection only.
 func traceUsage(fields map[string]any, run *v1.RunRecord) {
 	events := []any{map[string]any{"type": "stream_end", "finishReason": run.FinishReason}}
-	if u := run.Usage; u != nil && (u.Source == "provider" || u.Source == "") {
+	if u := run.Usage; loop.ProviderUsage(u) {
 		usage := make(map[string]any)
 		project := func(event, legacy string, value *uint64) {
 			if !validCounter(value) {
@@ -54,7 +56,7 @@ func traceUsage(fields map[string]any, run *v1.RunRecord) {
 	fields["events"] = events
 }
 
-func (s *usageTotals) add(actual *v1.TokenUsage, prediction uint64, comparable bool) {
+func (s *usageTotals) add(actual *v1.TokenUsage, prediction, observedOutput uint64, comparable bool) {
 	s.requests++
 	if validCounter(actual.InputTokens) {
 		s.inputReports++
@@ -71,6 +73,12 @@ func (s *usageTotals) add(actual *v1.TokenUsage, prediction uint64, comparable b
 		}
 	} else {
 		s.estimatedInputTokens = loop.Add(s.estimatedInputTokens, prediction)
+		// Keep reads without a denominator out of both sides of the
+		// weighted hit rate, while preserving their independent totals.
+		if actual.InputTokens == nil && validCounter(actual.CacheRead) {
+			s.unpairedReadReports++
+			s.unpairedReadTokens = loop.Add(s.unpairedReadTokens, actual.GetCacheRead())
+		}
 	}
 	if validCounter(actual.CacheWrite) && (!validCounter(actual.InputTokens) || actual.GetCacheWrite() <= actual.GetInputTokens()) {
 		s.writeReports++
@@ -79,6 +87,9 @@ func (s *usageTotals) add(actual *v1.TokenUsage, prediction uint64, comparable b
 	if validCounter(actual.OutputTokens) {
 		s.outputReports++
 		s.outputTokens = loop.Add(s.outputTokens, actual.GetOutputTokens())
+	} else if actual.OutputTokens == nil && observedOutput > 0 {
+		s.estimatedOutputReports++
+		s.estimatedOutputTokens = loop.Add(s.estimatedOutputTokens, observedOutput)
 	}
 	if validCounter(actual.CostMicros) {
 		s.costReports++
@@ -97,6 +108,12 @@ func (s usageTotals) panel() map[string]any {
 	optional("estimatedInputTokens", s.requests-s.inputReports, s.estimatedInputTokens)
 	optional("readTokens", s.readReports, s.readTokens)
 	optional("readInputTokens", s.readReports, s.readInputTokens)
+	optional("unpairedReadReports", s.unpairedReadReports, s.unpairedReadReports)
+	optional("unpairedReadTokens", s.unpairedReadReports, s.unpairedReadTokens)
+	optional("outputReports", s.outputReports, s.outputReports)
+	optional("outputTokens", s.outputReports, s.outputTokens)
+	optional("estimatedOutputReports", s.estimatedOutputReports, s.estimatedOutputReports)
+	optional("estimatedOutputTokens", s.estimatedOutputReports, s.estimatedOutputTokens)
 	optional("writeTokens", s.writeReports, s.writeTokens)
 	optional("costMicros", s.costReports, s.costMicros)
 	if s.readInputTokens > 0 && s.readInputTokens <= maxSafeCounter {
@@ -119,7 +136,7 @@ type turnUsage struct {
 	prediction  map[string]any
 }
 
-func (u *turnUsage) record(req *v1.StreamModelRequest, run *v1.RunRecord, evidence *v1.RequestEvidence, e *v1.ContextEstimate, metrics *usageMetrics) {
+func (u *turnUsage) record(req *v1.StreamModelRequest, run *v1.RunRecord, evidence *v1.RequestEvidence, e *v1.ContextEstimate, observedOutput uint64, metrics *usageMetrics) {
 	p := req.GetPlan()
 	r, v := p.GetRoute(), p.GetVersions()
 	protocol := evidence.GetProtocol()
@@ -134,8 +151,7 @@ func (u *turnUsage) record(req *v1.StreamModelRequest, run *v1.RunRecord, eviden
 		*u = turnUsage{scope: scope}
 	}
 	actual := run.Usage
-	// The legacy adapter omitted Source on measured frames.
-	if actual == nil || (actual.Source != "" && actual.Source != "provider") {
+	if !loop.ProviderUsage(actual) {
 		actual = &v1.TokenUsage{}
 	}
 	comparable := run.ErrorClass == "" && plainText(e) && scope.route != "" && scope.authorization != ""
@@ -149,8 +165,8 @@ func (u *turnUsage) record(req *v1.StreamModelRequest, run *v1.RunRecord, eviden
 	} else {
 		u.calibration = calibrationWindow{}
 	}
-	metrics.observe(scope, u.totals.requests == 0, actual, prediction, comparable)
-	u.totals.add(actual, prediction, comparable)
+	metrics.observe(scope, u.totals.requests == 0, actual, prediction, observedOutput, comparable)
+	u.totals.add(actual, prediction, observedOutput, comparable)
 }
 
 func plainText(e *v1.ContextEstimate) bool {

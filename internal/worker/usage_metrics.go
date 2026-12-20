@@ -33,14 +33,14 @@ type usageMetrics struct {
 	totals map[string]usageTotals
 }
 
-func (m *usageMetrics) observe(scope usageScope, cold bool, actual *v1.TokenUsage, prediction uint64, comparable bool) {
+func (m *usageMetrics) observe(scope usageScope, cold bool, actual *v1.TokenUsage, prediction, observedOutput uint64, comparable bool) {
 	labels := usageLabels(scope, cold)
 	m.mu.Lock()
 	if m.totals == nil {
 		m.totals = make(map[string]usageTotals)
 	}
 	v := m.totals[labels]
-	v.add(actual, prediction, comparable)
+	v.add(actual, prediction, observedOutput, comparable)
 	m.totals[labels] = v
 	m.mu.Unlock()
 }
@@ -69,10 +69,14 @@ func (m *usageMetrics) write(b *strings.Builder) {
 	counter("cache_read_reports", func(s usageTotals) uint64 { return s.readReports })
 	counter("cache_read_tokens", func(s usageTotals) uint64 { return s.readTokens })
 	counter("cache_read_input_tokens", func(s usageTotals) uint64 { return s.readInputTokens })
+	counter("cache_read_unpaired_reports", func(s usageTotals) uint64 { return s.unpairedReadReports })
+	counter("cache_read_unpaired_tokens", func(s usageTotals) uint64 { return s.unpairedReadTokens })
 	counter("cache_write_reports", func(s usageTotals) uint64 { return s.writeReports })
 	counter("cache_write_tokens", func(s usageTotals) uint64 { return s.writeTokens })
 	counter("output_reports", func(s usageTotals) uint64 { return s.outputReports })
 	counter("output_tokens", func(s usageTotals) uint64 { return s.outputTokens })
+	counter("estimated_output_reports", func(s usageTotals) uint64 { return s.estimatedOutputReports })
+	counter("estimated_output_tokens", func(s usageTotals) uint64 { return s.estimatedOutputTokens })
 	counter("cost_reports", func(s usageTotals) uint64 { return s.costReports })
 	counter("cost_micros", func(s usageTotals) uint64 { return s.costMicros })
 	counter("prediction_samples", func(s usageTotals) uint64 { return s.predictionSamples })

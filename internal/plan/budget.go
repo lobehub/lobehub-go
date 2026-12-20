@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/loop"
 )
 
 const EstimatorVersion = "utf8-struct-v1"
@@ -188,7 +189,7 @@ func FromUnits(p *v1.Plan, system, tools uint64, u Units) *v1.ContextEstimate {
 
 func Panel(e *v1.ContextEstimate, attempt string, at int64, usage *v1.TokenUsage, disposition string) map[string]any {
 	total := e.Input
-	measured := usage != nil && usage.InputTokens != nil && usage.Source != "estimated"
+	measured := loop.ProviderUsage(usage) && usage.InputTokens != nil && usage.GetInputTokens() <= 1<<53-1
 	if measured {
 		total = usage.GetInputTokens()
 	}
@@ -203,15 +204,21 @@ func Panel(e *v1.ContextEstimate, attempt string, at int64, usage *v1.TokenUsage
 	if measured {
 		p["adjustment"] = int64(total) - int64(e.Input)
 	}
-	if usage != nil {
-		values := map[string]any{"source": usage.Source}
+	if loop.ProviderUsage(usage) || usage.GetSource() == "estimated" {
+		source := usage.Source
+		if source == "" {
+			source = "provider"
+		}
+		values := map[string]any{"source": source}
 		for key, v := range map[string]*uint64{"inputTokens": usage.InputTokens, "outputTokens": usage.OutputTokens, "totalTokens": usage.TotalTokens, "reasoningTokens": usage.ReasoningTokens, "cacheRead": usage.CacheRead, "cacheWrite": usage.CacheWrite, "costMicros": usage.CostMicros} {
 			if v != nil && *v <= 1<<53-1 {
 				values[key] = *v
 			}
 		}
 		p["usage"] = values
-		p["evidenceVersion"] = usage.EvidenceVersion
+		if usage.EvidenceVersion <= 1<<53-1 {
+			p["evidenceVersion"] = usage.EvidenceVersion
+		}
 	}
 	return p
 }

@@ -43,3 +43,17 @@ func TestUsageEvidenceDoesNotDoubleCount(t *testing.T) {
 		t.Fatal(panel)
 	}
 }
+
+func TestUsageInputWithoutProviderEvidenceIsNotMeasured(t *testing.T) {
+	e := &v1.ContextEstimate{Input: 10, Budget: 15}
+	for _, usage := range []*v1.TokenUsage{
+		{InputTokens: proto.Uint64(3), Source: "unknown"},
+		{InputTokens: proto.Uint64(3), Source: "derived"},
+		{InputTokens: proto.Uint64(1 << 53), Source: "provider"},
+	} {
+		panel := Panel(e, "attempt", 1, usage, "sent")
+		if panel["estimated"] != true || panel["adjustment"] != nil || panel["input"] != uint64(10) {
+			t.Error("unexpected measured input", panel)
+		}
+	}
+}

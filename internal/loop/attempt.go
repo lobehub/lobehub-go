@@ -82,8 +82,27 @@ func NextIntent(stopped, actionUpdate bool, run *v1.RunRecord, pending int) stri
 	}
 }
 
-// Usage frames are cumulative snapshots. A late authoritative subset
-// replaces its own estimate and never drops another reported field.
+// ProviderUsage also recognizes the original adapter's unsourced observations.
+func ProviderUsage(u *v1.TokenUsage) bool {
+	return u != nil && (u.Source == "" || u.Source == "provider")
+}
+
+func evidenceRank(u *v1.TokenUsage) int {
+	switch {
+	case ProviderUsage(u):
+		return 3
+	case u.Source == "derived":
+		return 2
+	case u.Source == "estimated":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Usage frames are cumulative snapshots. Evidence versions are comparable
+// within a source. A late measured subset supersedes even a newer estimate,
+// without turning the rest of that estimate into reported counters.
 func MergeUsage(prior, fresh *v1.TokenUsage) *v1.TokenUsage {
 	if fresh == nil {
 		return prior
@@ -91,15 +110,11 @@ func MergeUsage(prior, fresh *v1.TokenUsage) *v1.TokenUsage {
 	if prior == nil {
 		return fresh
 	}
-	if fresh.EvidenceVersion < prior.EvidenceVersion {
+	before, after := evidenceRank(prior), evidenceRank(fresh)
+	if after < before || after == before && fresh.EvidenceVersion < prior.EvidenceVersion {
 		return prior
 	}
-	if prior.Source != "" && prior.Source != "estimated" && fresh.Source == "estimated" {
-		return prior
-	}
-	if prior.Source == "estimated" && fresh.Source != "" && fresh.Source != "estimated" {
-		// A frame has a single source. Do not label the old estimates as
-		// provider measurements when a late receipt reports only a subset.
+	if after > before || after == 0 {
 		return fresh
 	}
 	out := &v1.TokenUsage{
