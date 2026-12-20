@@ -93,7 +93,13 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
-	workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle)
+	if lost := workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle); lost != nil {
+		rec, err := h.find(lost.Target, lost.DispatchID, lost.OperationID, lost.ToolCallID)
+		if err == nil && rec.ActionID == lost.ActionID && rec.SessionEpoch == lost.SessionEpoch &&
+			max(1, rec.RouteVersion) == max(1, lost.RouteVersion) {
+			_ = h.detach(rec)
+		}
+	}
 }
 
 // RegisterRemote exposes only the Worker task stream. A deployment using a
@@ -140,14 +146,16 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 	})
 }
 
-func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, token string, call func(context.Context, packet) response) {
+// Return the dispatch whose completed result could not be written. A
+// disconnect can race the last frame even after dispatch returned.
+func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, token string, call func(context.Context, packet) response) *Request {
 	if r.Header.Get("Origin") != "" || !authenticated(r, token) {
 		http.Error(w, "unauthorized", 401)
-		return
+		return nil
 	}
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		return
+		return nil
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(maxWire)
@@ -156,14 +164,18 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 	err = wsjson.Read(wait, ws, &p)
 	stop()
 	if err != nil {
-		return
+		return nil
 	}
 	ctx := ws.CloseRead(parent)
 	if p.Type == "lookup_many" {
 		_ = send(ctx, ws, lookupMany(ctx, p.Request, call))
-		return
+		return nil
 	}
-	_ = send(ctx, ws, call(ctx, p))
+	out := call(ctx, p)
+	if send(ctx, ws, out) != nil && p.Type == "dispatch" && out.Result.Status == "completed" {
+		return &p.Request
+	}
+	return nil
 }
 
 func (h *Hub) local(ctx context.Context, p packet) response {
@@ -201,6 +213,9 @@ func (h *Hub) local(ctx context.Context, p packet) response {
 		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch ||
 			max(1, rec.RouteVersion) != max(1, r.RouteVersion) {
 			return response{Error: "unknown_dispatch"}
+		}
+		if p.Type == "cancel" && h.detach(rec) != nil {
+			return response{Error: "journal_unavailable"}
 		}
 		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
 			// Cancellation is best effort. Only an executor receipt may
@@ -291,10 +306,14 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	defer timeout.Stop()
 	select {
 	case result := <-done:
+		if ctx.Err() != nil {
+			_ = h.detach(rec)
+		}
 		return response{Result: result}
 	case <-s.ctx.Done():
 	case <-ctx.Done():
 	case <-timeout.C:
 	}
+	_ = h.detach(rec)
 	return response{Result: rec.Outcome}
 }

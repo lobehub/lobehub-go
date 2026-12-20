@@ -68,6 +68,8 @@ func (h *Hub) ledger(msg peerRequest) (peerReply, error) {
 			}
 			cur.Outcome = change.Outcome
 			cur.Receipt = change.Receipt
+			cur.Detached = cur.Detached || change.Detached
+			cur.Direct = cur.Direct || change.Direct
 			return nil
 		})
 		return out, err

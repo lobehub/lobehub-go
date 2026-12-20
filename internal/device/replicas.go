@@ -202,7 +202,6 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		case "lookup":
 			return response{Info: Info{Target: p.Request.Target, Authority: "go", RouteVersion: h.cfg.RouteVersion}}
 		case "cancel":
-			p.Type = "probe"
 			return h.local(ctx, p)
 		case "dispatch":
 			return response{Result: Result{Status: "offline"}}

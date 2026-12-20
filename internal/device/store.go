@@ -22,16 +22,19 @@ type record struct {
 	SessionDigest string `json:"sessionDigest,omitempty"`
 	Outcome       Result
 	Receipt       string
+	Detached      bool `json:"detached,omitempty"`
+	Direct        bool `json:"direct,omitempty"`
 }
 
 var (
-	actions     = []byte("device.actions.v1")
-	calls       = []byte("device.calls.v1")
-	expiry      = []byte("device.expiry.v1")
-	sessions    = []byte("device.sessions.v1")
-	unsettled   = []byte("device.unsettled.v1")
-	errConflict = errors.New("conflict")
-	errMissing  = errors.New("unregistered")
+	actions      = []byte("device.actions.v1")
+	calls        = []byte("device.calls.v1")
+	expiry       = []byte("device.expiry.v1")
+	sessions     = []byte("device.sessions.v1")
+	unsettled    = []byte("device.unsettled.v1")
+	lateReceipts = []byte("device.late.v1")
+	errConflict  = errors.New("conflict")
+	errMissing   = errors.New("unregistered")
 )
 
 func open(path string) (*bolt.DB, error) {
@@ -44,7 +47,7 @@ func open(path string) (*bolt.DB, error) {
 	}
 	db.MaxBatchDelay = time.Millisecond
 	if err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled} {
+		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled, lateReceipts} {
 			if _, e := tx.CreateBucketIfNotExists(name); e != nil {
 				return e
 			}
@@ -195,6 +198,20 @@ func (h *Hub) updateLocal(t Target, id string, change func(*record) error) error
 		if err = change(&r); err != nil {
 			return err
 		}
+		if r.Detached && r.Direct && r.Outcome.Status == "completed" {
+			idx := tx.Bucket(lateReceipts)
+			key := []byte(id)
+			if r.Receipt != "" {
+				if err = idx.Delete(key); err != nil {
+					return err
+				}
+			} else if idx.Get(key) == nil {
+				if err = idx.Put(key, []byte{}); err != nil {
+					return err
+				}
+				tx.OnCommit(h.wakeLate)
+			}
+		}
 		r.Revision++
 		return save(tx, r)
 	})
@@ -219,6 +236,11 @@ func (h *Hub) prune(now time.Time) error {
 			}
 			if err = tx.Bucket(actions).Delete(idx[8:]); err != nil {
 				return err
+			}
+			if r.Detached && r.Direct {
+				if err = tx.Bucket(lateReceipts).Delete(idx[8:]); err != nil {
+					return err
+				}
 			}
 			if err = tx.Bucket(unsettled).Delete(indexKey(r.Target, r.DispatchID)); err != nil {
 				return err

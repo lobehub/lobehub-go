@@ -52,6 +52,7 @@ type Hub struct {
 	online               map[Target]*session
 	native               map[string]*session
 	pending              map[pendingDispatch]chan Result
+	late                 chan struct{}
 	terminals            map[string]*terminal
 	dispatches, receipts atomic.Uint64
 }
@@ -141,6 +142,8 @@ func New(cfg Config) (*Hub, error) {
 		Transport: &http.Transport{MaxConnsPerHost: 32, MaxIdleConns: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: handshakeTimeout}},
 		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]chan Result), terminals: make(map[string]*terminal)}
 	h.startRoutes()
+	h.late = make(chan struct{}, 1)
+	h.wg.Go(h.deliverLate)
 	h.wg.Go(h.reap)
 	return h, nil
 }
@@ -320,6 +323,7 @@ func (h *Hub) reap() {
 			if err := h.prune(now); err != nil {
 				slog.Warn("device journal cleanup failed")
 			}
+			h.wakeLate()
 		}
 	}
 }

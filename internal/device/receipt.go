@@ -39,6 +39,7 @@ func (h *Hub) receive(s *session, m envelope) {
 		}
 		if r.Outcome.Status == "unknown" {
 			r.Outcome = Result{Status: "completed", Result: m.Result}
+			r.Direct = !watch
 			if watch {
 				r.Outcome.Status = "pending"
 			}
@@ -67,8 +68,8 @@ func (h *Hub) resolve(key pendingDispatch, result Result) {
 // its current session no longer owns execution. The original registration,
 // never fields chosen by the device, determines the host dispatch identity.
 func (h *Hub) complete(s *session, m envelope) string {
-	_, ok := validateResult(m.Result)
-	if !ok || !validID(m.OperationID) || !validID(m.ToolCallID) {
+	watch, ok := validateResult(m.Result)
+	if !ok || watch || !validID(m.OperationID) || !validID(m.ToolCallID) {
 		return "rejected"
 	}
 	// Compare the same escaped, compact wire form retained by the journal.
@@ -114,6 +115,10 @@ func (h *Hub) complete(s *session, m envelope) string {
 	// Release any waiting call once the journal owns the evidence. The host
 	// independently deduplicates the callback against a direct response.
 	h.resolve(pendingDispatch{r.Target, r.SessionEpoch, r.DispatchID}, Result{Status: "completed", Result: m.Result})
+	return h.deliver(r, m.Result)
+}
+
+func (h *Hub) deliver(r record, body json.RawMessage) string {
 	payload, err := json.Marshal(struct {
 		Target
 		Engine      string          `json:"engine"`
@@ -122,7 +127,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 		ActionID    string          `json:"actionId"`
 		DispatchID  string          `json:"dispatchId"`
 		Result      json.RawMessage `json:"result"`
-	}{r.Target, "go-v1", r.OperationID, r.ToolCallID, r.ActionID, r.DispatchID, m.Result})
+	}{r.Target, "go-v1", r.OperationID, r.ToolCallID, r.ActionID, r.DispatchID, body})
 	if err != nil {
 		return "rejected"
 	}
@@ -149,7 +154,10 @@ func (h *Hub) complete(s *session, m envelope) string {
 		}
 	}
 	first := false
-	if h.update(s.Target, r.DispatchID, func(rec *record) error {
+	if h.update(r.Target, r.DispatchID, func(rec *record) error {
+		if rec.Digest != r.Digest || rec.SessionEpoch != r.SessionEpoch {
+			return errConflict
+		}
 		first = rec.Receipt == ""
 		if first {
 			rec.Receipt = state
