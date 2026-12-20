@@ -100,6 +100,18 @@ func (v *liveView) text(attempt, text string) {
 	v.data.Text = text
 }
 
+// Resume above frames accepted after the last local checkpoint. A process
+// crash can lose the most recent worker-side sequence. The opening ACK is
+// scoped to this publisher and epoch, never to a different execution.
+func (t *turn) resumeViews() {
+	owner, public := t.pub.ViewCursors()
+	t.view.mu.Lock()
+	defer t.view.mu.Unlock()
+	t.j.ViewSeq = max(t.j.ViewSeq, owner)
+	t.j.PublicSeq = max(t.j.PublicSeq, public)
+	t.view.data.ViewSeq, t.view.publicSeq = t.j.ViewSeq, t.j.PublicSeq
+}
+
 func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) {
 	scope := ""
 	if j.Scope == "visitor" {

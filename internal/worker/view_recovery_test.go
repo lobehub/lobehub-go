@@ -1,0 +1,89 @@
+package worker
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+)
+
+func TestRetryRetainsPublishedCursorsWithoutANewCheckpoint(t *testing.T) {
+	tr := localJournal(t)
+	if err := tr.checkpoint(running); err != nil {
+		t.Fatal(err)
+	}
+	tr.j.ViewSeq, tr.j.PublicSeq = 4, 2
+	tr.j.Retries++
+	if err := tr.store.update(tr.j, 0); err != nil {
+		t.Fatal(err)
+	}
+	cold := reopenLocal(t, tr)
+	if cold.j.ViewSeq != 4 || cold.j.PublicSeq != 2 {
+		t.Fatal("retry restored stale local cursors")
+	}
+}
+
+func TestCrashBeforeViewCheckpointAndLostTerminalAck(t *testing.T) {
+	for _, scope := range []string{"owner", "workspace", "visitor"} {
+		t.Run(scope, func(t *testing.T) {
+			_, cfg, _ := fixture(t)
+			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			s := &Service{cfg: cfg}
+			initial := job{Turn: "op", Operation: "op", User: "owner", Agent: "agent", Topic: "topic", Generation: 1, ClaimID: "claim", Epoch: 1, Revision: 1, Phase: running, Assistant: "assistant"}
+			wantOwner, wantPublic := uint64(1), uint64(0)
+			if scope != "owner" {
+				initial.Workspace = "workspace"
+				wantPublic = 1
+			}
+			if scope == "visitor" {
+				initial.Scope = "visitor"
+				initial.Viewer = "viewer"
+				wantOwner = 0
+			}
+			open := func(j *job) *turn {
+				p, err := s.open(ctx, j)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &turn{j: j, Service: s, pub: p, view: s.newView(j)}
+			}
+			// Lose all in-memory progress after the gateway received the frame.
+			first := initial
+			tr := open(&first)
+			tr.view.status(ctx, tr.pub, tr.j, "running")
+			_ = tr.pub.Close()
+			recovered := initial
+			active := open(&recovered)
+			active.resumeViews()
+			if recovered.ViewSeq != wantOwner || recovered.PublicSeq != wantPublic {
+				t.Fatal("wrong cursor after crash", recovered.ViewSeq, recovered.PublicSeq)
+			}
+			active.view.status(ctx, active.pub, active.j, "running")
+			if scope != "visitor" {
+				active.view.action(ctx, active.pub, active.j, &v1.Action{Proposal: &v1.Proposal{Call: &v1.ToolCall{Id: "call", Name: "read"}, ActionId: "action"}, Version: 1, Status: "pending"})
+			}
+			recovered.Phase = notifying
+			recovered.FinalRevision = 2
+			recovered.EventTime = 12345678
+			recovered.FinalID = "done"
+			recovered.Reason = "done"
+			baseOwner, basePublic := recovered.ViewSeq, recovered.PublicSeq
+			if err := active.notifyEnd(ctx); err != nil {
+				t.Fatal("first notification", err)
+			}
+			_ = active.pub.Close()
+			if recovered.ViewSeq != baseOwner || recovered.PublicSeq != basePublic {
+				t.Fatal("terminal send mutated durable replay base")
+			}
+			// Simulate a lost final response. Even a completed operation accepts an
+			// exact replay, but would reject any new timestamp, ID or payload.
+			retry := &turn{j: &recovered, Service: s}
+			if err := retry.notifyEnd(ctx); err != nil {
+				t.Fatal("lost terminal acknowledgement", err)
+			}
+			_ = retry.pub.Close()
+		})
+	}
+}

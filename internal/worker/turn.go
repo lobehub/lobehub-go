@@ -124,6 +124,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	if err != nil {
 		return err
 	}
+	t.resumeViews()
 	t.view.status(ctx, t.pub, j, "running")
 	if len(t.devices) > 0 && t.state.NextIntent == "actions" {
 		if err = t.sync(ctx); err != nil {
@@ -225,9 +226,12 @@ func (t *turn) restore() error {
 	} else if !local && len(r.Actions) > 0 {
 		t.state.NextIntent = "actions"
 	}
-	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
+	j.Seen, j.TraceSeq = r.LastApplied, r.TraceSeq
+	// A failed host request can follow a successful view publication. Retry
+	// scheduling saves the job without rewriting the business checkpoint.
+	j.ViewSeq = max(j.ViewSeq, t.state.ViewSeq)
 	t.restoreProjection()
-	j.PublicSeq = t.state.PublicViewSeq
+	j.PublicSeq = max(j.PublicSeq, t.state.PublicViewSeq)
 	t.contextJSON = t.state.ContextJson
 	t.actionIndex = map[string]int{}
 	for i, a := range r.Actions {
@@ -520,7 +524,11 @@ func (t *turn) boundary(ctx context.Context) error {
 
 func (t *turn) notifyEnd(ctx context.Context) error {
 	defer t.elapsed(mNotify, time.Now())
-	j := t.j
+	// The committed job holds the exact base for both final projections.
+	// On a lost ACK replay their original IDs, timestamps and bytes, even
+	// when the publisher has already accepted one or both of them.
+	terminalJob := *t.j
+	j := &terminalJob
 	if t.pub == nil {
 		pub, err := t.open(ctx, j)
 		if err != nil {
