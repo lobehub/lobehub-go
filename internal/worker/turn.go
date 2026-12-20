@@ -169,6 +169,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 }
 
 func (t *turn) restore() error {
+	defer t.elapsed(mRestore, time.Now())
 	j, in := t.j, t.input
 	plan := in.Plan
 	if plan.GetRoute().GetModel() == "" || plan.Route.Provider == "" || plan.Budget == nil || plan.Versions == nil || plan.Generation != j.Generation {
@@ -252,6 +253,7 @@ func (t *turn) recovery() (*v1.Recovery, error) {
 }
 
 func (t *turn) checkpoint(next phase) error {
+	defer t.elapsed(mCheckpoint, time.Now())
 	j := t.j
 	t.state.ViewSeq, t.state.PublicViewSeq, t.state.ContextJson = j.ViewSeq, j.PublicSeq, t.contextJSON
 	t.input.AcceptedSeq = j.Seen
@@ -286,7 +288,9 @@ func (t *turn) sync(ctx context.Context) error {
 	renewBy := time.Now().Add(renewInterval)
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	started := time.Now()
 	response, err := t.host.Sync(call, request(&v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}, t.cfg.ServiceToken))
+	t.elapsed(mSync, started)
 	if err != nil {
 		return err
 	}
@@ -443,7 +447,9 @@ func (t *turn) boundary(ctx context.Context) error {
 			return err
 		}
 		var res *connect.Response[v1.ParkResponse]
+		started := time.Now()
 		res, err = t.host.Park(ctx, request(msg, t.cfg.ServiceToken))
+		t.elapsed(mPark, started)
 		if err == nil && res.Msg.Parked {
 			j.Phase = parked
 			t.view.status(ctx, t.pub, j, "waiting")
@@ -455,7 +461,9 @@ func (t *turn) boundary(ctx context.Context) error {
 			return err
 		}
 		var res *connect.Response[v1.CommitResponse]
+		started := time.Now()
 		res, err = t.host.Commit(ctx, request(msg, t.cfg.ServiceToken))
+		t.elapsed(mCommit, started)
 		if err == nil {
 			ack := res.Msg
 			if ack.FinalEventId == "" || ack.CommittedRevision <= j.Revision {
@@ -488,6 +496,7 @@ func (t *turn) boundary(ctx context.Context) error {
 }
 
 func (t *turn) notifyEnd(ctx context.Context) error {
+	defer t.elapsed(mNotify, time.Now())
 	j := t.j
 	if t.pub == nil {
 		pub, err := t.open(ctx, j)

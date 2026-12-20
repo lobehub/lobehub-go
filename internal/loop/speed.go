@@ -29,6 +29,12 @@ func (s *Speed) Observe(now time.Time, kind string, cumulative uint64) {
 	s.lastCount = cumulative
 }
 
+// Boundaries exposes only monotonic process-local times. Zero indicates an
+// absent observation, never a zero-latency sample.
+func (s Speed) Boundaries() (first, visible, last time.Time) {
+	return s.first, s.visible, s.last
+}
+
 func (s Speed) Panel(partial bool) map[string]any {
 	if s.first.IsZero() {
 		return nil

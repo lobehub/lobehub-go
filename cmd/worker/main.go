@@ -44,7 +44,8 @@ func run() error {
 		concurrency = n
 	}
 	svc, err := worker.New(worker.Config{
-		HostURL: os.Getenv("LOOP_HOST_URL"), AdapterURL: adapter, GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"),
+		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"),
+		HostURL:      os.Getenv("LOOP_HOST_URL"), AdapterURL: adapter, GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"),
 		ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"), Concurrency: concurrency, Path: path,
 	})
 	if err != nil {

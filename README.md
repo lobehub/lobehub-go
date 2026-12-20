@@ -29,6 +29,7 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_WORKER_ADDR` | Worker | Listen address, defaults to `:8080` |
 | `LOOP_JOURNAL` | Worker | Private writable file, defaults to `data/dispatch.db` or `/journal/dispatch.db` in Docker |
 | `LOOP_CONCURRENCY` | Worker | Concurrent turns, defaults to 8 |
+| `LOOP_WORKER_METRICS_TOKEN` | Worker, monitoring | Optional dedicated read-only credential for private metrics |
 | `LOOP_GATEWAY_ADDR` | Gateway | Listen address, defaults to `:8081` |
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
@@ -88,6 +89,8 @@ For full diagnostics enable tracing and private object storage on the host.
 The worker journals step records independently of the provider requests, then
 ships them to `TraceService`. Trace gaps remain explicit. No historical trace
 is read to resume a turn. Protect both journals as sensitive application data.
+See [worker metrics and trace profiling](docs/worker.md) for a local test,
+duration boundaries and backlog behavior.
 
 ## Optional bridge routes
 
@@ -111,6 +114,8 @@ The optional `/internal/v1/admin` routes expose stats, metrics, operation and
 device lists, events and short-lived operation tickets. Stopping an operation
 uses the host's durable command endpoint. Dropping a socket only disconnects
 that session.
+See [gateway deployment and routing](docs/gateway.md) for peer negotiation,
+authorization, relay draining and connection limits.
 
 ## Verify
 

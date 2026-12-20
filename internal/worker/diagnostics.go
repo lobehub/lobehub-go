@@ -23,6 +23,7 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	if req.Plan.TracePolicy != "full" || t.input.Plan.TracePolicy != "full" {
 		return
 	}
+	defer t.elapsed(mCapture, time.Now())
 	step := &v1.TraceStep{RunNo: run.RunNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
 	loop := map[string]any{"requestKey": run.RequestKey, "digest": run.Digest, "provider": run.Provider, "model": run.Model, "finishReason": run.FinishReason, "errorClass": run.ErrorClass, "route": req.Plan.Route.RouteRef}
 	fields := map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": run.Model, "provider": run.Provider}},
@@ -186,6 +187,7 @@ func (t *turn) traceTool(a *v1.Action, m *v1.ModelMessage) {
 	if t.input.Plan.TracePolicy != "full" {
 		return
 	}
+	defer t.elapsed(mCapture, time.Now())
 	p := a.Proposal
 	start, end := a.Receipt.GetStartedAtMs(), a.Receipt.GetFinishedAtMs()
 	if start <= 0 {
@@ -225,6 +227,7 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 		j.TraceIncomplete = true
 		return
 	}
+	t.metrics.capturedBytes.Add(uint64(len(raw) + 1))
 	j.traceRecords = append(j.traceRecords, traceRecord{step.Seq, append([]byte{1}, raw...)})
 }
 

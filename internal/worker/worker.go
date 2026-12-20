@@ -21,6 +21,7 @@ import (
 type Config struct {
 	HostURL, AdapterURL, GatewayURL string
 	ServiceToken, GatewayToken      string
+	MetricsToken                    string
 	Path                            string
 	Concurrency                     int
 	QueueLimit                      int
@@ -28,6 +29,7 @@ type Config struct {
 }
 
 type Service struct {
+	metrics      workerMetrics
 	streamStops  sync.Map // active single-model stop event -> context.CancelCauseFunc
 	tracePick    sync.Mutex
 	traceSending sync.Map // one in-flight batch per operation
@@ -58,6 +60,9 @@ func New(cfg Config) (*Service, error) {
 	if len(cfg.ServiceToken) < 32 || len(cfg.GatewayToken) < 32 || cfg.ServiceToken == cfg.GatewayToken ||
 		strings.TrimSpace(cfg.ServiceToken) != cfg.ServiceToken || strings.TrimSpace(cfg.GatewayToken) != cfg.GatewayToken {
 		return nil, errors.New("distinct service and gateway tokens of at least 32 bytes required")
+	}
+	if token := cfg.MetricsToken; token != "" && (len(token) < 32 || strings.TrimSpace(token) != token || token == cfg.ServiceToken || token == cfg.GatewayToken) {
+		return nil, errors.New("metrics requires a separate read-only token of at least 32 bytes")
 	}
 	if cfg.Concurrency == 0 {
 		cfg.Concurrency = 8
@@ -95,6 +100,9 @@ func New(cfg Config) (*Service, error) {
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	if s.cfg.MetricsToken != "" {
+		mux.HandleFunc("GET /internal/v1/metrics", s.serveMetrics)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if !s.ready.Load() {
@@ -154,8 +162,11 @@ func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) 
 	default:
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid wake kind"))
 	}
+	start := time.Now()
 	highest, err := s.store.enqueueTarget(r)
+	s.elapsed(mWake, start)
 	if err != nil {
+		s.metrics.rejected.Add(1)
 		switch {
 		case errors.Is(err, errFull):
 			return nil, connect.NewError(connect.CodeResourceExhausted, err)
@@ -201,6 +212,7 @@ func (s *Service) run(ctx context.Context) {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
+				s.observe(mQueue, time.Since(time.Unix(0, j.Due)))
 				defer func() { s.active.Add(-1); finished <- key }()
 				deadline, cancel := context.WithTimeout(ctx, s.cfg.TurnTimeout)
 				defer cancel()
@@ -220,6 +232,7 @@ func (s *Service) run(ctx context.Context) {
 				// No prompt, credentials, provider payload, or untrusted RPC error text.
 				slog.Warn("turn pending", "turn", j.Turn, "phase", j.Phase, "retry", j.Retries, "code", connect.CodeOf(err).String())
 				j.Retries++
+				s.metrics.retries.Add(1)
 				delay := time.Second << min(j.Retries-1, 6)
 				if err = s.store.update(j, delay); err != nil {
 					slog.Error("cannot save pending turn", "turn", j.Turn)

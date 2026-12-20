@@ -23,6 +23,7 @@ type traceDelivery struct {
 	failures, retryWidth byte
 	batch                *v1.TraceBatch
 	seal                 *v1.TraceSeal
+	sealState            string
 	invalid              bool
 }
 
@@ -108,6 +109,8 @@ func (d *traceDelivery) send(ctx context.Context, s *Service) error {
 		}
 	} else if ack.State != "incomplete" && (d.seal.Incomplete || ack.State != "pending" && (ack.State != "ready" || ack.CoveredSeq != d.seal.ExpectedSeq)) {
 		return errors.New("unconfirmed diagnostic seal")
+	} else {
+		d.sealState = ack.State
 	}
 	return nil
 }
@@ -240,6 +243,31 @@ func (s *Service) shipOne(ctx context.Context) bool {
 	if len(d.keys) == 0 {
 		return false
 	}
+	start := time.Now()
 	result := d.send(ctx, s)
-	return s.store.db.Update(func(tx *bolt.Tx) error { return d.finish(tx, result) }) == nil
+	if d.batch != nil {
+		s.elapsed(mAppend, start)
+	} else if d.seal != nil {
+		s.elapsed(mSeal, start)
+	}
+	if result != nil {
+		s.metrics.uploadErrors.Add(1)
+	}
+	start = time.Now()
+	persisted := s.store.db.Update(func(tx *bolt.Tx) error { return d.finish(tx, result) }) == nil
+	s.elapsed(mConfirm, start)
+	if persisted && result == nil {
+		if d.batch != nil {
+			s.metrics.acknowledgedSteps.Add(uint64(len(d.batch.Steps)))
+		}
+		switch d.sealState {
+		case "ready":
+			s.metrics.sealReady.Add(1)
+		case "pending":
+			s.metrics.sealPending.Add(1)
+		case "incomplete":
+			s.metrics.sealIncomplete.Add(1)
+		}
+	}
+	return persisted
 }

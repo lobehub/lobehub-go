@@ -315,6 +315,7 @@ type actionResult struct {
 // Only the owner handles grants, commands, durable state, receipts and
 // progress. Executors receive immutable inputs and never write turn state.
 func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
+	defer t.elapsed(mTool, time.Now())
 	j := t.j
 	work, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup

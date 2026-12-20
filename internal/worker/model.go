@@ -49,6 +49,7 @@ func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run
 }
 
 func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled, error) {
+	defer t.elapsed(mCompile, time.Now())
 	pins := map[string]bool{}
 	var pending uint32
 	for _, a := range t.input.Recovery.Actions {
@@ -87,6 +88,7 @@ func (t *turn) model(ctx context.Context) error {
 			}
 			return t.checkpoint(running)
 		}
+		preparing := time.Now()
 		t.compiled = out
 		route := out.Plan.Route
 		d.DispatchSeq++
@@ -104,8 +106,21 @@ func (t *turn) model(ctx context.Context) error {
 			_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": run.StartedAtMs}}, run.StartedAtMs))
 		}
 		t.speed = loop.Speed{Start: time.Now()}
+		t.observe(mDispatch, t.speed.Start.Sub(preparing))
 		evidence := t.streamAttempt(ctx, req, run)
-		run.FinishedAtMs = max(run.StartedAtMs, time.Now().UnixMilli())
+		ended := time.Now()
+		run.FinishedAtMs = max(run.StartedAtMs, ended.UnixMilli())
+		t.observe(mModelTotal, ended.Sub(t.speed.Start))
+		first, visible, last := t.speed.Boundaries()
+		if !first.IsZero() {
+			t.observe(mFirstToken, first.Sub(t.speed.Start))
+		}
+		if !visible.IsZero() {
+			t.observe(mFirstVisible, visible.Sub(t.speed.Start))
+		}
+		if !last.IsZero() {
+			t.observe(mModelTail, ended.Sub(last))
+		}
 		d.UsedTokens = loop.Add(d.UsedTokens, loop.Counted(run.Usage))
 		disposition := evidence.GetDisposition()
 		if disposition == "" {
@@ -129,6 +144,7 @@ func (t *turn) model(ctx context.Context) error {
 			return t.checkpoint(running)
 		}
 		// Keep the original inputs ahead of steers accepted while streaming.
+		t.metrics.modelRetries.Add(1)
 		// Recovery at this fence is conservative: never synthesize a replay.
 		d.Pending = append(run.Inputs, d.Pending...)
 		if err = t.checkpoint(dispatched); err != nil {
