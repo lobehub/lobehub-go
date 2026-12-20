@@ -44,6 +44,14 @@ The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `
 
 A synchronous tool reply normally returns to the waiting Worker. If cancellation, timeout or disconnection takes that Worker away, the journal owner forwards an actual late reply to the same authenticated receipt endpoint. The journal keeps a retry index until final acknowledgement, definitive rejection or registration expiry. A restart retries outstanding receipts, and a running replica sweeps them every 15 seconds. In hybrid mode the original Device DO owns the index and uses its alarm to retry after 30 seconds. Neither path resends a tool call. A progress marker, cancellation or timeout alone leaves the outcome unconfirmed. The host deduplicates under the original dispatch ID and retains late evidence for a stopped turn without waking it again.
 
+### Interactive PTY from a chat
+
+The client advertises `terminalRpc: true` on the authenticated device socket and selects one of `cli`, `cli-dev`, `desktop` or `desktop-dev` in the channel query. The directory exposes that channel as `loopPtyV1` only when the device and gateway both support these operations. `loopDirectoryV1: true` separately indicates support for enforcing the authorized working directory. Neither field confers permission. Missing capabilities keep the affected controls unavailable. There is no fallback to the legacy device endpoint.
+
+Each terminal operation passes through the host's authenticated device router and current grant checks. The host sends one POST to `/loop/v1/terminal-rpc` at the configured Device Gateway, over HTTPS outside loopback. A dedicated HS256 audience `urn:lobehub:loop:terminal-rpc` uses the existing `LOOP_GATEWAY_JWT_SECRET`. The ticket lasts at most 30 seconds and binds a unique `jti`, actor, device, workspace and the lowercase SHA-256 digest of the exact request bytes in `bodyDigest`. When the actor and enrolling user differ, the host includes `deviceOwnerId` and the current `deviceGrantRevision`. An exec ticket cannot invoke these methods.
+
+Only `createTerminalSession`, `writeTerminal`, `readTerminal`, `resizeTerminal` and `closeTerminal` reach the enrolled device. The gateway consumes the nonce before sending, binds an opaque PTY ID to the current connection, actor and grant revision, and admits at most one mutation at a time per PTY. The device owns shell state and output. Read from the last confirmed cursor. A lost create or write response leaves its effect unknown. Do not automatically repeat that command. The device client controls shell lifetime after a disconnect and a replacement socket cannot use the old handle.
+
 ### Hybrid transport
 
 Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. A Device bridge and local device journal cannot be enabled together.
@@ -108,6 +116,8 @@ The admin bearer enables `/internal/v1/admin/stats`, `metrics`, `operations`, pe
 Bridge totals use the `loop_gateway_bridge_` prefix. The corresponding `loop_gateway_peer_` metrics have a single `role` label for each configured edge. Frame and window capacity are sums of negotiated limits on live sockets. The byte counters include serialized application envelopes only. The frame counters exclude handshake and control frames. `acknowledged_total` counts successful logical calls. `rejected_total` counts local backpressure and `declined_total` counts unsupported operations or explicit peer rejections. Idle milliseconds accumulate when a socket is reused, closed or expires.
 
 Edge sessions cannot be enumerated by the Go proxy. For a known operation, DC first resolves the owner at the host. Go asks the agent authority via the scoped `observe` bridge request and returns a five-minute observer ticket for that operation only. Set the browser gateway to the edge ingress in this configuration. The edge uses the browser verification key and the distinct `urn:lobehub:loop:gateway:observer` audience. It checks ownership again at connection and subscription, excludes visitor sessions and never joins the user's hub. Keep the DC admin token solely on the Go side.
+
+To exercise PTY creation and capability discovery through the same host protocol on standalone and edge deployments, set `LOOP_GATEWAY_FIXTURES` as above and run `go test -race -count=1 -run TestDirectoryAndTerminalTransports ./internal/gateway`. The local fixture signs synthetic requests and uses a scripted device. It does not start a shell.
 
 ### Local results
 

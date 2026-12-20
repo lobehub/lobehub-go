@@ -84,7 +84,7 @@ func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Re
 // The model's arguments remain the immutable approval subject. Only a
 // successful claim supplies the private, directory-bound wire arguments.
 // Never copy them to proposals, traces, view updates or the journal.
-func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimResponse, directoryAware bool) (json.RawMessage, bool) {
+func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimResponse, directoryAware bool, capabilities json.RawMessage) (json.RawMessage, bool) {
 	if def.Namespace != "lobe-local-system" || isDeviceMCP(def) {
 		return json.RawMessage(call.ArgumentsJson), grant.DeviceArgumentsJson == nil
 	}
@@ -96,6 +96,17 @@ func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimR
 	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
 		return nil, false
 	}
+	if grant, ok := fields["__loopDirectory"]; ok {
+		// Presence is advisory. A reconnect between projection and claim can
+		// replace the device with a client lacking physical-path enforcement.
+		var bounds struct{ Root, Path string }
+		var caps struct {
+			Directory bool `json:"loopDirectoryV1"`
+		}
+		if json.Unmarshal(grant, &bounds) != nil || bounds.Root == "" || bounds.Path == "" || json.Unmarshal(capabilities, &caps) != nil || !caps.Directory {
+			return nil, false
+		}
+	}
 	return args, true
 }
 
@@ -106,7 +117,7 @@ func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, 
 	}
 	client := t.deviceClient()
 	req.CapabilitiesHash, req.ToolName, req.Identifier = info.CapabilitiesHash, def.ApiName, def.Namespace
-	args, ok := boundDeviceArgs(def, p.Call, claim, directoryAware)
+	args, ok := boundDeviceArgs(def, p.Call, claim, directoryAware, info.Capabilities)
 	if !ok {
 		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"The authorized device context is unavailable."}`)})
 	}
