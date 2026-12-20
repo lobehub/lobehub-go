@@ -232,12 +232,15 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	if in.Portable {
 		route.Capabilities = []string{"text"}
 	}
-	FilterBuiltinTools(plan)
+	omittedToolMaterial := FilterBuiltinTools(plan)
 	system := System(plan)
 	if len(in.Plan.Materials) == 0 {
 		system = in.System
 	}
 	out := &Compiled{Plan: plan, System: system, PrivateFrom: in.PrivateFrom}
+	if omittedToolMaterial {
+		out.Changes = append(out.Changes, Change{Source: "builtin-tools", Kind: "omitted", Reason: "tools_unavailable"})
+	}
 	if in.FullTools {
 		out.Changes = append(out.Changes, Change{Source: ToolAnchorFeature, Kind: "converted", Reason: "unsupported_tool_delta"})
 	}
