@@ -642,6 +642,7 @@ type CapabilitiesResponse struct {
 	Supported     []string               `protobuf:"bytes,2,rep,name=supported,proto3" json:"supported,omitempty"`
 	Missing       []string               `protobuf:"bytes,3,rep,name=missing,proto3" json:"missing,omitempty"`
 	Version       uint64                 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
+	Gateway       *GatewayRoute          `protobuf:"bytes,5,opt,name=gateway,proto3" json:"gateway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -702,6 +703,13 @@ func (x *CapabilitiesResponse) GetVersion() uint64 {
 		return x.Version
 	}
 	return 0
+}
+
+func (x *CapabilitiesResponse) GetGateway() *GatewayRoute {
+	if x != nil {
+		return x.Gateway
+	}
+	return nil
 }
 
 type SnapshotRequest struct {
@@ -1010,12 +1018,13 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\faccepted_seq\x18\x02 \x01(\x04R\vacceptedSeq\"M\n" +
 	"\x13CapabilitiesRequest\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x1a\n" +
-	"\brequired\x18\x02 \x03(\tR\brequired\"\x84\x01\n" +
+	"\brequired\x18\x02 \x03(\tR\brequired\"\xbd\x01\n" +
 	"\x14CapabilitiesResponse\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x1c\n" +
 	"\tsupported\x18\x02 \x03(\tR\tsupported\x12\x18\n" +
 	"\amissing\x18\x03 \x03(\tR\amissing\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\x04R\aversion\"\xf8\x01\n" +
+	"\aversion\x18\x04 \x01(\x04R\aversion\x127\n" +
+	"\agateway\x18\x05 \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\"\xf8\x01\n" +
 	"\x0fSnapshotRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x14\n" +
@@ -1079,6 +1088,7 @@ var file_lobehub_loop_v1_control_proto_goTypes = []any{
 	(*Action)(nil),               // 10: lobehub.loop.v1.Action
 	(*Versions)(nil),             // 11: lobehub.loop.v1.Versions
 	(*Plan)(nil),                 // 12: lobehub.loop.v1.Plan
+	(*GatewayRoute)(nil),         // 13: lobehub.loop.v1.GatewayRoute
 }
 var file_lobehub_loop_v1_control_proto_depIdxs = []int32{
 	10, // 0: lobehub.loop.v1.Command.action:type_name -> lobehub.loop.v1.Action
@@ -1088,16 +1098,17 @@ var file_lobehub_loop_v1_control_proto_depIdxs = []int32{
 	10, // 4: lobehub.loop.v1.Recovery.actions:type_name -> lobehub.loop.v1.Action
 	0,  // 5: lobehub.loop.v1.Recovery.commands:type_name -> lobehub.loop.v1.Command
 	3,  // 6: lobehub.loop.v1.ParkRequest.recovery:type_name -> lobehub.loop.v1.Recovery
-	10, // 7: lobehub.loop.v1.SnapshotResponse.actions:type_name -> lobehub.loop.v1.Action
-	8,  // 8: lobehub.loop.v1.ViewService.GetSnapshot:input_type -> lobehub.loop.v1.SnapshotRequest
-	6,  // 9: lobehub.loop.v1.ViewService.Capabilities:input_type -> lobehub.loop.v1.CapabilitiesRequest
-	9,  // 10: lobehub.loop.v1.ViewService.GetSnapshot:output_type -> lobehub.loop.v1.SnapshotResponse
-	7,  // 11: lobehub.loop.v1.ViewService.Capabilities:output_type -> lobehub.loop.v1.CapabilitiesResponse
-	10, // [10:12] is the sub-list for method output_type
-	8,  // [8:10] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	13, // 7: lobehub.loop.v1.CapabilitiesResponse.gateway:type_name -> lobehub.loop.v1.GatewayRoute
+	10, // 8: lobehub.loop.v1.SnapshotResponse.actions:type_name -> lobehub.loop.v1.Action
+	8,  // 9: lobehub.loop.v1.ViewService.GetSnapshot:input_type -> lobehub.loop.v1.SnapshotRequest
+	6,  // 10: lobehub.loop.v1.ViewService.Capabilities:input_type -> lobehub.loop.v1.CapabilitiesRequest
+	9,  // 11: lobehub.loop.v1.ViewService.GetSnapshot:output_type -> lobehub.loop.v1.SnapshotResponse
+	7,  // 12: lobehub.loop.v1.ViewService.Capabilities:output_type -> lobehub.loop.v1.CapabilitiesResponse
+	11, // [11:13] is the sub-list for method output_type
+	9,  // [9:11] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_control_proto_init() }
