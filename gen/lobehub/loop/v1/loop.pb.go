@@ -260,6 +260,9 @@ type AcquireRequest struct {
 	// Worker wall time at the start of this claim. Do not subtract it from
 	// a browser monotonic timestamp or use it as a lease deadline.
 	WorkerStartedAtMs *int64 `protobuf:"varint,6,opt,name=worker_started_at_ms,json=workerStartedAtMs,proto3,oneof" json:"worker_started_at_ms,omitempty"`
+	// Opt in to fenced cross-worker recovery for this deployment only.
+	// Empty for standalone local journals. Never a URL or credential.
+	CheckpointStoreId string `protobuf:"bytes,7,opt,name=checkpoint_store_id,json=checkpointStoreId,proto3" json:"checkpoint_store_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -334,6 +337,13 @@ func (x *AcquireRequest) GetWorkerStartedAtMs() int64 {
 		return *x.WorkerStartedAtMs
 	}
 	return 0
+}
+
+func (x *AcquireRequest) GetCheckpointStoreId() string {
+	if x != nil {
+		return x.CheckpointStoreId
+	}
+	return ""
 }
 
 type ModelMessage struct {
@@ -504,8 +514,10 @@ type AcquireResponse struct {
 	// Immutable source of an approval-created successor. Send with history_rev
 	// only as an owner hint. A viewer must still re-read the authorized state.
 	OriginActionId *string `protobuf:"bytes,21,opt,name=origin_action_id,json=originActionId,proto3,oneof" json:"origin_action_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Only the accepted host owner can import a predecessor's checkpoint.
+	LeaseTransfer *LeaseTransfer `protobuf:"bytes,22,opt,name=lease_transfer,json=leaseTransfer,proto3" json:"lease_transfer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AcquireResponse) Reset() {
@@ -683,6 +695,13 @@ func (x *AcquireResponse) GetOriginActionId() string {
 		return *x.OriginActionId
 	}
 	return ""
+}
+
+func (x *AcquireResponse) GetLeaseTransfer() *LeaseTransfer {
+	if x != nil {
+		return x.LeaseTransfer
+	}
+	return nil
 }
 
 type StreamModelRequest struct {
@@ -1904,7 +1923,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x0efinal_event_id\x18\a \x01(\tR\ffinalEventId\x12#\n" +
 	"\rroute_version\x18\b \x01(\x04R\frouteVersion\"1\n" +
 	"\fWakeResponse\x12!\n" +
-	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\xf4\x01\n" +
+	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\"\xa4\x02\n" +
 	"\x0eAcquireRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x19\n" +
 	"\bclaim_id\x18\x02 \x01(\tR\aclaimId\x12\x1b\n" +
@@ -1913,7 +1932,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"generation\x18\x04 \x01(\x04R\n" +
 	"generation\x12\"\n" +
 	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\x124\n" +
-	"\x14worker_started_at_ms\x18\x06 \x01(\x03H\x00R\x11workerStartedAtMs\x88\x01\x01B\x17\n" +
+	"\x14worker_started_at_ms\x18\x06 \x01(\x03H\x00R\x11workerStartedAtMs\x88\x01\x01\x12.\n" +
+	"\x13checkpoint_store_id\x18\a \x01(\tR\x11checkpointStoreIdB\x17\n" +
 	"\x15_worker_started_at_ms\"\x99\x03\n" +
 	"\fModelMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
@@ -1931,7 +1951,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	" \x01(\tR\tsignature\x12\x1a\n" +
 	"\bprovider\x18\v \x01(\tR\bprovider\x12\x1b\n" +
 	"\troute_ref\x18\f \x01(\tR\brouteRef\x12\x18\n" +
-	"\aversion\x18\r \x01(\tR\aversion\"\xb4\x06\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"\xfb\x06\n" +
 	"\x0fAcquireResponse\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
@@ -1957,7 +1977,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x0eviewer_user_id\x18\x13 \x01(\tH\x01R\fviewerUserId\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"view_scope\x18\x14 \x01(\tR\tviewScope\x12-\n" +
-	"\x10origin_action_id\x18\x15 \x01(\tH\x02R\x0eoriginActionId\x88\x01\x01B\x0f\n" +
+	"\x10origin_action_id\x18\x15 \x01(\tH\x02R\x0eoriginActionId\x88\x01\x01\x12E\n" +
+	"\x0elease_transfer\x18\x16 \x01(\v2\x1e.lobehub.loop.v1.LeaseTransferR\rleaseTransferB\x0f\n" +
 	"\r_workspace_idB\x11\n" +
 	"\x0f_viewer_user_idB\x13\n" +
 	"\x11_origin_action_id\"\xb6\x04\n" +
@@ -2157,16 +2178,17 @@ var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*ToolCall)(nil),            // 17: lobehub.loop.v1.ToolCall
 	(*Material)(nil),            // 18: lobehub.loop.v1.Material
 	(*Recovery)(nil),            // 19: lobehub.loop.v1.Recovery
-	(*ProjectionCursor)(nil),    // 20: lobehub.loop.v1.ProjectionCursor
-	(*RequestEvidence)(nil),     // 21: lobehub.loop.v1.RequestEvidence
-	(*Action)(nil),              // 22: lobehub.loop.v1.Action
-	(*SyncRequest)(nil),         // 23: lobehub.loop.v1.SyncRequest
-	(*ParkRequest)(nil),         // 24: lobehub.loop.v1.ParkRequest
-	(*InvokeToolRequest)(nil),   // 25: lobehub.loop.v1.InvokeToolRequest
-	(*SyncResponse)(nil),        // 26: lobehub.loop.v1.SyncResponse
-	(*ParkResponse)(nil),        // 27: lobehub.loop.v1.ParkResponse
-	(*InvokeToolResponse)(nil),  // 28: lobehub.loop.v1.InvokeToolResponse
-	(*ContextEstimate)(nil),     // 29: lobehub.loop.v1.ContextEstimate
+	(*LeaseTransfer)(nil),       // 20: lobehub.loop.v1.LeaseTransfer
+	(*ProjectionCursor)(nil),    // 21: lobehub.loop.v1.ProjectionCursor
+	(*RequestEvidence)(nil),     // 22: lobehub.loop.v1.RequestEvidence
+	(*Action)(nil),              // 23: lobehub.loop.v1.Action
+	(*SyncRequest)(nil),         // 24: lobehub.loop.v1.SyncRequest
+	(*ParkRequest)(nil),         // 25: lobehub.loop.v1.ParkRequest
+	(*InvokeToolRequest)(nil),   // 26: lobehub.loop.v1.InvokeToolRequest
+	(*SyncResponse)(nil),        // 27: lobehub.loop.v1.SyncResponse
+	(*ParkResponse)(nil),        // 28: lobehub.loop.v1.ParkResponse
+	(*InvokeToolResponse)(nil),  // 29: lobehub.loop.v1.InvokeToolResponse
+	(*ContextEstimate)(nil),     // 30: lobehub.loop.v1.ContextEstimate
 }
 var file_lobehub_loop_v1_loop_proto_depIdxs = []int32{
 	16, // 0: lobehub.loop.v1.PreviewRequest.plan:type_name -> lobehub.loop.v1.Plan
@@ -2176,44 +2198,45 @@ var file_lobehub_loop_v1_loop_proto_depIdxs = []int32{
 	4,  // 4: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
 	16, // 5: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
 	19, // 6: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
-	4,  // 7: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	16, // 8: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
-	20, // 9: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
-	7,  // 10: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
-	17, // 11: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
-	21, // 12: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
-	7,  // 13: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
-	13, // 14: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
-	22, // 15: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
-	9,  // 16: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
-	4,  // 17: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
-	7,  // 18: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
-	4,  // 19: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
-	13, // 20: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
-	4,  // 21: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
-	20, // 22: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
-	14, // 23: lobehub.loop.v1.RecoveryDelta.device_bindings:type_name -> lobehub.loop.v1.DeviceBinding
-	1,  // 24: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
-	3,  // 25: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
-	23, // 26: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
-	24, // 27: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
-	10, // 28: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
-	25, // 29: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
-	6,  // 30: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
-	0,  // 31: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
-	2,  // 32: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
-	5,  // 33: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
-	26, // 34: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
-	27, // 35: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
-	11, // 36: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
-	28, // 37: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
-	8,  // 38: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
-	29, // 39: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
-	32, // [32:40] is the sub-list for method output_type
-	24, // [24:32] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	20, // 7: lobehub.loop.v1.AcquireResponse.lease_transfer:type_name -> lobehub.loop.v1.LeaseTransfer
+	4,  // 8: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
+	16, // 9: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
+	21, // 10: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	7,  // 11: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
+	17, // 12: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	22, // 13: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
+	7,  // 14: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
+	13, // 15: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
+	23, // 16: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
+	9,  // 17: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
+	4,  // 18: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
+	7,  // 19: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
+	4,  // 20: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
+	13, // 21: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
+	4,  // 22: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
+	21, // 23: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	14, // 24: lobehub.loop.v1.RecoveryDelta.device_bindings:type_name -> lobehub.loop.v1.DeviceBinding
+	1,  // 25: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
+	3,  // 26: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
+	24, // 27: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
+	25, // 28: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
+	10, // 29: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
+	26, // 30: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
+	6,  // 31: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
+	0,  // 32: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
+	2,  // 33: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
+	5,  // 34: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
+	27, // 35: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
+	28, // 36: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
+	11, // 37: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
+	29, // 38: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
+	8,  // 39: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
+	30, // 40: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
+	33, // [33:41] is the sub-list for method output_type
+	25, // [25:33] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_loop_proto_init() }
