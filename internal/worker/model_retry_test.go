@@ -5,6 +5,7 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 	"google.golang.org/protobuf/proto"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,47 @@ func TestStopDuringRateLimit(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.input) != 1 || h.submitted[0].GetResult().FinishReason != "stopped" || time.Since(start) > 900*time.Millisecond {
 		t.Fatal("did not interrupt backoff", len(h.input), time.Since(start))
+	}
+}
+
+// A user can switch routes after a known rejection but before the retry's
+// Sync. The old route's fallback cannot be applied to the new grant.
+func TestRetryDowngradeDoesNotFollowSwitch(t *testing.T) {
+	for _, reason := range []string{"unsupported_feature", "unsupported_tool_delta"} {
+		t.Run(reason, func(t *testing.T) {
+			h, _, wake := newPlanHost(t, "retry-and-switch")
+			h.plan.Features = append(h.plan.Features, compiler.ToolAnchorFeature, "switch.v1")
+			h.plan.Materials = []*v1.Material{{Kind: "instruction", Id: "rule", Origin: "builtin-tools", Text: "old guidance"}}
+			h.provider = func(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+				if i == 1 {
+					h.mu.Lock()
+					p := h.plan
+					p.Versions.Route++
+					p.Versions.Authorization++
+					p.Versions.Tools++
+					p.Versions.Instructions++
+					p.Route.Provider, p.Route.Model, p.Route.RouteRef = "other", "new-model", "second"
+					p.Tools = []*v1.ToolDefinition{matrixTool("read", 9)}
+					p.Materials[0].Text = "new guidance"
+					h.commands = append(h.commands, &v1.Command{Seq: 2, CommandId: "switch", Kind: "switch", Provider: p.Route.Provider, Model: p.Route.Model})
+					h.mu.Unlock()
+				}
+				return rejection(q, reason, "rejected")
+			}
+			wake(1)
+			await(t, h.done)
+			await(t, h.sealed)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if len(h.input) != 2 || h.invoked != 0 || h.submitted[0].GetResult().FinishReason != "error" {
+				t.Fatal("switch reset the per-run retry ceiling", len(h.input))
+			}
+			q := h.input[1]
+			if q.Plan.Route.RouteRef != "second" || len(q.Plan.Tools) != 1 || q.Plan.Tools[0].Name != "read" ||
+				!slices.Contains(q.Plan.Features, compiler.ToolAnchorFeature) || q.SystemRole != "new guidance" ||
+				q.BaseDigest != "" || strings.Contains(q.String(), "old guidance") {
+				t.Fatal("obsolete downgrade or instructions carried over to an independently authorized route")
+			}
+		})
 	}
 }

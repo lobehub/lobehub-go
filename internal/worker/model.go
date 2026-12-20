@@ -66,7 +66,7 @@ func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run
 	t.view.emit(ctx, t.pub, t.j, "context.updated", req.AttemptId, t.j.ViewSeq+1, panel)
 }
 
-func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.ReportedLimit) (*compiler.Compiled, error) {
+func (t *turn) compile(in compiler.Input) (*compiler.Compiled, error) {
 	defer t.elapsed(mCompile, time.Now())
 	pins := map[string]bool{}
 	var pending uint32
@@ -77,16 +77,11 @@ func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.
 			pending++
 		}
 	}
-	repair := policy.Repairs
-	if previous == 0 {
-		repair = 0
-	}
-	out, err := t.engine.Compile(compiler.Input{
-		Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source,
-		Actions: t.input.Recovery.Actions,
-		Pinned:  pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler,
-		Repair: repair, Previous: previous, Reported: reported, FullTools: policy.FullTools,
-	})
+	// Fill a local copy at dispatch so no history or grants survive Sync.
+	in.Plan, in.System, in.History, in.Anchor = t.input.Plan, t.input.SystemRole, t.history(), t.j.Source
+	in.Actions, in.Pinned = t.input.Recovery.Actions, pins
+	in.PrivateFrom, in.Prefix, in.OmitSampler = t.privateFrom, t.prefix, t.omitSampler
+	out, err := t.engine.Compile(in)
 	if err == nil {
 		t.privateFrom = out.PrivateFrom
 		out.Estimate.PendingActions = pending
@@ -99,14 +94,15 @@ func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.
 // before I/O and appears separately in the diagnostic log and cost ledger.
 func (t *turn) model(ctx context.Context) error {
 	j, d := t.j, t.state
+	// Retry ceilings apply across the whole run. Fallbacks and provider
+	// limits are valid only on the plan that rejected the request.
 	var policy loop.Policy
-	var previous uint64
-	var reported *compiler.ReportedLimit
+	var retry compiler.Input
 	no := uint32(len(d.Runs) + 1)
 	t.actionChange = false
 	for {
 		authorized := t.input.Plan
-		out, err := t.compile(&policy, previous, reported)
+		out, err := t.compile(retry)
 		if err != nil {
 			switch {
 			case errors.Is(err, compiler.ErrBudget):
@@ -175,11 +171,11 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		var blocked map[string]any
 		if disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
-			reported = reportedLimit(evidence, route)
+			retry.Reported = reportedLimit(evidence, route)
 			if !decision.Retry && d.NextIntent != "stopped" {
 				blocked = map[string]any{"source": "provider", "repairs": policy.Repairs}
-				if bound, ok := reported.InputBound(route); ok {
-					blocked["input"], blocked["limit"] = reported.Input, bound
+				if bound, ok := retry.Reported.InputBound(route); ok {
+					blocked["input"], blocked["limit"] = retry.Reported.Input, bound
 				}
 			}
 		}
@@ -219,7 +215,7 @@ func (t *turn) model(ctx context.Context) error {
 			d.Runs = append(d.Runs, run)
 			// A Sync can update the plan while this request is streaming.
 			// This response was absent from history at that earlier fence.
-			if policy.Portable || replaced {
+			if retry.Portable || replaced {
 				t.privateFrom = len(t.history())
 				t.prefix, t.prefixDigest = nil, ""
 			}
@@ -255,11 +251,17 @@ func (t *turn) model(ctx context.Context) error {
 			return t.checkpoint(running)
 		}
 		if !proto.Equal(authorized.Route, t.input.Plan.Route) || !proto.Equal(authorized.Versions, t.input.Plan.Versions) {
-			reported = nil
-			previous = 0
-		} else if run.ErrorClass == "context_length_exceeded" {
+			retry = compiler.Input{}
+			continue
+		}
+		switch run.ErrorClass {
+		case "context_length_exceeded":
 			// A later transport retry must not repeat the previous shrink.
-			previous = out.Estimate.Input
+			retry.Previous, retry.Repair = out.Estimate.Input, policy.Repairs
+		case "unsupported_feature":
+			retry.Portable = true
+		case "unsupported_tool_delta":
+			retry.FullTools = true
 		}
 	}
 }

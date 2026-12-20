@@ -6,7 +6,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"github.com/lobehub/lobehub-go/internal/loop"
+	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
 func TestChangedPolicyDropsPriorPrivateContinuation(t *testing.T) {
@@ -81,7 +81,7 @@ func TestCheckpointDoesNotRevivePrivateStateOnNewOwner(t *testing.T) {
 	if err := tr.restore(); err != nil {
 		t.Fatal(err)
 	}
-	out, err := tr.compile(&loop.Policy{}, 0, nil)
+	out, err := tr.compile(compiler.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
