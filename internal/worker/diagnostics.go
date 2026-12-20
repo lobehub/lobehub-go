@@ -34,7 +34,10 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 		fields["toolsetBaseline"] = req.Plan.Tools
 	}
 	if e != nil {
-		loop["upstreamId"], loop["protocol"], loop["disposition"], loop["dispatchedAt"], loop["encodedBytes"] = e.UpstreamId, e.Protocol, e.Disposition, e.DispatchedAtMs, e.EncodedBytes
+		loop["upstreamId"], loop["protocol"], loop["disposition"], loop["encodedBytes"] = e.UpstreamId, e.Protocol, e.Disposition, e.EncodedBytes
+		if e.DispatchedAtMs > 0 {
+			loop["dispatchedAt"] = e.DispatchedAtMs
+		}
 		if json.Valid([]byte(e.MappingJson)) {
 			loop["mapping"] = json.RawMessage(e.MappingJson)
 		}

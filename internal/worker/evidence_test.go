@@ -26,6 +26,7 @@ func TestEvidenceSuffixes(t *testing.T) {
 		suffix := fmt.Sprintf(`{"role":"assistant","content":"value-%d"}`, i)
 		e := &v1.RequestEvidence{Digest: digest, Disposition: "sent"}
 		if i == 1 {
+			e.DispatchedAtMs = 1700000000123
 			if sent.AcceptEvidenceDelta {
 				t.Fatal("negotiated without baseline")
 			}
@@ -49,6 +50,9 @@ func TestEvidenceSuffixes(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload := batch.Steps[0].Payload
+		if (i == 1) != bytes.Contains(payload, []byte(`"dispatchedAt":1700000000123`)) || bytes.Contains(payload, []byte(`"dispatchedAt":0`)) {
+			t.Fatal("trace should include dispatch only when observed")
+		}
 		if i > 1 {
 			if len(payload) > 2048 || bytes.Contains(payload, []byte(baseline)) || !bytes.Contains(payload, []byte(fmt.Sprintf(`"base":"list-%d"`, i-1))) {
 				t.Fatal("history copied or missing parent", i, len(payload))
