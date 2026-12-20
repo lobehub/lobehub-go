@@ -30,10 +30,10 @@ const (
 )
 
 type Config struct {
-	RouteVersion                                            uint64
-	Cluster                                                 *ClusterConfig
-	Journal, HostURL, JWTSecret, ServiceToken, ReceiptToken string
-	AllowedOrigins                                          []string
+	RouteVersion                                                        uint64
+	Cluster                                                             *ClusterConfig
+	Journal, HostURL, JWTSecret, ServiceToken, ReceiptToken, GrantToken string
+	AllowedOrigins                                                      []string
 }
 
 type Stats struct{ Devices, Terminals, Dispatches, Receipts, Pending uint64 }
@@ -79,14 +79,20 @@ type session struct {
 
 type claims struct {
 	jwt.RegisteredClaims
-	DeviceID    string `json:"deviceId"`
-	WorkspaceID string `json:"workspaceId"`
-	TerminalID  string `json:"terminalId"`
-	Access      string `json:"access"`
+	DeviceID            string `json:"deviceId"`
+	WorkspaceID         string `json:"workspaceId"`
+	TerminalID          string `json:"terminalId"`
+	Access              string `json:"access"`
+	DeviceGrantRevision string `json:"deviceGrantRevision,omitempty"`
+	deviceOwner         string
 }
 
 func (c claims) target() Target {
-	return Target{UserID: c.Subject, DeviceID: c.DeviceID, WorkspaceID: c.WorkspaceID}
+	subject := c.Subject
+	if c.deviceOwner != "" {
+		subject = c.deviceOwner
+	}
+	return Target{UserID: subject, DeviceID: c.DeviceID, WorkspaceID: c.WorkspaceID}
 }
 
 func (h *Hub) verify(token, aud string) (claims, bool) {
@@ -96,6 +102,9 @@ func (h *Hub) verify(token, aud string) (claims, bool) {
 	}
 	_, err := jwt.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) { return []byte(h.cfg.JWTSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(issuer), jwt.WithAudience(aud), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
+	if c.DeviceGrantRevision != "" && (aud != terminalAudience || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 || h.cfg.GrantToken == "") {
+		return c, false
+	}
 	return c, err == nil && len(c.Audience) == 1 && c.IssuedAt != nil && c.ExpiresAt.After(c.IssuedAt.Time) && c.ExpiresAt.Sub(c.IssuedAt.Time) <= 5*time.Minute && c.target().valid()
 }
 
@@ -111,9 +120,12 @@ func New(cfg Config) (*Hub, error) {
 		return nil, errors.New("device journal and host base URL required")
 	}
 	keys := []string{cfg.ServiceToken, cfg.ReceiptToken, cfg.JWTSecret}
+	if cfg.GrantToken != "" {
+		keys = append(keys, cfg.GrantToken)
+	}
 	for i, key := range keys {
 		if len(key) < 32 || strings.TrimSpace(key) != key || slices.Contains(keys[:i], key) {
-			return nil, errors.New("configure distinct gateway, device receipt and JWT secrets of at least 32 bytes")
+			return nil, errors.New("configure distinct gateway, device receipt, grant and JWT secrets of at least 32 bytes")
 		}
 	}
 	peers, err := newReplicas(cfg.Cluster)

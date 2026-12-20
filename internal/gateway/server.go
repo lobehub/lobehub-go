@@ -53,9 +53,9 @@ type Config struct {
 	// Absolute, exact HTTP(S) origins. Empty permits same-host clients only.
 	AllowedOrigins []string
 	// Optional. Public ingress must never expose the management routes.
-	AdminToken                           string
-	DeviceJournal, HostURL, ReceiptToken string
-	AgentBridge, DeviceBridge            *bridge.Config
+	AdminToken                                       string
+	DeviceJournal, HostURL, ReceiptToken, GrantToken string
+	AgentBridge, DeviceBridge                        *bridge.Config
 }
 
 type Server struct {
@@ -122,7 +122,7 @@ func New(cfg Config) (*Server, error) {
 		}
 		cfg.AllowedOrigins[i] = origin
 	}
-	if cfg.AdminToken != "" && (len(cfg.AdminToken) < 32 || cfg.AdminToken == cfg.ServiceToken || cfg.AdminToken == cfg.JWTSecret || cfg.AdminToken == cfg.ReceiptToken) {
+	if cfg.AdminToken != "" && (len(cfg.AdminToken) < 32 || cfg.AdminToken == cfg.ServiceToken || cfg.AdminToken == cfg.JWTSecret || cfg.AdminToken == cfg.ReceiptToken || cfg.AdminToken == cfg.GrantToken) {
 		return nil, errors.New("configure a separate admin token of at least 32 bytes")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -144,17 +144,17 @@ func New(cfg Config) (*Server, error) {
 			return nil, err
 		}
 	}
-	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" {
+	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" || cfg.GrantToken != "" {
 		var err error
 		var peers *device.ClusterConfig
 		if cfg.Cluster != nil {
-			if slices.Contains([]string{cfg.ServiceToken, cfg.AdminToken, cfg.JWTSecret, cfg.ReceiptToken}, cfg.Cluster.PeerToken) || cfg.AgentBridge != nil && cfg.Cluster.PeerToken == cfg.AgentBridge.Token {
+			if slices.Contains([]string{cfg.ServiceToken, cfg.AdminToken, cfg.JWTSecret, cfg.ReceiptToken, cfg.GrantToken}, cfg.Cluster.PeerToken) || cfg.AgentBridge != nil && cfg.Cluster.PeerToken == cfg.AgentBridge.Token {
 				_ = s.Close()
 				return nil, errors.New("dedicated peer identity required")
 			}
 			peers = &device.ClusterConfig{DB: s.cluster.db, Namespace: s.cluster.prefix, Peers: cfg.Cluster.Peers, InstanceID: cfg.Cluster.InstanceID, PeerToken: cfg.Cluster.PeerToken}
 		}
-		s.devices, err = device.New(device.Config{RouteVersion: cfg.DeviceRouteVersion, Cluster: peers, Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
+		s.devices, err = device.New(device.Config{RouteVersion: cfg.DeviceRouteVersion, Cluster: peers, Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, GrantToken: cfg.GrantToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
 		if err != nil {
 			_ = s.Close()
 			return nil, err

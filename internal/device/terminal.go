@@ -17,6 +17,7 @@ import (
 // executor independently. Binary inputs are never stored or retried. Only
 // authorized, read-only attachments can replay the bounded output suffix.
 type terminal struct {
+	grant                        terminalGrant
 	id, deviceToken, clientToken string
 	binding                      string
 	device                       *session
@@ -43,7 +44,7 @@ func (h *Hub) endTerminal(t *terminal) {
 }
 
 func (h *Hub) openTerminal(w http.ResponseWriter, r *http.Request) {
-	c, ok := h.verify(bearer(r), terminalAudience)
+	c, ok := h.terminalClaims(r.Context(), bearer(r))
 	if !ok || c.Access != "write" || !validID(c.TerminalID) || strings.ContainsAny(c.TerminalID, "/?#%") || c.TerminalID == "." || c.TerminalID == ".." {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -64,7 +65,7 @@ func (h *Hub) openTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, time.Hour)
-	t := &terminal{id: c.TerminalID, device: s, ctx: ctx, cancel: cancel, deviceToken: rand.Text(), clientToken: rand.Text(), ready: make(chan struct{}), changed: make(chan struct{}), until: time.Now().Add(30 * time.Second)}
+	t := &terminal{grant: terminalGrant{actor: c.Subject, revision: c.DeviceGrantRevision}, id: c.TerminalID, device: s, ctx: ctx, cancel: cancel, deviceToken: rand.Text(), clientToken: rand.Text(), ready: make(chan struct{}), changed: make(chan struct{}), until: time.Now().Add(30 * time.Second)}
 	h.terminals[t.id] = t
 	h.mu.Unlock()
 	if peers := h.replicas; peers != nil {
@@ -130,6 +131,10 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); h.endTerminal(t); h.mu.Unlock() }()
+	if !h.allowTerminal(t, true) {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: h.cfg.AllowedOrigins})
 	if err != nil {
 		return
@@ -153,7 +158,7 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 	dest := t.sockets[1-index]
 	for {
 		kind, data, err := ws.Read(t.ctx)
-		if err != nil || kind != websocket.MessageBinary {
+		if err != nil || kind != websocket.MessageBinary || !h.allowTerminal(t, false) {
 			return
 		}
 		h.mu.Lock()
@@ -183,7 +188,7 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) readTerminal(w http.ResponseWriter, r *http.Request) {
-	c, ok := h.verify(bearer(r), terminalAudience)
+	c, ok := h.terminalClaims(r.Context(), bearer(r))
 	if !ok || c.Access != "read" || c.TerminalID != r.PathValue("id") {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -199,7 +204,7 @@ func (h *Hub) readTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	t := h.terminals[c.TerminalID]
-	valid := t != nil && t.device.Target == c.target() && h.online[c.target()] == t.device
+	valid := t != nil && t.grant.actor == c.Subject && t.grant.revision == c.DeviceGrantRevision && t.device.Target == c.target() && h.online[c.target()] == t.device
 	h.mu.Unlock()
 	if !valid {
 		http.Error(w, "not found", 404)

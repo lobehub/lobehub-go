@@ -34,6 +34,7 @@ func run(ctx context.Context) error {
 		AdminToken:    os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
 		DeviceJournal: os.Getenv("LOOP_DEVICE_JOURNAL"),
 		ReceiptToken:  os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
+		GrantToken:    os.Getenv("LOOP_DEVICE_GRANT_TOKEN"),
 		HostURL:       os.Getenv("LOOP_HOST_URL"),
 	}
 	for name, target := range map[string]*uint64{"LOOP_AGENT_ROUTE_VERSION": &cfg.AgentRouteVersion, "LOOP_DEVICE_ROUTE_VERSION": &cfg.DeviceRouteVersion} {

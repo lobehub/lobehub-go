@@ -240,7 +240,7 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 	defer stop()
 	switch {
 	case r.URL.Path == "/api/exec/open":
-		claims, ok := h.verify(bearer(r), terminalAudience)
+		claims, ok := h.terminalClaims(ctx, bearer(r))
 		if !ok || claims.Access != "write" {
 			http.Error(w, "denied", 401)
 			return true
