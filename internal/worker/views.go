@@ -34,7 +34,7 @@ func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.Capabi
 	if err != nil {
 		return nil, err
 	}
-	result := &v1.CapabilitiesResponse{Gateway: route, Supported: features(), Version: 1, Protocol: protocol}
+	result := &v1.CapabilitiesResponse{Gateway: route, Supported: s.capabilities(), Version: 1, Protocol: protocol}
 	if route.DeviceAuthority == "disabled" {
 		result.Supported = slices.DeleteFunc(result.Supported, func(f string) bool { return f == "device.v1" || f == "hetero.v1" })
 	}

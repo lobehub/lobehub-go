@@ -1,0 +1,282 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/redis/go-redis/v9"
+	bolt "go.etcd.io/bbolt"
+	"google.golang.org/protobuf/proto"
+)
+
+//go:embed checkpoint.lua
+var checkpointSource string
+var advanceCheckpoint = redis.NewScript(checkpointSource)
+
+// The business cursor is signed separately from diagnostics. No live
+// grant, route credential, provider request or trace is an input to load.
+type checkpointHead struct {
+	Claim, Scope, Attempt                             string
+	Generation, Epoch, Revision, History, Seen, Trace uint64
+	Phase                                             phase
+	Runs                                              int
+	Root, Delta                                       []byte
+	TraceIncomplete                                   bool
+	Devices                                           map[string]deviceBinding `json:",omitempty"`
+}
+
+func scopeDigest(in *v1.AcquireResponse) string {
+	b, _ := json.Marshal([]string{in.OperationId, in.TurnId, in.AgentId, in.UserId, in.GetWorkspaceId(), in.TopicId, in.AssistantMessageId, in.UserMessageId, in.ViewScope, in.GetViewerUserId(), in.GetOriginActionId(), in.GetPlan().GetCauseId()})
+	return fingerprint(b)
+}
+
+func (s *sharedJournal) keys(j *job, epoch uint64) []string {
+	k := s.prefix + "{" + fingerprint([]byte(j.Turn)) + "}:"
+	return []string{k + "owner", k + strconv.FormatUint(epoch, 10)}
+}
+func fenceArgs(j *job, lease int64, mode string) []any {
+	return []any{fmt.Sprintf("%020d:%s", j.Epoch, j.ClaimID), lease, int64(checkpointTTL / time.Second), mode}
+}
+
+// Each signed root commits to every completed run in order. A later append
+// may finish binding the most recent run's actions. Keep prefix digests so
+// that changing that tail does not hash the entire history again.
+type runRoots [][]byte
+
+func (r *runRoots) add(key, value []byte) error {
+	if len(key) != 9 || len(value) < sha256.Size {
+		return errCorrupt
+	}
+	n := binary.BigEndian.Uint64(key[1:])
+	if n > uint64(len(*r)) {
+		return errCorrupt
+	}
+	prior := (*r)[:n]
+	h := sha256.New()
+	if n > 0 {
+		h.Write(prior[n-1])
+	}
+	h.Write(key)
+	h.Write(value[:sha256.Size])
+	*r = append(prior, h.Sum(nil))
+	return nil
+}
+func (r runRoots) root() []byte {
+	if len(r) == 0 {
+		return nil
+	}
+	return r[len(r)-1]
+}
+
+func (t *turn) checkpointContext() (context.Context, context.CancelFunc) {
+	ctx := t.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(ctx, checkpointTimeout)
+}
+
+// Run after the local transaction and before any new effect. On an ambiguous
+// Redis acknowledgement a retry repairs this exact bbolt revision. Import is
+// a fresh host claim and cannot authorize an older owner or a prior policy.
+func (t *turn) replicate(w *changes, repair bool) error {
+	j, c := t.j, t.shared
+	if j.SharedID == "" {
+		return nil
+	}
+	if c == nil || c.deployment != j.SharedID {
+		return staleLease()
+	}
+	mode := "advance"
+	if repair {
+		mode = "restore"
+		t.roots = nil
+	}
+	head := checkpointHead{
+		Claim: j.ClaimID, Scope: scopeDigest(t.input), Attempt: j.Attempt, Generation: j.Generation,
+		Epoch: j.Epoch, History: j.Revision, Phase: j.Phase, TraceIncomplete: j.TraceIncomplete,
+		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Devices: w.head.Devices,
+	}
+	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil)
+	for _, p := range w.parts {
+		switch p.key[0] {
+		case 'r':
+			if err := t.roots.add(p.key, p.value); err != nil {
+				return err
+			}
+		case 'd':
+			if len(p.value) < sha256.Size {
+				return errCorrupt
+			}
+			head.Delta = p.value[:sha256.Size]
+		default:
+			continue
+		}
+		args = append(args, p.key, p.value)
+	}
+	if head.Runs != len(t.roots) || len(head.Delta) == 0 {
+		return errCorrupt
+	}
+	head.Root = t.roots.root()
+	raw, err := json.Marshal(head)
+	if err != nil {
+		return err
+	}
+	args[5] = c.signed("head", raw)
+	ctx, cancel := t.checkpointContext()
+	defer cancel()
+	result, err := advanceCheckpoint.Run(ctx, c.db, c.keys(j, j.Epoch), args...).Int()
+	if err != nil {
+		return unavailable()
+	}
+	if result < 0 {
+		return staleLease()
+	}
+	return nil
+}
+
+// A restarted process can be at most one unconfirmed checkpoint ahead
+// of the mirror. Read only bounded business segments, never trace records.
+func (t *turn) repairMirror() error {
+	j := t.j
+	if j.SharedID == "" {
+		return nil
+	}
+	if j.SharedID != t.storeID() {
+		return staleLease()
+	}
+	var w changes
+	err := t.store.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(segments).Bucket(j.key())
+		if b == nil || json.Unmarshal(b.Get(manifestKey), &w.head) != nil || w.head.Claim != j.ClaimID || w.head.Revision != j.RecordRevision || w.head.Runs != len(t.state.Runs) {
+			return errCorrupt
+		}
+		add := func(key []byte) { w.parts = append(w.parts, part{key, bytes.Clone(b.Get(key))}) }
+		for i := 0; i < w.head.Runs; i++ {
+			add(partID('r', i))
+		}
+		add(partID('d', 0))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return t.replicate(&w, true)
+}
+
+func decodeSharedPart(blob map[string]string, kind byte, n int, out proto.Message) (part, error) {
+	k := partID(kind, n)
+	p := part{k, []byte(blob[string(k)])}
+	if len(p.value) < sha256.Size {
+		return part{}, errCorrupt
+	}
+	h := sha256.New()
+	h.Write(k)
+	h.Write(p.value[sha256.Size:])
+	if !bytes.Equal(h.Sum(nil), p.value[:sha256.Size]) || proto.Unmarshal(p.value[sha256.Size:], out) != nil {
+		return part{}, errCorrupt
+	}
+	return p, nil
+}
+
+func (t *turn) decodePrevious(blob map[string]string) (*checkpointHead, *v1.RecoveryDelta, error) {
+	in, j := t.input, t.j
+	src := in.LeaseTransfer
+	data, valid := t.shared.verify("head", []byte(blob["head"]))
+	var h checkpointHead
+	if !valid || json.Unmarshal(data, &h) != nil || h.Claim != src.PriorClaimId || h.Scope != scopeDigest(in) ||
+		h.Generation != src.PriorGeneration || h.Epoch != src.PriorEpoch || h.History != j.Revision ||
+		h.Seen < max(1, in.GetRecovery().GetLastApplied()) || h.Seen > in.AcceptedSeq || h.Trace < in.GetRecovery().GetTraceSeq() ||
+		(h.Trace > 0 && in.GetPlan().GetTracePolicy() != "full") || h.Revision == 0 || strconv.FormatUint(h.Revision, 10) != blob["revision"] ||
+		h.Runs < 0 || h.Runs+3 != len(blob) || uint64(h.Runs) > uint64(in.GetPlan().GetBudget().GetMaxRuns()) {
+		return nil, nil, errCorrupt
+	}
+	switch h.Phase {
+	case dispatched, running, parking, committing:
+	default:
+		return nil, nil, errCorrupt
+	}
+	d := new(v1.RecoveryDelta)
+	p, err := decodeSharedPart(blob, 'd', 0, d)
+	if err != nil || len(d.Runs) != 0 || d.HistoryRev != j.Revision || !bytes.Equal(p.value[:sha256.Size], h.Delta) {
+		return nil, nil, errCorrupt
+	}
+	var roots runRoots
+	for i := 0; i < h.Runs; i++ {
+		item := new(v1.RunRecord)
+		run, e := decodeSharedPart(blob, 'r', i, item)
+		if e != nil || item.RunNo != uint32(i+1) || roots.add(run.key, run.value) != nil {
+			return nil, nil, errCorrupt
+		}
+		d.Runs = append(d.Runs, item)
+	}
+	if !bytes.Equal(h.Root, roots.root()) {
+		return nil, nil, errCorrupt
+	}
+	// A crash beyond the stored cursor or before the result was journaled
+	// cannot be retried, even after a Redis failover to a stale replica.
+	if h.Phase == dispatched || src.LastAttemptId != "" && src.LastAttemptId != h.Attempt {
+		d.NextIntent = "interrupted"
+	}
+	return &h, d, nil
+}
+
+func (t *turn) importOwner() error {
+	j, in, c := t.j, t.input, t.shared
+	src := in.LeaseTransfer
+	if src == nil {
+		return nil
+	}
+	if c == nil || j.SharedID != c.deployment || src.CheckpointStoreId != c.deployment ||
+		src.PriorEpoch == 0 || src.PriorEpoch >= j.Epoch || src.PriorGeneration == 0 || src.PriorGeneration >= j.Generation || src.PriorClaimId == "" {
+		return staleLease()
+	}
+	ctx, cancel := t.checkpointContext()
+	defer cancel()
+	keys := c.keys(j, src.PriorEpoch)
+	result, err := advanceCheckpoint.Run(ctx, c.db, keys, fenceArgs(j, in.GetPlan().GetLeaseUntilMs(), "freeze")...).Int()
+	if err != nil {
+		return unavailable()
+	}
+	if result < 0 {
+		return staleLease()
+	}
+	blob, err := c.db.HGetAll(ctx, keys[1]).Result()
+	if err != nil {
+		return unavailable()
+	}
+	if in.Recovery == nil {
+		in.Recovery = &v1.Recovery{LastApplied: 1}
+	}
+	r := in.Recovery
+	j.TransferEpoch = src.PriorEpoch
+	h, d, err := t.decodePrevious(blob)
+	if err != nil {
+		j.MissingCheckpoint = true
+		j.TraceIncomplete = true
+		d = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "interrupted"}
+	} else {
+		r.LastApplied, r.TraceSeq = h.Seen, h.Trace
+		r.NextRun = uint32(h.Runs + 1)
+		j.Attempt, j.TraceIncomplete = h.Attempt, h.TraceIncomplete
+		t.devices = h.Devices
+	}
+	j.TransferTrace = r.TraceSeq
+	r.Checkpoint, err = wire.Marshal(d)
+	if err != nil {
+		return err
+	}
+	r.Digest = sum(r.Checkpoint)
+	// Confirmation is part of the local job. Do not import a second time
+	// after a restart between the new checkpoint and the host receipt.
+	in.LeaseTransfer = nil
+	return nil
+}

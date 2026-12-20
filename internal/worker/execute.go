@@ -69,7 +69,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 	case claim:
 		started := time.Now()
 		workerStart := started.UnixMilli()
-		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation, Capabilities: features(), WorkerStartedAtMs: &workerStart}, s.cfg.ServiceToken))
+		res, err := s.host.Acquire(ctx, request(&v1.AcquireRequest{TurnId: j.Turn, ClaimId: j.ClaimID, WorkerId: s.store.workerID, Generation: j.Generation, Capabilities: s.capabilities(), CheckpointStoreId: s.storeID(), WorkerStartedAtMs: &workerStart}, s.cfg.ServiceToken))
 		s.elapsed(mAcquire, started)
 		if err != nil {
 			return err
@@ -85,6 +85,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 		j.Seen, j.Epoch, j.Revision = turn.AcceptedSeq, turn.Epoch, turn.HistoryRev
 		j.Attempt = "attempt-" + j.ClaimID
 		if turn.Plan != nil {
+			j.SharedID = s.storeID()
 			return s.executePlan(ctx, j, turn)
 		}
 		pub, err = s.open(ctx, j)

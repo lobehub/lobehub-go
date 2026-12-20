@@ -42,6 +42,9 @@ const (
 )
 
 type job struct {
+	SharedID                                   string `json:",omitempty"`
+	TransferEpoch, TransferTrace               uint64 `json:",omitempty"`
+	MissingCheckpoint                          bool   `json:",omitempty"`
 	DeviceAuthority                            string
 	AgentAuthority                             string
 	Turn, ClaimID                              string

@@ -19,16 +19,18 @@ import (
 )
 
 type Config struct {
-	HostURL, AdapterURL, GatewayURL string
-	ServiceToken, GatewayToken      string
-	MetricsToken                    string
-	Path                            string
-	Concurrency                     int
-	QueueLimit                      int
-	TurnTimeout                     time.Duration
+	CheckpointRedisURL, DeploymentID string
+	HostURL, AdapterURL, GatewayURL  string
+	ServiceToken, GatewayToken       string
+	MetricsToken                     string
+	Path                             string
+	Concurrency                      int
+	QueueLimit                       int
+	TurnTimeout                      time.Duration
 }
 
 type Service struct {
+	shared       *sharedJournal
 	pools        rpcPools
 	metrics      workerMetrics
 	streamStops  sync.Map // active single-model stop event -> context.CancelCauseFunc
@@ -81,10 +83,15 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	shared, err := openShared(cfg)
+	if err != nil {
+		store.db.Close()
+		return nil, err
+	}
 	pools := newRPCPools(cfg.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
-		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
+		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
 		pools:   pools,
 		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
 		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
@@ -93,6 +100,10 @@ func New(cfg Config) (*Service, error) {
 	}
 	s.ready.Store(true)
 	s.wg.Add(1 + traceSenders)
+	if shared != nil {
+		s.wg.Add(1)
+		go s.listenHints(ctx)
+	}
 	for range traceSenders {
 		go s.shipDiagnostics(ctx)
 	}
@@ -146,10 +157,13 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		s.cancel()
 	}
 	s.pools.closeIdle()
+	if s.shared != nil {
+		return errors.Join(s.shared.db.Close(), s.store.db.Close())
+	}
 	return s.store.db.Close()
 }
 
-func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
+func (s *Service) Wake(ctx context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
 	if req.Msg.Kind == "stop" {
 		return s.stopStream(req.Msg)
 	}
@@ -180,12 +194,7 @@ func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) 
 		}
 	}
 	key := string((&job{Turn: r.TurnId, Generation: r.Generation}).key())
-	if signal, ok := s.signals.Load(key); ok {
-		select {
-		case signal.(chan struct{}) <- struct{}{}:
-		default:
-		}
-	}
+	s.wakeOwner(ctx, key, r.Kind, highest)
 	select {
 	case s.notify <- struct{}{}:
 	default:

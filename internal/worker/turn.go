@@ -23,6 +23,8 @@ import (
 // this owner so an inbox transition cannot race with a terminal decision.
 type turn struct {
 	*Service
+	ctx          context.Context
+	roots        runRoots
 	tracePool    map[string]bool
 	traceList    string
 	traceDigest  string
@@ -60,7 +62,7 @@ func invalid(reason string) error {
 }
 
 func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResponse) error {
-	t := &turn{Service: s, j: j, signal: make(chan struct{}, 1)}
+	t := &turn{Service: s, j: j, ctx: ctx, signal: make(chan struct{}, 1)}
 	key := string(j.key())
 	s.signals.Store(key, t.signal)
 	defer s.signals.Delete(key)
@@ -78,8 +80,20 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if err := t.reload(); err != nil {
 			return err
 		}
+		// A lost Park or Commit acknowledgement is replayed directly against the
+		// host. It can be authoritative even if the shared lease has since expired.
+		if j.Phase != parking && j.Phase != committing {
+			if err := t.repairMirror(); err != nil {
+				return err
+			}
+		}
 	}
 	t.input = input
+	if j.Phase == claim {
+		if err := t.importOwner(); err != nil {
+			return err
+		}
+	}
 	t.renewBy = time.Now()
 	if j.Phase == claim {
 		t.renewBy = t.renewBy.Add(renewInterval)
@@ -106,6 +120,11 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	if j.Phase == claim {
 		j.Extended = true
 		if err := t.checkpoint(running); err != nil {
+			return err
+		}
+	}
+	if j.TransferEpoch != 0 {
+		if err := t.sync(ctx); err != nil {
 			return err
 		}
 	}
@@ -151,10 +170,12 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 			}
 		}
 		b := input.Plan.Budget
-		if b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
+		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
 		}
 		switch {
+		case j.MissingCheckpoint || t.state.NextIntent == "interrupted":
+			err = t.seal(ctx)
 		case input.Plan.DelegatedCall != nil:
 			err = t.delegate(ctx)
 		case t.state.NextIntent == "model":
@@ -195,7 +216,7 @@ func (t *turn) restore() error {
 		return invalid("invalid plan")
 	}
 	for _, feature := range plan.Features {
-		if !slices.Contains(features(), feature) {
+		if !slices.Contains(t.capabilities(), feature) {
 			return invalid("unsupported plan capability")
 		}
 	}
@@ -297,7 +318,7 @@ func (t *turn) checkpoint(next phase) error {
 		return err
 	}
 	t.saved.track(t)
-	return nil
+	return t.replicate(writes, false)
 }
 
 // An admission can expire before the underlying owner lease. Anchor the
@@ -319,7 +340,11 @@ func (t *turn) sync(ctx context.Context) error {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	started := time.Now()
-	response, err := t.host.Sync(call, request(&v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}, t.cfg.ServiceToken))
+	req := &v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}
+	if j.TransferEpoch != 0 {
+		req.Transfer = &v1.TransferReceipt{PriorEpoch: j.TransferEpoch, TraceSeq: j.TransferTrace, Recovered: !j.MissingCheckpoint}
+	}
+	response, err := t.host.Sync(call, request(req, t.cfg.ServiceToken))
 	t.elapsed(mSync, started)
 	if err != nil {
 		return err
@@ -346,7 +371,7 @@ func (t *turn) sync(ctx context.Context) error {
 			return err
 		}
 		for _, feature := range res.Plan.Features {
-			if !slices.Contains(features(), feature) {
+			if !slices.Contains(t.capabilities(), feature) {
 				return invalid("unsupported replacement capability")
 			}
 		}
@@ -362,6 +387,7 @@ func (t *turn) sync(ctx context.Context) error {
 		t.prefix = nil
 		t.prefixDigest = ""
 	}
+	j.TransferEpoch, j.TransferTrace = 0, 0
 	t.input.Plan.LeaseUntilMs = res.LeaseUntilMs
 	t.renewBy = renewBy
 	if err = t.apply(res.Commands, res.AcceptedSeq); err != nil {
@@ -458,6 +484,9 @@ func (t *turn) park(wait []string, until int64) error {
 
 func (t *turn) seal(ctx context.Context) error {
 	j, d := t.j, t.state
+	if j.MissingCheckpoint {
+		return t.commitCheckpoint(&v1.ModelResult{CauseId: t.input.Plan.CauseId, TraceSeq: j.TraceSeq, FinishReason: "interrupted", ErrorMessage: "Shared checkpoint unavailable"})
+	}
 	if d.NextIntent == "stopped" || d.NextIntent == "deadline" {
 		t.cancelBoundDevices(ctx)
 	}
@@ -539,6 +568,14 @@ func (t *turn) boundary(ctx context.Context) error {
 	}
 	if err = t.sync(ctx); err != nil {
 		return err
+	}
+	// A locally resumed boundary skipped the mirror until the host had
+	// resolved the previous Park/Commit. Prime its run-chain before
+	// appending commands that beat the seal.
+	if j.SharedID != "" && len(t.roots) != len(t.state.Runs) {
+		if err = t.repairMirror(); err != nil {
+			return err
+		}
 	}
 	j.Park, j.Commit = nil, nil
 	return t.checkpoint(running)
