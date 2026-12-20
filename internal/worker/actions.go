@@ -318,8 +318,9 @@ func actionContent(a *v1.Action) string {
 
 type progressMessage struct{ actionID, message string }
 type actionResult struct {
-	claim   *v1.ClaimResponse
-	receipt *v1.Receipt
+	claim     *v1.ClaimResponse
+	receipt   *v1.Receipt
+	persisted bool
 }
 
 // Only the owner handles grants, commands, durable state, receipts and
@@ -399,14 +400,16 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			child, cancel := context.WithDeadline(work, time.UnixMilli(deadline))
 			defer cancel()
 			var receipt *v1.Receipt
+			var persisted bool
 			if a.Executor == "device" {
 				receipt = t.deviceCall(child, p, binding, def, info, deadline, c, directoryAware)
 			} else {
-				receipt = t.adapterCall(child, input, updates)
+				receipt, persisted = t.adapterCall(child, input, updates)
 			}
-			results <- actionResult{claim: c, receipt: receipt}
+			results <- actionResult{claim: c, receipt: receipt, persisted: persisted}
 		}()
 	}
+	var acknowledged []*v1.Receipt
 	timer := time.NewTimer(t.nextRenewal())
 	defer timer.Stop()
 	for remaining > 0 {
@@ -437,6 +440,10 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			if r.ActionId != p.ActionId || r.DispatchId != p.DispatchId || !bytes.Equal(sum([]byte(r.ResultJson)), r.ResultDigest) {
 				return invalid("unbound receipt")
 			}
+			if result.persisted {
+				acknowledged = append(acknowledged, r)
+				continue
+			}
 			_, err := t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: r}, t.cfg.ServiceToken))
 			if err != nil && !definitive(connect.CodeOf(err)) {
 				return err
@@ -447,13 +454,23 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 	if err := t.sync(ctx); err != nil {
 		return err
 	}
+	// A Host adapter may commit before sending its final frame. Only the
+	// authoritative sync can confirm that exact receipt for the next run.
+	if t.state.NextIntent != "stopped" {
+		for _, r := range acknowledged {
+			i, ok := t.actionIndex[r.ActionId]
+			if !ok || !proto.Equal(t.input.Recovery.Actions[i].Receipt, r) {
+				return invalid("unconfirmed adapter receipt")
+			}
+		}
+	}
 	return t.checkpoint(running)
 }
 
-func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- progressMessage) *v1.Receipt {
+func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- progressMessage) (*v1.Receipt, bool) {
 	stream, err := t.adapter.InvokeTool(ctx, request(input, t.cfg.ServiceToken))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer stream.Close()
 	var seq uint64
@@ -461,7 +478,7 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 		msg := stream.Msg()
 		seq++
 		if msg.Seq != seq || msg.DispatchId != input.DispatchId {
-			return nil
+			return nil, false
 		}
 		if msg.Progress != "" {
 			select {
@@ -470,8 +487,8 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 			}
 		}
 		if msg.Complete {
-			return msg.Receipt
+			return msg.Receipt, msg.Accepted && msg.ReceiptPersisted && msg.Receipt != nil
 		}
 	}
-	return nil
+	return nil, false
 }

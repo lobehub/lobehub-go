@@ -83,7 +83,19 @@ func (h *parallelHost) InvokeTool(ctx context.Context, r *connect.Request[v1.Inv
 		body = `{"result":"unchanged"}`
 	}
 	receipt := &v1.Receipt{ReceiptId: "rcpt-" + q.ActionId, ActionId: q.ActionId, DispatchId: q.DispatchId, Status: "completed", StartedAtMs: stamp, FinishedAtMs: stamp, ResultJson: body, ResultDigest: sum([]byte(body))}
-	return stream.Send(&v1.InvokeToolResponse{Seq: 1, DispatchId: q.DispatchId, Complete: true, Receipt: receipt})
+	persisted := h.scenario == "persisted" || h.scenario == "wrong-proof" || h.scenario == "no-proof"
+	if persisted && h.scenario != "no-proof" {
+		if _, err := h.RecordReceipt(ctx, connect.NewRequest(&v1.RecordReceiptRequest{
+			ActionId: q.ActionId, Receipt: proto.CloneOf(receipt), Grant: q.Grant,
+		})); err != nil {
+			return err
+		}
+	}
+	if h.scenario == "wrong-proof" {
+		receipt.ResultJson = "{}"
+		receipt.ResultDigest = sum([]byte(receipt.ResultJson))
+	}
+	return stream.Send(&v1.InvokeToolResponse{Seq: 1, DispatchId: q.DispatchId, Complete: true, Accepted: true, Receipt: receipt, ReceiptPersisted: persisted})
 }
 
 func (h *parallelHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
@@ -114,7 +126,7 @@ func makeCalls(q *v1.StreamModelRequest, calls ...*v1.ToolCall) *v1.StreamModelR
 }
 
 func TestToolGroups(t *testing.T) {
-	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled", "limited"} {
+	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled", "limited", "persisted", "no-proof", "wrong-proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			group := &parallelHost{byID: map[string]*v1.Action{}, release: make(chan struct{})}
@@ -142,6 +154,10 @@ func TestToolGroups(t *testing.T) {
 					}
 				case "invalid":
 					return makeCalls(q, fakeCall("a"), fakeCall("a"))
+				case "persisted", "no-proof", "wrong-proof":
+					if i == 1 {
+						return makeCalls(q, fakeCall("one"))
+					}
 				case "pending":
 					if i <= 2 {
 						return makeCalls(q, fakeCall(fmt.Sprint(i)))
@@ -199,6 +215,14 @@ func TestToolGroups(t *testing.T) {
 			case "midstream":
 				if h.invoked != 1 || len(result.Runs) != 3 || h.submitted[0].SeenSeq != 3 || result.Runs[2].Inputs[0].Role != "user" {
 					t.Fatal("decision lost", h.invoked, len(result.Runs))
+				}
+			case "persisted":
+				if h.invoked != 1 || len(group.finished) != 1 || len(result.Runs) != 2 || result.Runs[1].Inputs[0].ToolCallId != "one" {
+					t.Fatal("lost durable adapter receipt", h.invoked, group.finished, len(result.Runs))
+				}
+			case "no-proof", "wrong-proof":
+				if h.invoked != 1 || len(result.Runs) != 1 || result.FinishReason != "action_rejected" || (scenario == "no-proof" && len(group.finished) != 0) {
+					t.Fatal("unconfirmed acknowledgement reached next model", h.invoked, group.finished, result.FinishReason)
 				}
 			case "limited":
 				if h.invoked != 0 || len(group.byID) != 0 || result.FinishReason != "max_steps" || result.ErrorMessage != "" || len(result.Runs) != 1 {
