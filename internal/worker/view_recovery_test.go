@@ -5,8 +5,40 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
+
+func TestSuccessorHintsSurviveTerminalRetryAndStayOwnerOnly(t *testing.T) {
+	tr := localJournal(t)
+	if init := tr.j.registration(); init.OriginActionID != "" || init.HistoryRev != 0 {
+		t.Fatal("normal operations should omit both hint fields")
+	}
+	tr.input.OriginActionId = proto.String("approved-a")
+	if err := tr.restore(); err != nil {
+		t.Fatal(err)
+	}
+	tr.j.Topic = "topic"
+	if err := tr.checkpoint(running); err != nil {
+		t.Fatal(err)
+	}
+	base := tr.j.registration()
+	if base.OriginActionID != "approved-a" || base.HistoryRev == 0 || base.HistoryRev != tr.j.Revision {
+		t.Fatal("missing initial approval metadata")
+	}
+	recovered := reopenLocal(t, tr)
+	recovered.j.FinalRevision = base.HistoryRev + 1
+	recovered.j.Phase = notifying
+	if recovered.j.registration() != base {
+		t.Fatal("terminal retry changed the approval origin")
+	}
+	recovered.j.Scope = "visitor"
+	recovered.j.Viewer = "visitor-id"
+	if init := recovered.j.registration(); init.OriginActionID != "" || init.HistoryRev != 0 || init.TopicID != "" || init.UserID != "visitor-id" {
+		t.Fatal("a visitor received owner metadata")
+	}
+}
 
 func TestRetryRetainsPublishedCursorsWithoutANewCheckpoint(t *testing.T) {
 	tr := localJournal(t)

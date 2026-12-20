@@ -44,8 +44,23 @@ func (s *Server) configurePeers() error {
 // There is only one visible publisher. When remote, the operation DO owns
 // sequencing and browser replay. A failed bridge must not activate local fanout.
 func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
+	forwardPublisher(ctx, ws, s.cfg.AgentBridge.Version, func(init Init) (agentLink, error) {
+		stream, err := s.agentPeer.Acquire(init.OperationID, init.UserID, init.StreamID, init.Epoch)
+		if err != nil {
+			return nil, err
+		}
+		return stream, nil
+	})
+}
+
+type agentLink interface {
+	Call(context.Context, string, any, any) error
+	Close()
+}
+
+func forwardPublisher(ctx context.Context, ws *websocket.Conn, version uint64, acquire func(Init) (agentLink, error)) {
 	ws.SetReadLimit(maxFrameSize)
-	var stream *bridge.Stream
+	var stream agentLink
 	defer func() {
 		if stream != nil {
 			stream.Close()
@@ -66,16 +81,16 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 		send, cancel := context.WithTimeout(ctx, writeTimeout)
 		reply := response{Type: "ack", EventID: f.EventID}
 		switch {
-		case stream == nil && f.Type == "open" && f.Init != nil:
+		case stream == nil && f.Type == "open" && f.Init != nil && f.EventID == "" && f.Event == nil:
 			init := *f.Init
 			if init.RouteVersion == 0 {
 				init.RouteVersion = 1
 			}
-			if init.RouteVersion != s.cfg.AgentBridge.Version || !init.valid() {
+			if init.RouteVersion != version || !init.valid() {
 				err = bridge.ErrProtocol
 				break
 			}
-			stream, err = s.agentPeer.Acquire(init.OperationID, init.UserID, init.StreamID, init.Epoch)
+			stream, err = acquire(init)
 			if err == nil {
 				err = stream.Call(send, "open", init, &reply.viewCursors)
 				if !reply.viewCursors.valid(init.Scope) {

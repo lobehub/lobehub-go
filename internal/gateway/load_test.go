@@ -218,6 +218,7 @@ func TestGatewayIdleScale(t *testing.T) {
 	if maxCount > 10000 {
 		t.Fatal("test limited to 10,000 windows and devices")
 	}
+	t.Run("bridge", profileGatewayTransport)
 	cycle := 30 * time.Second
 	if raw := os.Getenv("LOOP_GATEWAY_LOAD_CYCLE"); raw != "" {
 		cycle, err = time.ParseDuration(raw)

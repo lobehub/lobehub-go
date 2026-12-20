@@ -25,15 +25,25 @@ const (
 
 func (s *Service) open(ctx context.Context, j *job) (*gateway.Publisher, error) {
 	defer s.elapsed(mGateway, time.Now())
+	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, j.registration())
+}
+
+func (j *job) registration() gateway.Init {
 	if j.Scope == "visitor" {
-		return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, gateway.Init{
+		return gateway.Init{
 			OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.Viewer, Scope: "visitor", RouteVersion: j.RouteVersion,
-		})
+		}
 	}
-	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, gateway.Init{
+	reg := gateway.Init{
 		OperationID: j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
 		RouteVersion: j.RouteVersion,
-	})
+	}
+	// Re-open with the admitted base revision, including after a terminal
+	// acknowledgement was lost. FinalRevision is the result of this turn.
+	if j.OriginActionID != "" {
+		reg.OriginActionID, reg.HistoryRev = j.OriginActionID, j.Revision
+	}
+	return reg
 }
 
 func event(j *job, kind string, data any, at int64) json.RawMessage {

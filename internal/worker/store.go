@@ -54,6 +54,7 @@ type job struct {
 	Due                                        int64
 	WorkspaceKey, Workspace, Assistant, Source string
 	Viewer, Scope                              string
+	OriginActionID                             string
 	PublicSeq                                  uint64
 	RouteVersion, ViewSeq, TraceSeq, Pending   uint64
 	Extended                                   bool

@@ -38,9 +38,15 @@ The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `
 
 Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. A Device bridge and local device journal cannot be enabled together.
 
-The v1 bridge groups requests by role, target, authorization scope and route version. Each target allows up to 32 concurrent streams. The negotiated frame limit is capped at 1 MiB, with at most 4 MiB awaiting acknowledgement per socket. A pool admits up to 4,096 targets. A stream closes when its task ends or is canceled. Its last reference starts a five-second idle timeout. A fresh acquisition invalidates the previous timer.
+The v1 bridge groups requests by role, target, authorization scope and route version. Each target allows up to 32 concurrent streams and each stream has at most one unacknowledged frame. Concurrent calls to the same stream return backpressure. A stream can leave the handshake or writer queue at its own deadline. The negotiated frame limit is capped at 1 MiB, with at most 4 MiB awaiting acknowledgement per socket. A pool admits up to 4,096 targets. A stream closes when its task ends or is canceled. Its last reference starts a five-second idle timeout for a live socket. A fresh acquisition invalidates the previous timer. Rejected upgrades and unused streams retain no timer.
 
-Stable event identities support replay after a lost transport acknowledgement. A device dispatch with a lost acknowledgement is probed using its original dispatch ID. Authentication failures and protocol rejections stop the request. After a disconnect without pending work the pool does not redial. A bridge acknowledgement alone grants no authority to commit a turn, bill a user or repeat an external write.
+The handshake checks the configured role, protocol, route version and frame limits. An explicit `capabilities` list is binding. Agent peers advertise `open`, `batch`, `observe` and `revoke`. Device peers advertise `lookup`, `dispatch`, `probe` and `cancel`. A device write requires both dispatch and probe support. Earlier v1 peers without the list use their v1 defaults. An unsupported handshake fails closed. There is no production HTTP fallback.
+
+The publisher's opening acknowledgement includes optional `ownerViewSeq` and `publicViewSeq` from the same atomic operation that fences the previous writer. `Publisher.ViewCursors()` exposes that immutable snapshot to the Worker. The public cursor belongs to the workspace projection on owner turns or to the viewer on shared turns. A visitor cannot receive an owner cursor. A new epoch or an older peer without these fields returns zero. These are view watermarks, independent of browser replay IDs.
+
+Stable event identities support replay after a lost transport acknowledgement. A device dispatch with a lost acknowledgement is probed using its original dispatch ID. Probes and cancellation carry only identifiers, session epoch and route version. They exclude executable arguments and delegated prompts. Authentication failures and protocol rejections stop the request. After a disconnect without pending work the pool does not redial. A bridge acknowledgement alone grants no authority to commit a turn, bill a user or repeat an external write.
+
+A successor created by a later approval may include `historyRev` and `originActionId` in the owner's `op_lifecycle.meta`. Both must be present with a topic, a positive safe integer revision and a valid stable action ID. The gateway treats the pair as part of this operation's immutable identity. The hint can reach an owner window even when the previous operation has no subscribers. It grants no read access. On a missed notice the application can resolve the successor through the original turn at the host.
 
 ### Multiple replicas
 
@@ -79,24 +85,41 @@ go test -race ./cmd/gateway ./internal/gateway ./internal/device ./internal/brid
 LOOP_LOAD_IMAGE=redis:7-alpine scripts/gateway-load.sh
 ```
 
-When both trusted edge fixture checkouts are installed locally, point `LOOP_GATEWAY_FIXTURES` to their parent directory and run `go test -race -count=1 -run 'TestLocal(GatewayPeers|PeerRevoke|IndependentGatewayRoles)$' ./internal/gateway`. The tests start local fixture processes with temporary configuration, synthetic keys and local bindings only. They cover both edge roles together and each in isolation, including revocation and scoped observation. No production routes or credentials are required.
+When both trusted edge fixture checkouts are installed locally, set `LOOP_GATEWAY_FIXTURES` to their absolute parent directory and run `go test -race -count=1 -run 'Test(Local(GatewayPeers|PeerRevoke|IndependentGatewayRoles)|PublisherCursors)$' ./internal/gateway`. Set `LOOP_TEST_REDIS_URL` as above to include cross-replica cursor recovery. The tests start local fixture processes with temporary configuration, synthetic keys and local bindings only. They cover both edge roles together and each in isolation, including revocation and scoped observation. No production routes or credentials are required.
 
 The admin bearer enables `/internal/v1/admin/stats`, `metrics`, `operations`, per-operation `events` and observer `ticket`, plus `devices` for local device ingress. Compare the task counters `active_publish_streams`, `active_rpc`, `device_pending` and `bridge_streams` with the independent window and device counts. Compare `bridge_connections`, `bridge_idle`, `bridge_pending` and `bridge_bytes` before and after idle expiry. `tail_repairs` and `dropped_notices` track reconciliation. These metrics contain no operation or device labels.
 
 `stats` identifies `agentAuthority` (local, cluster or edge) and `deviceAuthority` (local, replica, edge or disabled). Connections, subscriptions, devices and resource counters describe the responding replica. With shared tails, both JSON and Prometheus read `running` and `retained` from the latest 4,096 indexed operations with surviving cache entries. These gauges repeat across members. Use the maximum across replicas for this bounded view. Use the host's durable state for authoritative turn counts.
 
+Bridge totals use the `loop_gateway_bridge_` prefix. The corresponding `loop_gateway_peer_` metrics have a single `role` label for each configured edge. Frame and window capacity are sums of negotiated limits on live sockets. The byte counters include serialized application envelopes only. The frame counters exclude handshake and control frames. `acknowledged_total` counts successful logical calls. `rejected_total` counts local backpressure and `declined_total` counts unsupported operations or explicit peer rejections. Idle milliseconds accumulate when a socket is reused, closed or expires.
+
 Edge sessions cannot be enumerated by the Go proxy. For a known operation, DC first resolves the owner at the host. Go asks the agent authority via the scoped `observe` bridge request and returns a five-minute observer ticket for that operation only. Set the browser gateway to the edge ingress in this configuration. The edge uses the browser verification key and the distinct `urn:lobehub:loop:gateway:observer` audience. It checks ownership again at connection and subscription, excludes visitor sessions and never joins the user's hub. Keep the DC admin token solely on the Go side.
 
 ### Local results
 
-One isolated Linux arm64 run used a four-CPU, 4 GiB container. At each nonzero level it ran two 30-second idle heartbeat intervals and a third interval with four active tasks. The four tasks sent 100 event frames in total. The run took 182.51 seconds.
+One isolated Linux arm64 run used a four-CPU, 4 GiB container. At each nonzero level it ran two 30-second idle heartbeat intervals and a third interval with four active tasks. The four tasks sent 100 event frames in total. Including the transport comparison below, the run took 181.53 seconds.
 
 | Windows | Devices | Worker FDs idle / busy / released | Worker goroutines idle / busy / released | Worker heap bytes after release | Dedicated streams after release |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0 | 6 / 10 / 6 | 2 / 2 / 2 | 173,536 | 0 |
-| 1,000 | 1,000 | 6 / 10 / 6 | 2 / 2 / 2 | 178,512 | 0 |
-| 10,000 | 10,000 | 6 / 10 / 6 | 2 / 2 / 2 | 178,624 | 0 |
+| 0 | 0 | 6 / 10 / 6 | 2 / 2 / 2 | 174,224 | 0 |
+| 1,000 | 1,000 | 6 / 10 / 6 | 2 / 2 / 2 | 174,944 | 0 |
+| 10,000 | 10,000 | 6 / 10 / 6 | 2 / 2 / 2 | 176,464 | 0 |
 
 The peer observed zero remaining publish streams, device RPCs and pending device actions after every level. A separate bridge fixture sent 201 frames across two targets, observed two handshakes and confirmed both connections closed. Replica tests exercise lost notifications, stale publishers, restricted replay, route deletion, device takeover, late receipts, native probes, and terminal cleanup.
 
 These measurements cover an isolated Go gateway and its task-side client. They do not measure the full application, TypeScript adapter, live execution leases, production TLS, Cloudflare billing or production capacity.
+
+### Transport comparison inside the isolated container
+
+The same load script runs the production Worker publisher and forwarding loop twice. It sends 100 interleaved single-event batches per target to two synthetic operation targets. Each event contains 256 bytes of text. The coalescing interval and observer count are both zero. Each hop handles 200 batches plus two opens and two terminal frames, each with a reply. Both variants delivered 109,262 bytes of serialized gateway request envelopes in order. The HTTP keep-alive implementation exists only in the test. For a shorter run, set `LOOP_GATEWAY_LOAD=1 LOOP_GATEWAY_LOAD_CYCLE=50ms` when invoking the script.
+
+| Measured path | Requests | WS upgrades | TCP connections | TCP payload bytes, both ways | Cold open µs | First batch µs | Batch p50 / p95 µs | Terminal µs | Mean idle until peer close µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Worker to gateway, HTTP downstream | 2 | 2 | 2 | 89,160 | 1,182 | 46 | 26 / 37 | 32 | 4 |
+| Gateway to HTTP receiver | 204 | 0 | 1 | 211,046 | 121 | 30 | 17 / 25 | 17 | 100,090 |
+| Worker to gateway, WS downstream | 2 | 2 | 2 | 89,160 | 311 | 26 | 20 / 27 | 22 | 3 |
+| Gateway to WS receiver | 2 | 2 | 2 | 129,368 | 185 | 14 | 11 / 15 | 9 | 100,771 |
+
+The Worker measures round trips through the downstream acknowledgement. The gateway measures its own nested exchange. Open, first and terminal values use the slower of the two targets. The HTTP connection served both targets serially at the same origin. Each WS peer reused its original upgrade for 100 batches and the terminal frame. Neither mode needed a reconnect. The receiver observed all TCP closes, including the two WS sockets after a test-only 100 ms idle limit.
+
+The comparison uses loopback and a synthetic receiver. It includes upgrade headers, HTTP headers, WebSocket framing and replies. It excludes TLS, network routing, Durable Object storage, contention, actual Cloudflare request counts and billable duration. These figures cannot establish Cloudflare cost or deployment latency.

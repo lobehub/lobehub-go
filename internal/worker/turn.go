@@ -201,10 +201,12 @@ func (t *turn) restore() error {
 	}
 	switch j.Scope {
 	case "visitor":
+		j.OriginActionID = ""
 		if j.Viewer == "" {
 			return invalid("visitor requires a current subject")
 		}
 	case "", "owner":
+		j.OriginActionID = in.GetOriginActionId()
 		if j.Viewer != "" && j.Viewer != j.User {
 			return invalid("owner identity changed")
 		}
