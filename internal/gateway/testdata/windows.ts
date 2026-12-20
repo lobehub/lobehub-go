@@ -14,6 +14,25 @@ const old = process.env.LEGACY_ROOT
 
 const operationId = process.env.TEST_OP!;
 const count = Number(process.env.TEST_WINDOWS);
+// The mux detaches its own callbacks on disconnect. Observe the underlying
+// browser close handshake independently, including the dropped window.
+const live = new Set<WebSocket>();
+const legacy = new Set<WebSocket>();
+const native = WebSocket;
+let cleanCloses = 0;
+globalThis.WebSocket = new Proxy(native, {
+  construct(ctor, args) {
+    const socket = Reflect.construct(ctor, args) as WebSocket;
+    const ticket = new URL(String(args[0])).searchParams.get('token');
+    const sockets = ticket && ticket === process.env.LEGACY_TICKET ? legacy : live;
+    sockets.add(socket);
+    socket.addEventListener('close', (event) => {
+      sockets.delete(socket);
+      if (sockets === live && event.code === 1000) cleanCloses++;
+    }, { once: true });
+    return socket;
+  },
+});
 const input = createInterface({ input: process.stdin });
 const lines = input[Symbol.asyncIterator]();
 const wait = async (reason: string, check: () => boolean) => {
@@ -138,7 +157,11 @@ for (const w of owners) {
   assert.deepEqual(w.current().pendingActions.map(a => a.status), ['approved', 'claimed']);
 }
 const offline = owners[count - 1];
+assert.equal(live.size, count + 2);
+const droppedAt = performance.now();
 offline.mux.disconnect();
+await wait('offline window closed', () => live.size === count + 1);
+const offlineCloseMs = Math.round(performance.now() - droppedAt);
 assert.equal(offline.op.active, true);
 console.log('away');
 assert.equal((await lines.next()).value, 'resume');
@@ -172,10 +195,19 @@ await wait('terminal', () => active.every(w => w.state.ended));
 assert.ok(!all.some(w => w.state.bad));
 assert.ok(!legacyAuth?.state.ended);
 assert.deepEqual([claims, effects, receipts], [count, 1, 1]);
+const closedAt = performance.now();
 for (const w of all) {
   w.stream.dispose();
   w.mux.disconnect();
 }
+await wait('Loop WebSocket close', () => live.size === 0);
+const closeMs = Math.round(performance.now() - closedAt);
+assert.equal(cleanCloses, count + 3);
+// Only the control socket authenticated with the legacy ticket goes to
+// the unrelated old gateway. Leave that deployment's close semantics alone.
+for (const socket of legacy)
+  if ('terminate' in socket && typeof socket.terminate === 'function') socket.terminate();
+globalThis.WebSocket = native;
 const fresh = new LoopSubscription(operationId, 'topic', () => {}, { view: async () => structuredClone(snapshot) });
 bindBrowserActions(fresh, execute, 'reopen', true);
 fresh.refresh();
@@ -184,7 +216,7 @@ assert.deepEqual(fresh.getSnapshot().pendingActions, cards);
 assert.equal(effects, 1);
 fresh.dispose();
 console.log(JSON.stringify({
-  count, claims, effects, receipts,
+  count, claims, effects, receipts, cleanCloses, offlineCloseMs, closeMs,
   gap: offline.state.repairs,
   partialReplay: offline.state.progress,
   views: owners.map(w => w.state.views),
@@ -193,4 +225,3 @@ console.log(JSON.stringify({
   legacyIsolation: !!legacyAuth,
 }));
 input.close();
-process.exit(0);

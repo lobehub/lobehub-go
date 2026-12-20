@@ -129,13 +129,23 @@ To exercise PTY creation and capability discovery through the same host protocol
 
 Set `LOBEHUB_CHECKOUT` to a trusted application checkout with dependencies installed and `LOOP_GATEWAY_FIXTURES` to the local fixture directory to run `go test -race -count=1 -run TestProductFileVersion ./internal/gateway`. The test uses the application's device client and path checks on both routes. It swaps regular files for byte-identical replacements and counts mutation callbacks in a temporary directory.
 
+With the same two variables and Bun on the path, run
+
+```sh
+go test -race -count=1 -v -run 'TestProductMCPCancellation|TestLocalGatewayPeers' ./internal/gateway
+```
+
+`TestProductMCPCancellation` starts the application CLI handlers and Device Gateway client with a temporary home. A loopback host issues synthetic one-use grants. A second handler counts calls and watches the HTTP stream at the MCP endpoint. Each gateway path must cancel the matching parked call, release a second call on device loss, and complete a new call after reconnect. The CLI must exit within two seconds of the last verification. These tests measure transport cancellation. A tool's external effects can remain unknown until the host receives a verified result.
+
+`TestLocalGatewayPeers` requires only `LOOP_GATEWAY_FIXTURES`. It waits for reciprocal close frames on the owner, Workspace, device, terminal and both service connections. Without the fixture directories, only the standalone MCP case runs when `LOBEHUB_CHECKOUT` is set.
+
 To verify multi-window fanout, set `LOBEHUB_CHECKOUT` to an application checkout with the Loop client, `LOBEHUB_LEGACY_CHECKOUT` to a trusted earlier checkout with its v2 mux, `LOOP_GATEWAY_FIXTURES` to the local edge fixtures and `LOOP_TEST_REDIS_URL` to the disposable Redis instance. Run
 
 ```sh
 go test -race -count=1 -v -run 'TestProductMultiWindow|TestFiveWindowsSlowReader|TestQueuePressureOnlyCancelsSlowSubscriber' ./internal/gateway
 ```
 
-The application test runs the browser subscription and projection code in Bun with a simulated host for authorized snapshots and claims. It checks a single tool execution across competing windows, scoped Workspace delivery, delayed tool progress and a clipped replay while the turn is still running. The edge case checks that a legacy ticket receives no Loop events. A separate socket test stops one of five readers, checks its byte budget and verifies that a second operation keeps advancing. Without the earlier checkout, the compatibility window uses the current mux. Missing Redis or edge fixtures skip the corresponding cases.
+The application test runs the browser subscription and projection code in Bun with a simulated host for authorized snapshots and claims. It checks a single tool execution across competing windows, scoped Workspace delivery, delayed tool progress and a clipped replay while the turn is still running. It waits for the dropped window's close frame before reconnecting and for every Loop socket to close normally before the process exits. The edge case checks that a legacy ticket receives no Loop events. Only that separate legacy control socket can be force-closed. A separate socket test stops one of five readers, checks its byte budget and verifies that a second operation keeps advancing. Without the earlier checkout, the compatibility window uses the current mux. Missing Redis or edge fixtures skip the corresponding cases.
 
 ### Local results
 

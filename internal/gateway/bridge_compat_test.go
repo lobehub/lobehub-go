@@ -329,4 +329,39 @@ func TestLocalGatewayPeers(t *testing.T) {
 			t.Fatal("unexpected terminal payload", e)
 		}
 	}
+	// WebSocket.Close waits for the reciprocal close frame. Force-closing
+	// the TCP socket or terminating the application would mask a stuck peer.
+	peers := map[string]*websocket.Conn{"terminal": shell, "owner": browser, "workspace": member}
+	for _, side := range []*bridge.Config{agent, dev} {
+		resource := init.OperationID
+		if side.Role == "device" {
+			resource = "user:alice"
+		}
+		path := "/internal/loop/v1/ws?protocol=1&routeVersion=1&scope=alice&target=" + resource
+		ws, _, e := websocket.Dial(ctx, side.URL+path, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + side.Token}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { ws.CloseNow() })
+		read(t, ws, "hello")
+		peers[side.Role+"-bridge"] = ws
+	}
+	done := make(chan struct{}, len(peers))
+	closePeer := func(name string, ws *websocket.Conn) {
+		started := time.Now()
+		err := ws.Close(websocket.StatusNormalClosure, "done")
+		elapsed := time.Since(started)
+		if err != nil || elapsed > time.Second*2 {
+			t.Errorf("%s close handshake: %v after %s", name, err, elapsed)
+		} else {
+			t.Logf("%s closed in %s", name, elapsed)
+		}
+	}
+	for name, conn := range peers {
+		go func() { closePeer(name, conn); done <- struct{}{} }()
+	}
+	for range peers {
+		<-done
+	}
+	closePeer("executor", executor)
 }
