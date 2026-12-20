@@ -45,6 +45,10 @@ func (t *turn) model(ctx context.Context) error {
 	plan := proto.CloneOf(t.input.Plan)
 	route := plan.Route
 	compiler.FilterBuiltinTools(plan)
+	if _, blocked := compiler.FilterMaterialRoute(plan); blocked {
+		d.NextIntent = "required_material"
+		return t.checkpoint(running)
+	}
 	system := t.input.SystemRole
 	if len(t.input.Plan.Materials) != 0 {
 		system = compiler.System(plan)
