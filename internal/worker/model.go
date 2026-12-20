@@ -28,9 +28,12 @@ func (t *turn) history() []*v1.ModelMessage {
 	return append(messages, t.state.Pending...)
 }
 
-func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string) {
+func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string, blocked map[string]any) {
 	estimate := t.compiled.Estimate
 	panel := compiler.Panel(estimate, req.AttemptId, run.StartedAtMs, run.Usage, disposition)
+	if blocked != nil {
+		panel["blocked"] = blocked
+	}
 	if disposition == "sent" {
 		panel["usageSummary"] = t.usage.totals.panel()
 		if t.usage.prediction != nil {
@@ -54,7 +57,7 @@ func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run
 	t.view.emit(ctx, t.pub, t.j, "context.updated", req.AttemptId, t.j.ViewSeq+1, panel)
 }
 
-func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled, error) {
+func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.ReportedLimit) (*compiler.Compiled, error) {
 	defer t.elapsed(mCompile, time.Now())
 	pins := map[string]bool{}
 	var pending uint32
@@ -65,7 +68,15 @@ func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled
 			pending++
 		}
 	}
-	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler, Repair: policy.Repairs, Previous: previous})
+	repair := policy.Repairs
+	if previous == 0 {
+		repair = 0
+	}
+	out, err := t.engine.Compile(compiler.Input{
+		Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source,
+		Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler,
+		Repair: repair, Previous: previous, Reported: reported,
+	})
 	if err == nil {
 		t.privateFrom = out.PrivateFrom
 		out.Estimate.PendingActions = pending
@@ -80,15 +91,20 @@ func (t *turn) model(ctx context.Context) error {
 	j, d := t.j, t.state
 	var policy loop.Policy
 	var previous uint64
+	var reported *compiler.ReportedLimit
 	no := uint32(len(d.Runs) + 1)
 	t.actionChange = false
 	for {
 		authorized := t.input.Plan
-		out, err := t.compile(&policy, previous)
+		out, err := t.compile(&policy, previous, reported)
 		if err != nil {
 			switch {
 			case errors.Is(err, compiler.ErrBudget):
 				d.NextIntent = "context_budget"
+				var blocked *compiler.BudgetError
+				if errors.As(err, &blocked) {
+					t.blockContext(out, blocked, policy.Repairs)
+				}
 			case errors.Is(err, compiler.ErrRequiredMaterial):
 				d.NextIntent = "required_material"
 			default:
@@ -144,7 +160,17 @@ func (t *turn) model(ctx context.Context) error {
 		if disposition == "sent" {
 			t.usage.record(req, run, evidence, out.Estimate, &t.metrics.usage)
 		}
-		t.contextPanel(ctx, req, run, disposition)
+		var blocked map[string]any
+		if disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
+			reported = reportedLimit(evidence, route)
+			if !decision.Retry && d.NextIntent != "stopped" {
+				blocked = map[string]any{"source": "provider", "repairs": policy.Repairs}
+				if bound, ok := reported.InputBound(route); ok {
+					blocked["input"], blocked["limit"] = reported.Input, bound
+				}
+			}
+		}
+		t.contextPanel(ctx, req, run, disposition, blocked)
 		t.traceModel(req, run, evidence)
 		replaced := !proto.Equal(authorized.Versions, t.input.Plan.Versions) || !proto.Equal(authorized.Route, t.input.Plan.Route)
 		if replaced {
@@ -175,6 +201,9 @@ func (t *turn) model(ctx context.Context) error {
 				t.prefix, t.prefixDigest = nil, ""
 			}
 			d.NextIntent = loop.NextIntent(d.NextIntent == "stopped", t.actionChange, run, len(d.Pending))
+			if d.NextIntent == "error" && disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
+				d.NextIntent = "context_budget"
+			}
 			// With no known work pending, persist the response, diagnostic
 			// delta and exact Commit in one fsync. An input accepted after
 			// this read is still fenced by the host's inbox watermark.
@@ -202,7 +231,13 @@ func (t *turn) model(ctx context.Context) error {
 			d.NextIntent = "plan_changed"
 			return t.checkpoint(running)
 		}
-		previous = out.Estimate.Input
+		if !proto.Equal(authorized.Route, t.input.Plan.Route) || !proto.Equal(authorized.Versions, t.input.Plan.Versions) {
+			reported = nil
+			previous = 0
+		} else if run.ErrorClass == "context_length_exceeded" {
+			// A later transport retry must not repeat the previous shrink.
+			previous = out.Estimate.Input
+		}
 	}
 }
 

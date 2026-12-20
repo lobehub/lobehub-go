@@ -13,10 +13,52 @@ import (
 
 type BudgetError struct {
 	Required, Limit, Largest uint64
+	LargestKind              string
+}
+
+// ReportedLimit is an explicit prompt count paired with the matching limit.
+// The endpoint may report a shared context window or a separate input cap.
+type ReportedLimit struct {
+	Input uint64 `json:"input"`
+	Limit uint64 `json:"limit"`
+	Scope string `json:"scope"`
+}
+
+func (l *ReportedLimit) InputBound(r *v1.Route) (uint64, bool) {
+	if l == nil || r == nil || l.Input == 0 || l.Limit == 0 || max(l.Input, l.Limit) > 1<<53-1 {
+		return 0, false
+	}
+	bound := l.Limit
+	switch l.Scope {
+	case "context":
+		if !r.IndependentWindows {
+			bound = subtract(bound, r.ReservedOutput)
+		}
+	case "input":
+	default:
+		return 0, false
+	}
+	if bound >= l.Input {
+		return 0, false
+	}
+	return bound, true
+}
+
+func largestBlock(groups []exchange, out *Compiled) (string, uint64) {
+	kind, n := "system", Text(out.System)
+	if tools := Tools(out.Plan); tools > n {
+		kind, n = "tools", tools
+	}
+	for _, g := range groups {
+		if m := g.units.Total(); m > n {
+			kind, n = "exchange", m
+		}
+	}
+	return kind, n
 }
 
 func (e *BudgetError) Error() string {
-	return fmt.Sprintf("context cannot fit (required %d, target %d, excess %d, largest exchange %d)", e.Required, e.Limit, subtract(e.Required, e.Limit), e.Largest)
+	return fmt.Sprintf("context cannot fit (required %d, target %d, excess %d, largest %s %d)", e.Required, e.Limit, subtract(e.Required, e.Limit), e.LargestKind, e.Largest)
 }
 func (e *BudgetError) Unwrap() error { return ErrBudget }
 
@@ -140,14 +182,23 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 			ratio = 45
 		}
 		target = min(budget, in.Previous-max(1, (in.Previous/100)*ratio+((in.Previous%100)*ratio)/100))
+		if bound, ok := in.Reported.InputBound(out.Plan.Route); ok {
+			// Scale the previous local estimate into the upstream's units.
+			// Retain at least one percent headroom, even on a small miss.
+			usable := subtract(bound, max(out.Plan.Route.SafetyMargin, max(1, bound/100)))
+			scaled := uint64(float64(in.Previous) * (float64(usable) / float64(in.Reported.Input)))
+			if in.Repair == 1 {
+				target = min(budget, in.Previous-1, scaled)
+			} else {
+				target = min(target, scaled)
+			}
+		}
 	}
 	if out.Raw <= target {
 		return groups, nil
 	}
 	used := out.Raw
-	largest := uint64(0)
 	for i, g := range groups {
-		largest = max(largest, g.units.Total())
 		if used <= target {
 			continue
 		}
@@ -202,7 +253,11 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 		out.Estimate = estimate
 	}
 	if (known && estimate.Input > budget) || (in.Repair > 0 && (estimate.Input >= in.Previous || estimate.Input > target)) {
-		return nil, &BudgetError{Required: estimate.Input, Limit: target, Largest: largest}
+		if in.Repair == 0 {
+			target = budget
+		}
+		kind, largest := largestBlock(result, out)
+		return nil, &BudgetError{Required: estimate.Input, Limit: target, Largest: largest, LargestKind: kind}
 	}
 	return result, nil
 }

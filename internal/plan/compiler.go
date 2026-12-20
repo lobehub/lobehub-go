@@ -41,6 +41,7 @@ type Input struct {
 	// Repair is 0 for the initial request, 1 or 2 after an explicit rejection.
 	Repair   int
 	Previous uint64
+	Reported *ReportedLimit
 }
 
 type Compiled struct {

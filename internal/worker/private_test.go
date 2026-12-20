@@ -79,7 +79,7 @@ func TestCheckpointDoesNotRevivePrivateStateOnNewOwner(t *testing.T) {
 	if err := tr.restore(); err != nil {
 		t.Fatal(err)
 	}
-	out, err := tr.compile(&loop.Policy{}, 0)
+	out, err := tr.compile(&loop.Policy{}, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
