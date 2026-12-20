@@ -24,10 +24,14 @@ func (s *Service) Preview(ctx context.Context, r *connect.Request[v1.PreviewRequ
 	effective := proto.CloneOf(q.Plan)
 	plan.FilterBuiltinTools(effective)
 	_, blocked := plan.FilterMaterialRoute(effective)
-	estimate := plan.Estimate(effective, plan.System(effective), q.Messages)
+	messages, missing, err := plan.PreviewHistory(effective.Route, q.Messages)
+	if err != nil {
+		return nil, invalid("invalid preview history")
+	}
+	estimate := plan.Estimate(effective, plan.System(effective), messages)
 	estimate.OperationId, estimate.HistoryRev, estimate.PendingActions = q.OperationId, q.HistoryRev, q.PendingActions
 	estimate.Unknown = append(estimate.Unknown, q.Unknown...)
-	if blocked && !slices.Contains(estimate.Unknown, "required_material") {
+	if (blocked || missing) && !slices.Contains(estimate.Unknown, "required_material") {
 		estimate.Unknown = append(estimate.Unknown, "required_material")
 	}
 	return connect.NewResponse(estimate), nil

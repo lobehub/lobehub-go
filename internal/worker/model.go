@@ -53,9 +53,17 @@ func (t *turn) model(ctx context.Context) error {
 	if len(t.input.Plan.Materials) != 0 {
 		system = compiler.System(plan)
 	}
+	messages, changes, err := t.projection.Project(route, t.history())
+	if err != nil {
+		d.NextIntent = "invalid_context"
+		if errors.Is(err, compiler.ErrRequiredMaterial) {
+			d.NextIntent = "required_material"
+		}
+		return t.checkpoint(running)
+	}
 	no := uint32(len(d.Runs) + 1)
 	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, no)
-	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: system, Messages: t.history(), RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
+	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: system, Messages: messages, RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
 	raw, err := wire.Marshal(req)
 	if err != nil {
 		return err
@@ -102,7 +110,7 @@ func (t *turn) model(ctx context.Context) error {
 			d.NextIntent = "finish"
 		}
 	}
-	t.traceModel(req, run, evidence)
+	t.traceModel(req, run, evidence, changes)
 	if err = t.checkpoint(running); err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	"github.com/lobehub/lobehub-go/internal/plan"
 )
 
 // A turn has exactly one writer. Provider and tool streams deliver frames to
@@ -33,6 +34,7 @@ type turn struct {
 	contextJSON  string
 	prefix       []*v1.ModelMessage
 	prefixDigest string
+	projection   plan.HistoryProjection
 	renewBy      time.Time
 }
 

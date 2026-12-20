@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/plan"
 )
 
 const (
@@ -26,7 +27,7 @@ var (
 	traceLoss = []byte("incomplete.v1")
 )
 
-func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence) {
+func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence, changes []plan.Change) {
 	if t.input.Plan.TracePolicy != "full" {
 		return
 	}
@@ -35,6 +36,9 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	fields := map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": run.Model, "provider": run.Provider}},
 		"content": run.Response.Content, "reasoning": run.Response.Reasoning, "messagesDelta": []*v1.ModelMessage{run.Response}, "inputTokens": run.Usage.GetInputTokens(), "outputTokens": run.Usage.GetOutputTokens(),
 		"totalCost": float64(run.Usage.GetCostMicros()) / 1e6, "totalTokens": run.Usage.GetTotalTokens(), "events": []any{map[string]any{"type": "stream_end", "finishReason": run.FinishReason}}}
+	if len(changes) > 0 {
+		loop["transformations"] = changes
+	}
 	if t.j.TraceSeq == 0 {
 		fields["messagesBaseline"] = req.Messages
 		fields["toolsetBaseline"] = req.Plan.Tools
