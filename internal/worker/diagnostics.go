@@ -19,6 +19,23 @@ var (
 	traceLoss = []byte("incomplete.v1")
 )
 
+// Match the model adapter's function projection. Never persist the execution
+// contract here, since it includes target, membership and grant identifiers.
+func traceToolset(defs []*v1.ToolDefinition) map[string]any {
+	tools := make([]map[string]any, 0, len(defs))
+	for _, d := range defs {
+		if d == nil {
+			continue
+		}
+		fn := map[string]any{"name": d.Name, "description": d.Description}
+		if schema := json.RawMessage(d.SchemaJson); json.Valid(schema) {
+			fn["parameters"] = schema
+		}
+		tools = append(tools, map[string]any{"type": "function", "function": fn})
+	}
+	return map[string]any{"tools": tools}
+}
+
 func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence) {
 	if req.Plan.TracePolicy != "full" || t.input.Plan.TracePolicy != "full" {
 		return
@@ -37,7 +54,7 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	}
 	if t.j.TraceSeq == 0 {
 		fields["messagesBaseline"] = req.Messages
-		fields["toolsetBaseline"] = req.Plan.Tools
+		fields["toolsetBaseline"] = traceToolset(req.Plan.Tools)
 	}
 	if e != nil {
 		loop["upstreamId"], loop["protocol"], loop["disposition"], loop["encodedBytes"] = e.UpstreamId, e.Protocol, e.Disposition, e.EncodedBytes

@@ -151,3 +151,38 @@ func TestNeverAttachAStaleEvidenceBase(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceToolBaselineHasOnlyModelFields(t *testing.T) {
+	tr := localJournal(t)
+	tr.input.Plan.TracePolicy = "full"
+	def := &v1.ToolDefinition{
+		Name: "list_files", Description: "List files", SchemaJson: `{"type":"object","properties":{"dir":{"type":"string"}}}`,
+		Namespace: "internal-namespace", Executor: "device", Target: "private-device", Scopes: []string{"shared-scope"},
+		DeviceOwnerId: "device-owner", DeviceGrantRevision: "grant-revision", Version: 42, ReadOnly: true,
+	}
+	tr.input.Plan.Tools = []*v1.ToolDefinition{def}
+	before := proto.CloneOf(tr.input.Plan)
+	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "first", Messages: tr.input.Messages}
+	tr.traceModel(req, &v1.RunRecord{RunNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant"}}, nil)
+	if tr.j.TraceIncomplete || len(tr.j.traceRecords) != 1 || !proto.Equal(before, tr.input.Plan) {
+		t.Fatal("tool projection changed the plan or lost a valid step")
+	}
+	var batch v1.TraceBatch
+	if err := proto.Unmarshal(tr.j.traceRecords[0].data[1:], &batch); err != nil {
+		t.Fatal(err)
+	}
+	raw := batch.Steps[0].Payload
+	var step struct{ ToolsetBaseline json.RawMessage }
+	if err := json.Unmarshal(raw, &step); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"tools":[{"function":{"description":"List files","name":"list_files","parameters":{"type":"object","properties":{"dir":{"type":"string"}}}},"type":"function"}]}`
+	if string(step.ToolsetBaseline) != want {
+		t.Errorf("unexpected baseline: %s", step.ToolsetBaseline)
+	}
+	for _, secret := range []string{"internal-namespace", "private-device", "shared-scope", "device-owner", "grant-revision"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Errorf("leaked %q", secret)
+		}
+	}
+}
