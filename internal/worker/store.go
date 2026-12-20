@@ -179,29 +179,54 @@ func save(tx *bolt.Tx, j *job) error {
 	if err := tx.Bucket(jobs).Put(j.key(), raw); err != nil {
 		return err
 	}
-	return tx.Bucket(due).Put(j.index(), nil)
+	return tx.Bucket(due).Put(j.index(), []byte(j.WorkspaceKey))
 }
 
 func (s *journal) next(active map[string]bool) (*job, error) {
+	return s.nextFair(active, nil, "")
+}
+
+// Choose the least represented runnable workspace, oldest job first.
+// Single-slot workers also rotate away from the previous workspace. The
+// index holds only a scope digest, so a large queued Commit is decoded once,
+// never for each skipped job. Older journals use one anonymous FIFO group.
+func (s *journal) nextFair(active map[string]bool, counts map[string]int, last string) (*job, error) {
 	var pending *job
 	err := s.db.View(func(tx *bolt.Tx) error {
-		cursor := tx.Bucket(due).Cursor()
+		var key []byte
+		var group string
+		best := int(^uint(0) >> 1)
 		now := uint64(time.Now().UnixNano())
-		for idx, _ := cursor.First(); idx != nil; idx, _ = cursor.Next() {
+		c := tx.Bucket(due).Cursor()
+		for idx, scope := c.First(); idx != nil; idx, scope = c.Next() {
+			if len(idx) < 8 {
+				return errCorrupt
+			}
 			if binary.BigEndian.Uint64(idx) > now {
 				break
 			}
 			if active[string(idx[8:])] {
 				continue
 			}
-			var j job
-			if err := json.Unmarshal(tx.Bucket(jobs).Get(idx[8:]), &j); err != nil {
-				return err
+			candidate := string(scope)
+			score := counts[candidate]
+			// For equal occupancy, advance in circular scope-key order. A
+			// burst in two busy queues cannot keep a third queue waiting.
+			if score > best || score == best && (last == "" || candidate == group ||
+				(candidate > last) == (group > last) && candidate > group ||
+				candidate <= last && group > last) {
+				continue
 			}
-			pending = &j
-			break
+			key, best, group = idx[8:], score, candidate
+			if score == 0 && last == "" {
+				break
+			}
 		}
-		return nil
+		if key == nil {
+			return nil
+		}
+		pending = &job{}
+		return json.Unmarshal(tx.Bucket(jobs).Get(key), pending)
 	})
 	return pending, err
 }

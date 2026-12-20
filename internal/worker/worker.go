@@ -196,12 +196,15 @@ func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) 
 func (s *Service) run(ctx context.Context) {
 	defer s.wg.Done()
 	active := map[string]bool{}
+	groups := map[string]string{}
+	counts := map[string]int{}
+	last := ""
 	finished := make(chan string, s.cfg.Concurrency)
 	retry := time.NewTicker(500 * time.Millisecond)
 	defer retry.Stop()
 	for {
 		for s.ready.Load() && len(active) < s.cfg.Concurrency {
-			j, err := s.store.next(active)
+			j, err := s.store.nextFair(active, counts, last)
 			if err != nil {
 				slog.Error("cannot read dispatch journal")
 				break
@@ -211,6 +214,9 @@ func (s *Service) run(ctx context.Context) {
 			}
 			key := string(j.key())
 			active[key] = true
+			last = j.WorkspaceKey
+			groups[key] = last
+			counts[last]++
 			s.active.Add(1)
 			s.wg.Add(1)
 			go func() {
@@ -248,6 +254,12 @@ func (s *Service) run(ctx context.Context) {
 		case <-s.notify:
 		case key := <-finished:
 			delete(active, key)
+			group := groups[key]
+			delete(groups, key)
+			counts[group]--
+			if counts[group] == 0 {
+				delete(counts, group)
+			}
 		case <-retry.C:
 		}
 	}
