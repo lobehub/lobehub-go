@@ -43,6 +43,7 @@ type Info struct {
 
 type Request struct {
 	Target
+	CandidateIDs     []string        `json:"candidateIds,omitempty"`
 	Authority        string          `json:"authority,omitempty"`
 	RouteVersion     uint64          `json:"routeVersion,omitempty"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
@@ -69,6 +70,7 @@ type packet struct {
 	Request Request `json:"request"`
 }
 type response struct {
+	Items  []Info `json:"items,omitempty"`
 	Info   Info   `json:"info"`
 	Result Result `json:"result"`
 	Error  string `json:"error,omitempty"`
@@ -132,7 +134,7 @@ func (c Client) call(ctx context.Context, kind string, r Request) (response, err
 	if out.Error != "" {
 		return out, fmt.Errorf("device gateway rejected %s: %s", kind, out.Error)
 	}
-	if kind == "lookup" && out.Info.Target != r.Target || kind != "lookup" && out.Result.Status == "" {
+	if kind == "lookup" && out.Info.Target != r.Target || kind != "lookup" && kind != "lookup_many" && out.Result.Status == "" {
 		return out, errors.New("device gateway reply mismatch")
 	}
 	return out, nil
