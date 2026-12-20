@@ -217,8 +217,18 @@ func (h *Hub) local(ctx context.Context, p packet) response {
 			max(1, rec.RouteVersion) != max(1, r.RouteVersion) {
 			return response{Error: "unknown_dispatch"}
 		}
-		if p.Type == "cancel" && h.detach(rec) != nil {
-			return response{Error: "journal_unavailable"}
+		if p.Type == "cancel" {
+			if h.detach(rec) != nil {
+				return response{Error: "journal_unavailable"}
+			}
+			// Leave the original journal in charge of late receipts. There
+			// may be no reply after an executor aborts a pending request.
+			h.mu.Lock()
+			wait := h.pending[pendingDispatch{rec.Target, rec.SessionEpoch, rec.DispatchID}]
+			h.mu.Unlock()
+			if wait != nil {
+				wait.stop(rec.Outcome)
+			}
 		}
 		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
 			// Cancellation is best effort. Only an executor receipt may
@@ -259,13 +269,13 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		h.mu.Unlock()
 		return response{Error: "busy"}
 	}
-	done := make(chan Result, 1)
+	wait := &dispatchWait{result: make(chan Result, 1)}
 	key := pendingDispatch{s.Target, s.SessionEpoch, r.DispatchID}
 	if h.pending[key] != nil {
 		h.mu.Unlock()
 		return response{Error: "dispatch_in_progress"}
 	}
-	h.pending[key] = done
+	h.pending[key] = wait
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); delete(h.pending, key); h.mu.Unlock() }()
 
@@ -288,10 +298,12 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		release()
 		return response{Result: rec.Outcome}
 	}
-	h.dispatches.Add(1)
 	if s.socket == nil {
 		defer release()
-		if h.offer(s, r, "offer") {
+		if wait.deliver(func() bool {
+			h.dispatches.Add(1)
+			return h.offer(s, r, "offer")
+		}) {
 			return response{Result: Result{Status: "pending"}}
 		}
 		return response{Result: rec.Outcome}
@@ -304,15 +316,18 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		"timeout":    max(1, remaining.Milliseconds()),
 		"toolCall":   map[string]any{"apiName": r.ToolName, "identifier": r.Identifier, "arguments": string(r.Arguments), "type": "tool"},
 	}
-	writeErr := send(s.ctx, s.socket, call)
+	sent := wait.deliver(func() bool {
+		h.dispatches.Add(1)
+		return send(s.ctx, s.socket, call) == nil
+	})
 	release()
-	if writeErr != nil {
+	if !sent {
 		return response{Result: rec.Outcome}
 	}
 	timeout := time.NewTimer(min(remaining, callTimeout))
 	defer timeout.Stop()
 	select {
-	case result := <-done:
+	case result := <-wait.result:
 		if ctx.Err() != nil {
 			_ = h.detach(rec)
 		}

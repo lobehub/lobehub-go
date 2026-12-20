@@ -236,11 +236,59 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	if got, e := caller.Dispatch(ctx, makeRequest(next, "3")); e != nil || got.Status != "completed" || !strings.Contains(string(got.Result), "done") {
 		t.Fatal("fresh action failed", got.Status, e)
 	}
+	// Stop before the CLI sends completionWatch. No completion frame should
+	// be manufactured just to release a synchronous waiter.
+	early := makeRequest(next, "4")
+	go func() {
+		got, e := caller.Dispatch(ctx, early)
+		if e != nil {
+			got.Status = "transport_error"
+		}
+		result <- got
+	}()
+	checkWire(opened, "/mcp/4")
+	for _, mutate := range []func(*device.Request){
+		func(r *device.Request) { r.ActionID = "other" },
+		func(r *device.Request) { r.ToolCallID = "other" },
+		func(r *device.Request) { r.OperationID = "op_go_other" },
+		func(r *device.Request) { r.SessionEpoch = initial.SessionEpoch },
+		func(r *device.Request) { r.WorkspaceID = "other" },
+	} {
+		unbound := early
+		mutate(&unbound)
+		if _, e := caller.Cancel(ctx, unbound); e == nil {
+			t.Fatal("unbound cancellation accepted")
+		}
+	}
+	select {
+	case <-closed:
+		t.Fatal("wrong binding stopped the tool")
+	case <-result:
+		t.Fatal("wrong binding ended the wait")
+	default:
+	}
+	nowStopped := time.Now()
+	if got, e := caller.Cancel(ctx, early); e != nil || got.Status != "unknown" {
+		t.Fatal("cancellation became evidence", got.Status, e)
+	}
+	checkWire(closed, "/mcp/4")
+	select {
+	case got := <-result:
+		if got.Status != "unknown" {
+			t.Fatal("unconfirmed call became evidence", got.Status)
+		}
+		t.Log("early stop released stream and waiter in", time.Since(nowStopped))
+	case <-time.After(time.Second):
+		t.Fatal("early cancellation retained a synchronous waiter")
+	}
+	if got, e := caller.Dispatch(ctx, early); e != nil || got.Status != "unknown" {
+		t.Fatal("cancelled dispatch replay", got.Status, e)
+	}
 	if _, err = fmt.Fprintln(input, "verify"); err != nil {
 		t.Fatal(err)
 	}
 	var totals struct{ Requests, Finished, Errors int }
-	if !scan.Scan() || json.Unmarshal(scan.Bytes(), &totals) != nil || totals.Requests != 3 || totals.Finished != 3 || totals.Errors != 0 || calls.Load() != 3 || redemptions.Load() != 3 {
+	if !scan.Scan() || json.Unmarshal(scan.Bytes(), &totals) != nil || totals.Requests != 4 || totals.Finished != 4 || totals.Errors != 0 || calls.Load() != 4 || redemptions.Load() != 4 {
 		t.Fatal("request replay or leaked dispatch", totals, calls.Load(), redemptions.Load())
 	}
 	input.Close()
@@ -251,5 +299,5 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	if elapsed := time.Since(verified); elapsed > 2*time.Second {
 		t.Fatal("device socket held the CLI open after shutdown", elapsed)
 	}
-	t.Log("three dispatches, three executions, two aborted streams, one confirmed result, no replay; CLI exited after", time.Since(verified))
+	t.Log("four dispatches, four executions, three aborted streams, one confirmed result, no replay; CLI exited after", time.Since(verified))
 }

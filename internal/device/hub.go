@@ -51,7 +51,7 @@ type Hub struct {
 	mu                   sync.Mutex
 	online               map[Target]*session
 	native               map[string]*session
-	pending              map[pendingDispatch]chan Result
+	pending              map[pendingDispatch]*dispatchWait
 	late                 chan struct{}
 	terminals            map[string]*terminal
 	dispatches, receipts atomic.Uint64
@@ -63,6 +63,34 @@ type pendingDispatch struct {
 	Target
 	Epoch uint64
 	ID    string
+}
+
+// A cancel can race the first socket write after the journal reservation.
+// Serialize just that write against stop, without holding the hub lock.
+type dispatchWait struct {
+	sendMu  sync.Mutex
+	stopped bool
+	result  chan Result
+}
+
+func (w *dispatchWait) deliver(send func() bool) bool {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+	return !w.stopped && send()
+}
+
+func (w *dispatchWait) finish(result Result) {
+	select {
+	case w.result <- result:
+	default:
+	}
+}
+
+func (w *dispatchWait) stop(result Result) {
+	w.sendMu.Lock()
+	w.stopped = true
+	w.sendMu.Unlock()
+	w.finish(result)
 }
 
 type session struct {
@@ -147,7 +175,7 @@ func New(cfg Config) (*Hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout,
 		Transport: &http.Transport{MaxConnsPerHost: 32, MaxIdleConns: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: handshakeTimeout}},
-		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]chan Result), terminals: make(map[string]*terminal)}
+		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
 	h.startRoutes()
 	h.late = make(chan struct{}, 1)
 	h.wg.Go(h.deliverLate)

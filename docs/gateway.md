@@ -135,7 +135,7 @@ With the same two variables and Bun on the path, run
 go test -race -count=1 -v -run 'TestProductMCPCancellation|TestLocalGatewayPeers' ./internal/gateway
 ```
 
-`TestProductMCPCancellation` starts the application CLI handlers and Device Gateway client with a temporary home. A loopback host issues synthetic one-use grants. A second handler counts calls and watches the HTTP stream at the MCP endpoint. Each gateway path must cancel the matching parked call, release a second call on device loss, and complete a new call after reconnect. The CLI must exit within two seconds of the last verification. These tests measure transport cancellation. A tool's external effects can remain unknown until the host receives a verified result.
+`TestProductMCPCancellation` starts the application CLI handlers and Device Gateway client with a temporary home. A loopback host issues synthetic one-use grants. A second handler counts calls and watches the HTTP stream at the MCP endpoint. Each gateway path must cancel the matching parked call, release a second call on device loss, complete a new call after reconnect and cancel a fourth before its first progress response. An incorrect operation, action, tool, session or Workspace must leave that last call running. The CLI must exit within two seconds of verification. These tests measure transport cancellation. A tool's external effects can remain unknown until the host receives a verified result.
 
 `TestLocalGatewayPeers` requires only `LOOP_GATEWAY_FIXTURES`. It waits for reciprocal close frames on the owner, Workspace, device, terminal and both service connections. Without the fixture directories, only the standalone MCP case runs when `LOBEHUB_CHECKOUT` is set.
 

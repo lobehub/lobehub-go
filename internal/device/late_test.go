@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+func TestStopBeforeFirstDispatchWrite(t *testing.T) {
+	wait := &dispatchWait{result: make(chan Result, 1)}
+	wait.stop(Result{Status: "unknown"})
+	attempts := 0
+	if wait.deliver(func() bool { attempts++; return true }) || attempts != 0 {
+		t.Fatal("cancelled reservation was written to the device")
+	}
+	if got := <-wait.result; got.Status != "unknown" || got.Result != nil {
+		t.Fatal("cancelled reservation claimed a result")
+	}
+}
+
 func TestLateSyncReceipt(t *testing.T) {
 	for _, mode := range []string{"stop-first", "result-first", "disconnect", "timeout", "replicas", "restart", "rejected"} {
 		t.Run(mode, func(t *testing.T) {
@@ -90,20 +102,31 @@ func TestLateSyncReceipt(t *testing.T) {
 				if _, err := caller.Cancel(caller.ctx, wrong); err == nil {
 					t.Fatal("accepted forged cancellation")
 				}
+				if edge.Stats().Pending != 1 {
+					t.Fatal("wrong cancellation released a pending dispatch")
+				}
 				if got, err := caller.Cancel(caller.ctx, r); err != nil || got.Status != "unknown" {
 					t.Fatal("cancel became receipt", err)
 				}
 				if edge.read(t, ws, "tool_call_cancel")["requestId"] != r.DispatchID {
 					t.Fatal("cancel id")
 				}
+				select {
+				case got := <-done:
+					if got.Status != "unknown" {
+						t.Fatal("cancel fabricated a terminal result", got.Status)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("cancel left a synchronous request waiting for a late reply")
+				}
+				if edge.Stats().Pending != 0 {
+					t.Fatal("cancel left the request registered as active")
+				}
 			}
 			if mode != "result-first" {
 				if err := send(edge.ctx, ws, late); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if mode != "result-first" && mode != "disconnect" && mode != "timeout" {
-				<-done
 			}
 			want := int32(1)
 			if mode == "restart" {

@@ -84,11 +84,8 @@ func (h *Hub) receive(s *session, m envelope) {
 
 func (h *Hub) resolve(key pendingDispatch, result Result) {
 	h.mu.Lock()
-	if ch := h.pending[key]; ch != nil {
-		select {
-		case ch <- result:
-		default:
-		}
+	if wait := h.pending[key]; wait != nil {
+		wait.finish(result)
 	}
 	h.mu.Unlock()
 }
