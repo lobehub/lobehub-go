@@ -109,8 +109,8 @@ func (h *parallelHost) RecordReceipt(_ context.Context, r *connect.Request[v1.Re
 func fakeCall(id string) *v1.ToolCall {
 	return &v1.ToolCall{Id: id, Name: "lookup", ArgumentsJson: `{"q":"one"}`}
 }
-func makeCalls(calls ...*v1.ToolCall) *v1.StreamModelResponse {
-	return &v1.StreamModelResponse{Complete: true, FinishReason: "tool_calls", ToolCalls: calls}
+func makeCalls(q *v1.StreamModelRequest, calls ...*v1.ToolCall) *v1.StreamModelResponse {
+	return &v1.StreamModelResponse{Complete: true, FinishReason: "tool_calls", ToolCalls: calls, Evidence: &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "sent"}}
 }
 
 func TestToolGroups(t *testing.T) {
@@ -135,23 +135,23 @@ func TestToolGroups(t *testing.T) {
 						w := fakeCall("write")
 						w.Name = "write"
 						w.DependsOn = []string{"a", "b"}
-						return makeCalls(fakeCall("a"), fakeCall("b"), w)
+						return makeCalls(q, fakeCall("a"), fakeCall("b"), w)
 					}
 				case "invalid":
-					return makeCalls(fakeCall("a"), fakeCall("a"))
+					return makeCalls(q, fakeCall("a"), fakeCall("a"))
 				case "pending":
 					if i <= 2 {
-						return makeCalls(fakeCall(fmt.Sprint(i)))
+						return makeCalls(q, fakeCall(fmt.Sprint(i)))
 					}
 				case "same-id":
 					if i <= 2 {
-						return makeCalls(fakeCall("same"))
+						return makeCalls(q, fakeCall("same"))
 					}
 				case "stalled":
-					return makeCalls(fakeCall(fmt.Sprint(i)))
+					return makeCalls(q, fakeCall(fmt.Sprint(i)))
 				case "midstream":
 					if i == 1 {
-						return makeCalls(fakeCall("pending"))
+						return makeCalls(q, fakeCall("pending"))
 					}
 					if i == 2 {
 						h.mu.Lock()

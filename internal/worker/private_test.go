@@ -17,7 +17,9 @@ func TestChangedPolicyDropsPriorPrivateContinuation(t *testing.T) {
 			h.provider = func(n int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
 				switch n {
 				case 1:
-					return &v1.StreamModelResponse{Complete: true, ReasoningDelta: "private", ReasoningSignature: "opaque", TextDelta: "answer", FinishReason: "tool_calls", ToolCalls: []*v1.ToolCall{{Name: "lookup", Id: "call", ArgumentsJson: "{}", Signature: "call-signature"}}}
+					frame := makeCalls(q, &v1.ToolCall{Name: "lookup", Id: "call", ArgumentsJson: "{}", Signature: "call-signature"})
+					frame.ReasoningDelta, frame.ReasoningSignature, frame.TextDelta = "private", "opaque", "answer"
+					return frame
 				case 2:
 					h.mu.Lock()
 					defer h.mu.Unlock()

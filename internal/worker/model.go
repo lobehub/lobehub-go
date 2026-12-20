@@ -479,6 +479,13 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					run.ErrorClass, run.FinishReason = "unsupported_tool_call", "error"
 					return evidence
 				}
+				// Never register a proposal on a missing, unbound or ambiguous
+				// final acknowledgement. This small proof is independent of
+				// verbose diagnostics and remains mandatory with tracing off.
+				if len(f.ToolCalls) > 0 && (f.Evidence.GetDisposition() != "sent" || f.Evidence.GetDigest() != req.PlanDigest || f.Evidence.GetErrorClass() != "") {
+					run.ErrorClass, run.FinishReason = "unconfirmed_tool_call", "error"
+					return evidence
+				}
 				run.Response.ToolCalls = f.ToolCalls
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""
