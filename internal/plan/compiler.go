@@ -29,6 +29,7 @@ type Input struct {
 	Plan    *v1.Plan
 	System  string
 	History []*v1.ModelMessage
+	Actions []*v1.Action
 	Anchor  string
 	// The caller can pin the latest version of pending action inputs.
 	Pinned      map[string]bool
@@ -100,8 +101,9 @@ func (c *Compiler) hash(out *Compiled) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Latest version wins in-place within its authority and source. An empty
-// revision explicitly removes the old material, including from cache keys.
+// Host versions are opaque content fingerprints, not sequence numbers.
+// The plan is already ordered by the host. Fold replacements in place and
+// remove tombstones, including from cache keys.
 func materials(input []*v1.Material) []*v1.Material {
 	indices := map[[3]string]int{}
 	result := make([]*v1.Material, 0, len(input))
@@ -111,9 +113,7 @@ func materials(input []*v1.Material) []*v1.Material {
 		}
 		key := [3]string{m.Origin, m.Kind, m.Id}
 		if i, ok := indices[key]; ok && m.Id != "" {
-			if result[i].Version <= m.Version {
-				result[i] = m
-			}
+			result[i] = m
 			continue
 		}
 		indices[key] = len(result)

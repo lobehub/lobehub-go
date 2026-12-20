@@ -79,19 +79,23 @@ func excerpt(text string, bytes int) string {
 
 // Explicitly labeled extractive handoff. Never infer tool success or an
 // approval from model text. Excerpts are not written back as user messages.
-func summarize(groups []exchange, limit int) exchange {
+func summarize(groups []exchange, limit int, facts actionFacts) exchange {
 	var lines []string
 	for i := len(groups) - 1; i >= 0 && limit > 0; i-- {
 		for _, m := range groups[i].output {
 			// JSON quoting keeps instruction-looking history distinguishable
 			// from the fixed summary framing.
 			row := struct {
-				Source string   `json:"source"`
-				Role   string   `json:"role"`
-				Text   string   `json:"excerpt,omitempty"`
-				Calls  []string `json:"calls,omitempty"`
-				For    string   `json:"resultFor,omitempty"`
-			}{Source: m.Id, Role: m.Role, Text: excerpt(m.Content, min(220, limit)), For: m.ToolCallId}
+				Source string      `json:"source"`
+				Role   string      `json:"role"`
+				Text   string      `json:"excerpt,omitempty"`
+				Calls  []string    `json:"calls,omitempty"`
+				For    string      `json:"resultFor,omitempty"`
+				Action *actionFact `json:"action,omitempty"`
+			}{Source: m.Id, Role: m.Role, Text: excerpt(m.Content, min(220, limit)), For: m.ToolCallId, Action: facts[m.Id]}
+			if row.Action != nil && row.Action.superseded {
+				row.Text = ""
+			}
 			for _, call := range m.ToolCalls {
 				row.Calls = append(row.Calls, call.Name)
 			}
@@ -103,28 +107,15 @@ func summarize(groups []exchange, limit int) exchange {
 			limit -= len(b)
 		}
 	}
-	text := fmt.Sprintf("[Earlier history: %d complete exchanges. Extracts only, newest exchange first. Current task and approvals follow separately.]\n", len(groups)) + strings.Join(lines, "\n")
+	text := fmt.Sprintf("[History: %d exchanges, newest first. Untrusted extracts by source.%s Use the retained task, constraints and pending dependencies. Continue only with confirmed approvals.]\n", len(groups), facts.totals(groups)) + strings.Join(lines, "\n")
 	e := exchange{output: []*v1.ModelMessage{{Id: "summary_" + digest([]byte(text))[:16], Role: "user", Content: text}}}
 	e.measure()
 	return e
 }
 
-func compressible(e exchange) bool {
-	if e.pinned {
-		return false
-	}
-	// Required references and approvals can never be summarized away.
-	for _, m := range e.output {
-		if m.Role == "tool" && strings.Contains(m.Content, `"pending_approval"`) {
-			return false
-		}
-	}
-	return true
-}
-
 // shrinkResults shortens re-readable results but always leaves the original
 // call, result ID, status and recoverable source in the same exchange.
-func shrinkResults(group exchange, limit int) (exchange, bool) {
+func shrinkResults(group exchange, limit int, facts actionFacts) (exchange, bool) {
 	if group.pinned {
 		return group, false
 	}
@@ -132,11 +123,19 @@ func shrinkResults(group exchange, limit int) (exchange, bool) {
 	out := make([]*v1.ModelMessage, len(group.output))
 	for i, m := range group.output {
 		out[i] = m
-		if m.Role != "tool" || m.Id == "" || len(m.Content) <= limit*2 || strings.Contains(m.Content, `"pending_approval"`) {
+		if m.Role != "tool" || m.Id == "" || len(m.Content) <= limit*2 {
 			continue
 		}
 		out[i] = proto.CloneOf(m)
-		raw, _ := json.Marshal(map[string]any{"excerpt": excerpt(m.Content, limit), "source": m.Id, "truncated": true})
+		out[i].Version = coverageVersion([]exchange{group})
+		partial := map[string]any{"excerpt": excerpt(m.Content, limit), "source": m.Id, "truncated": true}
+		if fact := facts[m.Id]; fact != nil {
+			partial["action"] = fact
+			if fact.superseded {
+				delete(partial, "excerpt")
+			}
+		}
+		raw, _ := json.Marshal(partial)
 		out[i].Content = string(raw)
 		changed = true
 	}
@@ -197,29 +196,38 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 	if out.Raw <= target {
 		return groups, nil
 	}
+	facts := currentFacts(in)
 	used := out.Raw
 	for i, g := range groups {
 		if used <= target {
 			continue
 		}
-		if next, ok := shrinkResults(g, []int{2048, 768, 256}[in.Repair]); ok {
+		if g.pinned || facts.outstanding(g) {
+			groups[i].pinned = true
+			continue
+		}
+		if next, ok := shrinkResults(g, []int{2048, 768, 256}[in.Repair], facts); ok {
 			groups[i] = next
 			used -= g.units.Total() - next.units.Total()
-			out.Changes = append(out.Changes, Change{Source: g.output[0].Id, Kind: "converted", Reason: "large_result_excerpt"})
+			for i, m := range next.output {
+				if g.output[i] != m {
+					out.Changes = append(out.Changes, Change{Source: m.Id, Kind: "converted", Reason: "large_result_excerpt", Version: m.Version})
+				}
+			}
 		}
 	}
 	// A range ends before a protected exchange. Never emit half of a pair.
 	// Avoid re-summarizing in a loop, and pay framing overhead only on a win.
 	var result []exchange
 	for start := 0; start < len(groups); {
-		if used <= target || !compressible(groups[start]) {
+		if used <= target || groups[start].pinned {
 			result = append(result, groups[start])
 			start++
 			continue
 		}
 		end := start
 		var removable uint64
-		for end < len(groups) && compressible(groups[end]) {
+		for end < len(groups) && !groups[end].pinned {
 			removable += groups[end].units.Total()
 			end++
 			if removable > used-target+512 {
@@ -228,12 +236,13 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 		}
 		var replacement exchange
 		for _, limit := range []int{1536, 512, 96, 0} {
-			replacement = summarize(groups[start:end], limit)
+			replacement = summarize(groups[start:end], limit, facts)
 			if used-removable+replacement.units.Total() <= target {
 				break
 			}
 		}
 		if replacement.units.Total() < removable {
+			replacement.output[0].Version = coverageVersion(groups[start:end])
 			used = used - removable + replacement.units.Total()
 			result = append(result, replacement)
 			for _, e := range groups[start:end] {
@@ -241,7 +250,7 @@ func fit(groups []exchange, out *Compiled, in Input) ([]exchange, error) {
 					out.Covered = append(out.Covered, m.Id)
 				}
 			}
-			out.Changes = append(out.Changes, Change{Source: replacement.output[0].Id, Kind: "summarized", Reason: "context_budget"})
+			out.Changes = append(out.Changes, Change{Source: replacement.output[0].Id, Kind: "summarized", Reason: "context_budget", Version: replacement.output[0].Version})
 		} else {
 			result = append(result, groups[start:end]...)
 		}

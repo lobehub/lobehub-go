@@ -18,10 +18,11 @@ import (
 // Changes describe a transformation of the request, never a migration of the
 // canonical messages. They do not contain prompts, provider handles or media.
 type Change struct {
-	Source string `json:"source"`
-	Kind   string `json:"kind"`
-	Reason string `json:"reason"`
-	Alias  string `json:"alias,omitempty"`
+	Source  string `json:"source"`
+	Kind    string `json:"kind"`
+	Reason  string `json:"reason"`
+	Alias   string `json:"alias,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 type exchange struct {
@@ -30,6 +31,9 @@ type exchange struct {
 	changes         []Change
 	units           Units
 	private, pinned bool
+	// Shared only by copies of this immutable exchange within the compiler.
+	// Most exchanges are never compacted and need no extra hashing.
+	revision *[sha256.Size]byte
 }
 
 type projector struct {
@@ -296,6 +300,9 @@ func span(history []*v1.ModelMessage) int {
 }
 
 func (e *exchange) measure() {
+	if e.revision == nil {
+		e.revision = new([sha256.Size]byte)
+	}
 	e.units = Units{}
 	for _, m := range e.output {
 		e.units.Add(Measure(m))

@@ -74,7 +74,8 @@ func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.
 	}
 	out, err := t.engine.Compile(compiler.Input{
 		Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source,
-		Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler,
+		Actions: t.input.Recovery.Actions,
+		Pinned:  pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler,
 		Repair: repair, Previous: previous, Reported: reported,
 	})
 	if err == nil {
