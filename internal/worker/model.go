@@ -415,8 +415,11 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			timer.Reset(t.nextRenewal())
 		case frame, ok := <-frames:
 			if !ok {
-				if complete && run.ErrorClass == "" && proto.Equal(req.Plan.Versions, t.input.Plan.Versions) {
-					t.prefix, t.prefixDigest = req.Messages, req.PlanDigest
+				if complete && run.ErrorClass == "" {
+					t.engine.AcceptCatalog(t.compiled, req.AttemptId)
+					if proto.Equal(req.Plan.Versions, t.input.Plan.Versions) {
+						t.prefix, t.prefixDigest = req.Messages, req.PlanDigest
+					}
 				}
 				return evidence
 			}

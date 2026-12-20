@@ -18,11 +18,13 @@ import (
 type Compiler struct {
 	// Only the worker's append-only history may opt in. A new source
 	// revision, changed material or changed attachment must replace its node.
-	AppendOnly bool
-	scope      string
-	groups     []exchange
-	references []exchange
-	rolling    []chainEntry
+	AppendOnly   bool
+	scope        string
+	groups       []exchange
+	references   []exchange
+	rolling      []chainEntry
+	catalog      *catalogPlacement
+	catalogScope string
 }
 
 const ToolAnchorFeature = "tool_anchors.v1"
@@ -59,6 +61,7 @@ type Compiled struct {
 	Reused      int
 	Covered     []string
 	PrivateFrom int
+	catalog     *catalogPlacement
 }
 
 type chainEntry struct {
@@ -249,6 +252,7 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		c.references = nil
 		c.rolling = nil
 		c.scope = scope
+		c.catalogScope = catalogScope(plan)
 	}
 	p := projector{route: route, tools: Supports(route, "tools"), ids: map[string]bool{}}
 	var err error
@@ -334,6 +338,9 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		all, err = fit(all, out, in)
 		if err != nil {
 			return out, err
+		}
+		if in.Repair == 0 && !in.Portable {
+			all = c.projectCatalog(all, out)
 		}
 	}
 	for _, group := range all {
