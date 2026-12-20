@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 )
 
@@ -100,6 +101,49 @@ func ptyChannel(channel string) string {
 	return ""
 }
 
+// The device and edge protocol uses exact JS keys. Decoding a JSON struct
+// would also accept case-folded keys that older clients don't implement.
+func capabilityFields(raw json.RawMessage) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if len(raw) > 32<<10 || json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func SupportsMCP(raw json.RawMessage) bool {
+	return string(capabilityFields(raw)["loopMcpV1"]) == "true"
+}
+
+// ValidLocalArguments is checked on the claimed arguments and at handoff
+// to the current session. Only the endpoint can validate physical paths.
+func ValidLocalArguments(args, capabilities json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
+		return false
+	}
+	const key = "__loopDirectory"
+	for k := range fields {
+		if k != key && strings.EqualFold(k, key) {
+			return false
+		}
+	}
+	grant, scoped := fields[key]
+	if !scoped {
+		return true
+	}
+	var bounds map[string]string
+	if string(capabilityFields(capabilities)["loopDirectoryV1"]) != "true" || json.Unmarshal(grant, &bounds) != nil || len(bounds) != 2 {
+		return false
+	}
+	for _, k := range []string{"root", "path"} {
+		if bounds[k] == "" || strings.ContainsRune(bounds[k], 0) {
+			return false
+		}
+	}
+	return true
+}
+
 func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage {
 	var caps struct {
 		Directory bool   `json:"loopDirectoryV1,omitempty"`
@@ -110,12 +154,14 @@ func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage 
 			Simulator bool `json:"simulator"`
 		} `json:"streaming,omitempty"`
 	}
-	if len(raw) > 32<<10 || len(raw) > 0 && json.Unmarshal(raw, &caps) != nil {
-		return json.RawMessage("{}")
+	fields := capabilityFields(raw)
+	caps.Directory = string(fields["loopDirectoryV1"]) == "true"
+	caps.MCP = string(fields["loopMcpV1"]) == "true"
+	if raw := fields["streaming"]; raw != nil && json.Unmarshal(raw, &caps.Streaming) != nil {
+		caps.Streaming = nil
 	}
 	// The gateway connection chooses the PTY host. Ignore any attempt to
 	// self-advertise this server capability in an arbitrary device payload.
-	caps.PTY = ""
 	if len(channel) == 1 {
 		caps.PTY = ptyChannel(channel[0])
 	}

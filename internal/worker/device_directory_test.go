@@ -26,9 +26,19 @@ func TestDeviceDirectoryOnlyUsesTheClaim(t *testing.T) {
 		t.Fatal("directory feature not negotiated")
 	}
 	bounded := &v1.ClaimResponse{DeviceArgumentsJson: proto.String(`{"__loopDirectory":{"root":"/checked","path":"/checked/docs"}}`)}
-	for _, raw := range []string{`{}`, `{"loopDirectoryV1":false}`, `{"loopDirectoryV1":"true"}`} {
+	for _, raw := range []string{`{}`, `{"loopDirectoryV1":false}`, `{"loopDirectoryV1":"true"}`, `{"LOOPDIRECTORYV1":true}`} {
 		if _, ok := boundDeviceArgs(def, call, bounded, true, []byte(raw)); ok {
 			t.Fatal("accepted incompatible client after reconnect")
+		}
+	}
+	for _, raw := range []string{
+		`{"__loopDirectory":{"Root":"/wrong","Path":"/wrong"}}`,
+		`{"__LOOPDIRECTORY":{"root":"/wrong","path":"/wrong"}}`,
+		`{"__loopDirectory":{"root":"/wrong","path":"/wrong","extra":true}}`,
+		`{"__loopDirectory":{"root":"/wrong","path":"\u0000"}}`,
+	} {
+		if _, ok := boundDeviceArgs(def, call, &v1.ClaimResponse{DeviceArgumentsJson: &raw}, true, []byte(`{"loopDirectoryV1":true}`)); ok {
+			t.Fatal("accepted an ambiguous physical path grant")
 		}
 	}
 	if _, ok := boundDeviceArgs(def, call, bounded, true, []byte(`{"loopDirectoryV1":true}`)); !ok {

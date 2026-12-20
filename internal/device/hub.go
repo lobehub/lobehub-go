@@ -252,13 +252,8 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{Info: Info{Target: t, Online: true, RouteVersion: h.cfg.RouteVersion, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
-	if ws != nil && len(client) == 1 {
-		var advertised struct {
-			Terminal bool `json:"terminalRpc"`
-		}
-		if json.Unmarshal(capabilities, &advertised) == nil && advertised.Terminal {
-			s.Channel = ptyChannel(client[0])
-		}
+	if ws != nil && len(client) == 1 && string(capabilityFields(capabilities)["terminalRpc"]) == "true" {
+		s.Channel = ptyChannel(client[0])
 	}
 	if h.replicas != nil {
 		if err := h.replicas.take(s); err != nil {

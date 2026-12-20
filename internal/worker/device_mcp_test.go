@@ -15,7 +15,7 @@ func TestDeviceMCPProof(t *testing.T) {
 		t.Fatal("untrusted executor")
 	}
 	req := device.Request{ActionID: "id", DispatchID: "dispatch", Arguments: json.RawMessage(`{"key":"private"}`)}
-	for _, caps := range []string{`{}`, `{"loopMcpV1":false}`, `{"loopMcpV1":"true"}`} {
+	for _, caps := range []string{`{}`, `{"loopMcpV1":false}`, `{"loopMcpV1":"true"}`, `{"LOOPMCPV1":true}`} {
 		if prepareDeviceMCP(&req, device.Info{Capabilities: json.RawMessage(caps)}, "grant") {
 			t.Fatal("unsupported device")
 		}

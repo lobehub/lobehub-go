@@ -92,20 +92,10 @@ func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimR
 		return nil, false
 	}
 	args := json.RawMessage(grant.GetDeviceArgumentsJson())
-	var fields map[string]json.RawMessage
-	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
+	// Presence is advisory. A reconnect between projection and claim can
+	// replace the device with a client lacking physical-path enforcement.
+	if !device.ValidLocalArguments(args, capabilities) {
 		return nil, false
-	}
-	if grant, ok := fields["__loopDirectory"]; ok {
-		// Presence is advisory. A reconnect between projection and claim can
-		// replace the device with a client lacking physical-path enforcement.
-		var bounds struct{ Root, Path string }
-		var caps struct {
-			Directory bool `json:"loopDirectoryV1"`
-		}
-		if json.Unmarshal(grant, &bounds) != nil || bounds.Root == "" || bounds.Path == "" || json.Unmarshal(capabilities, &caps) != nil || !caps.Directory {
-			return nil, false
-		}
 	}
 	return args, true
 }

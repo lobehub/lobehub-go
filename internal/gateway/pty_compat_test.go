@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -100,9 +101,27 @@ func TestDirectoryAndTerminalTransports(t *testing.T) {
 				}
 				return resp.StatusCode, opened.Data.ID
 			}
-			old := connect(map[string]any{"loopPtyV1": "cli", "loopDirectoryV1": "true", "private": "hide"})
+			old := connect(map[string]any{"loopPtyV1": "cli", "TERMINALRPC": true, "LOOPMCPV1": true, "loopDirectoryV1": "true", "LOOPDIRECTORYV1": true, "private": "hide"})
 			if got := lookup(); got != "{}" {
 				t.Fatal("older client advertised capabilities", got)
+			}
+			grant := func() device.Request {
+				info, err := client.Lookup(t.Context(), target)
+				if err != nil || !info.Online {
+					t.Fatal("lost session", err)
+				}
+				return device.Request{
+					Target: target, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash,
+					OperationID: "op_go_scoped", ActionID: "a", DispatchID: "d", ToolCallID: "t",
+					Identifier: "lobe-local-system", ToolName: "readFile",
+					Arguments:  json.RawMessage(`{"__loopDirectory":{"root":"/demo","path":"/demo/docs"},"path":"/demo/docs/readme"}`),
+					DeadlineMS: time.Now().Add(time.Minute).UnixMilli(),
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if _, err := client.Dispatch(ctx, grant()); err == nil || ctx.Err() != nil {
+				t.Fatal("directory dispatch was not explicitly rejected on older client", err)
 			}
 			if status, _ := post(proof("terminal-rpc", body)); status != 412 {
 				t.Fatal("ungated terminal", status)
@@ -111,6 +130,18 @@ func TestDirectoryAndTerminalTransports(t *testing.T) {
 			ws := connect(map[string]any{"loopPtyV1": "desktop", "loopDirectoryV1": true, "terminalRpc": true, "loopMcpV1": true, "private": "hide"})
 			if got := lookup(); got != `{"loopDirectoryV1":true,"loopMcpV1":true,"loopPtyV1":"cli"}` {
 				t.Fatal("incorrect public projection", got)
+			}
+			req := grant()
+			completed := make(chan device.Result, 1)
+			go func() { res, _ := client.Dispatch(t.Context(), req); completed <- res }()
+			call := read(t, ws, "tool_call_request")
+			args := call["toolCall"].(map[string]any)["arguments"]
+			if args != string(req.Arguments) {
+				t.Fatal("directory grant changed in transit")
+			}
+			write(t, ws, map[string]any{"type": "tool_call_response", "requestId": call["requestId"], "result": map[string]any{"success": true, "content": "done"}})
+			if got := <-completed; got.Status != "completed" {
+				t.Fatal("valid directory invocation failed", got.Status)
 			}
 			token := proof("terminal-rpc", body)
 			result := make(chan bool, 1)

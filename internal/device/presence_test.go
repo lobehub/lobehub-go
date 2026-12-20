@@ -10,6 +10,18 @@ import (
 	"testing"
 )
 
+func TestPublicCapabilitiesRequireExactFlags(t *testing.T) {
+	for _, tc := range []struct{ raw, channel, expected string }{
+		{`{"LOOPMCPV1":true,"LOOPDIRECTORYV1":true,"loopPtyV1":"cli"}`, "", `{}`},
+		{`{"loopMcpV1":"true","loopDirectoryV1":true,"private":"hidden"}`, "invalid", `{"loopDirectoryV1":true}`},
+		{`{"loopMcpV1":true,"loopDirectoryV1":"true","loopPtyV1":"desktop","streaming":"bad"}`, "cli", `{"loopMcpV1":true,"loopPtyV1":"cli"}`},
+	} {
+		if got := string(PublicCapabilities(json.RawMessage(tc.raw), tc.channel)); got != tc.expected {
+			t.Fatalf("unexpected public flags %q", got)
+		}
+	}
+}
+
 func TestLookupManyOnDemand(t *testing.T) {
 	const token = "synthetic-test-device-gateway-token"
 	var opens, checks atomic.Int64

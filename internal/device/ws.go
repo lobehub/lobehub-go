@@ -245,6 +245,10 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	if !h.current(s, false) || s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
 		return response{Error: "stale_session"}
 	}
+	if r.Identifier == "lobe-device-mcp" && (r.ToolName != "execute" || !SupportsMCP(s.Capabilities)) ||
+		r.Identifier == "lobe-local-system" && !ValidLocalArguments(r.Arguments, s.Capabilities) {
+		return response{Error: "unsupported_capability"}
+	}
 	h.mu.Lock()
 	if h.online[s.Target] != s || s.ctx.Err() != nil {
 		h.mu.Unlock()

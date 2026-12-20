@@ -19,10 +19,7 @@ func isDeviceMCP(def *v1.ToolDefinition) bool {
 // The device redeems this one-purpose proof directly at the host. Neither
 // the raw action grant nor connector credentials are copied to a gateway.
 func prepareDeviceMCP(req *device.Request, info device.Info, grant string) bool {
-	var flags struct {
-		LoopMCP bool `json:"loopMcpV1"`
-	}
-	if grant == "" || req.ActionID == "" || req.DispatchID == "" || json.Unmarshal(info.Capabilities, &flags) != nil || !flags.LoopMCP {
+	if grant == "" || req.ActionID == "" || req.DispatchID == "" || !device.SupportsMCP(info.Capabilities) {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(grant))
