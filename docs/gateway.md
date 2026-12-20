@@ -122,8 +122,32 @@ go test -race ./cmd/gateway ./internal/gateway ./internal/device ./internal/brid
   LOOP_TEST_REDIS_URL="redis://$endpoint/0" go test -race -count=2 ./internal/gateway ./internal/device
 )
 
-LOOP_LOAD_IMAGE=redis:7-alpine scripts/gateway-load.sh
+scripts/gateway-load.sh
+scripts/gateway-load.sh reconnect > reconnect.log 2>&1
 ```
+
+### Reconnect and half-open sockets
+
+The load script requires a Linux Docker engine on amd64 or arm64. It builds a Linux test binary, mounts only that binary in a read-only container and disables external networking. It sets a four-CPU, 4 GiB limit and a container-local open-file limit. Set `LOOP_LOAD_IMAGE` to an available Linux image to override the default `alpine:3.22`. Both modes use 10,000 signed users by default. `LOOP_GATEWAY_LOAD` accepts 1 through 10,000.
+
+`idle` is the default mode and includes the HTTP and WebSocket transport comparison. Select `reconnect` separately. A small reconnect run still waits for the real 120-second device lease and 180-second browser idle timeout. Allow about four minutes. For a quick idle check and a small reconnect run, use
+
+```sh
+LOOP_GATEWAY_LOAD=20 LOOP_GATEWAY_LOAD_CYCLE=50ms scripts/gateway-load.sh idle
+LOOP_GATEWAY_LOAD=1 scripts/gateway-load.sh reconnect
+```
+
+The reconnect test opens a browser with one pending subscription and one device per user. It rotates loopback listeners on the same gateway to avoid exhausting the namespace's ephemeral ports. During each of three rounds the Worker runs four separate turns. Half of the client pairs disconnect abruptly, the rest open replacements first, then all restore their subscription and exchange heartbeats. The test checks the admission, model and commit totals, waits for the four dedicated publishing connections to close and observes HTTP pool expiry independently.
+
+After the third round, one tenth of the users (at least one) stop all traffic without closing TCP. The other users continue heartbeats. The test samples on both sides of each expiry boundary, reads the server-initiated disconnects before replacing the silent clients, then explicitly disconnects everyone. It checks the remaining browser slots, subscriptions, device sessions, Worker jobs, outbound pools, file descriptors and goroutines. Completed operations may still have bounded replay records.
+
+Each `reconnect` sample contains a JSON object in the verbose test log. `phase` identifies the stage and `elapsed_ms` is relative to the initial measurement. `gateway` counts users, sockets, subscriptions, publishers and pending work. `gateway_and_clients` measures the combined driver and gateway process. `worker` measures the child process and includes peer-side request counts. `worker_pool` counts the idle and newly opened HTTP connections seen by the two synthetic services. To collect JSON Lines from a saved log, run
+
+```sh
+awk '/load_reconnect_test.go:[0-9]+: \{/ { sub(/^[^{]*/, ""); print }' reconnect.log
+```
+
+### Replica and edge fixtures
 
 When both trusted edge fixture checkouts are installed locally, set `LOOP_GATEWAY_FIXTURES` to their absolute parent directory and run `go test -race -count=1 -run 'Test(Local(GatewayPeers|GatewayPeerRolloutAndRollback|PeerRevoke|IndependentGatewayRoles)|PublisherCursors)$' ./internal/gateway`. Set `LOOP_TEST_REDIS_URL` as above to include cross-replica cursor recovery. The tests start local fixture processes with temporary configuration, synthetic keys and local bindings only. They cover both edge roles together and each in isolation, including revocation and scoped observation. No production routes or credentials are required.
 
@@ -159,7 +183,7 @@ go test -race -count=1 -v -run 'TestProductMultiWindow|TestFiveWindowsSlowReader
 
 The application test runs the browser subscription and projection code in Bun with a simulated host for authorized snapshots and claims. It checks a single tool execution across competing windows, scoped Workspace delivery, delayed tool progress and a clipped replay while the turn is still running. It waits for the dropped window's close frame before reconnecting and for every Loop socket to close normally before the process exits. The edge case checks that a legacy ticket receives no Loop events. Only that separate legacy control socket can be force-closed. A separate socket test stops one of five readers, checks its byte budget and verifies that a second operation keeps advancing. Without the earlier checkout, the compatibility window uses the current mux. Missing Redis or edge fixtures skip the corresponding cases.
 
-### Local results
+### Local idle results
 
 One isolated Linux arm64 run used a four-CPU, 4 GiB container. A child process hosted a single Go Worker service, its HTTP listener, private transport pools, persistent journal and queue. The parent hosted the gateway, browser and device sockets, and two separate synthetic Connect servers for turn storage and the model adapter. At each nonzero level the clients crossed two idle 30-second heartbeat intervals and a third interval with four concurrent turns. Each turn received 25 model deltas and a terminal model frame. Including the transport comparison below and the final idle timeout, the run took 196.92 seconds.
 
@@ -173,9 +197,24 @@ All twelve turns had exactly one acquire, model call and commit. No idle user tr
 
 This measures the Go Worker service on its single-model execution path. The two synthetic servers exclude production TypeScript execution, database leases, external providers and Cloudflare billing. Separate tests cover lost notifications, stale publishers, scoped replay, device takeover, late receipts, read-only probes and terminal cleanup.
 
+### Local reconnect results
+
+An isolated Linux arm64 run with the same four-CPU, 4 GiB limits and `LOOP_LOAD_IMAGE=alpine:3.20` took 250.36 seconds for 10,000 user pairs. Each of the three full reconnects kept four turns active. After each batch the dedicated publisher count returned to zero and the two idle HTTP connections expired within 15.2 seconds of the release sample. The host observed 12 acquires, 12 model calls and 12 commits, with no Worker retries.
+
+| Sample | Browsers and subscriptions | Devices | Gateway and clients FDs / goroutines | Worker FDs / goroutines |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 0 | 0 | 20 / 16 | 8 / 8 |
+| Idle after round 3 | 10,000 | 10,000 | 40,020 / 30,016 | 8 / 8 |
+| 130 seconds without heartbeats for 1,000 pairs | 10,000 | 9,000 | 39,020 / 29,016 | 8 / 8 |
+| 190 seconds without heartbeats | 9,000 | 9,000 | 38,020 / 27,016 | 8 / 8 |
+| All clients rejoined | 10,000 | 10,000 | 40,020 / 30,016 | 8 / 8 |
+| Disconnected | 0 | 0 | 20 / 16 | 8 / 8 |
+
+All 2,000 silent sockets observed a remote disconnect before rejoining. The final sample had 12 bounded replay records and zero running operations. This measures connection lifetime with synthetic peers on loopback. Production capacity depends on traffic, infrastructure and network behavior.
+
 ### Transport comparison inside the isolated container
 
-The same load script runs the production Worker publisher and forwarding loop twice. It sends 100 interleaved single-event batches per target to two synthetic operation targets. Each event contains 256 bytes of text. The coalescing interval and observer count are both zero. Each hop handles 200 batches plus two opens and two terminal frames, each with a reply. Both variants delivered 109,262 bytes of serialized gateway request envelopes in order. The HTTP keep-alive implementation exists only in the test. For a shorter run, set `LOOP_GATEWAY_LOAD=1 LOOP_GATEWAY_LOAD_CYCLE=50ms` when invoking the script.
+The default `idle` mode runs the production Worker publisher and forwarding loop twice. It sends 100 interleaved single-event batches per target to two synthetic operation targets. Each event contains 256 bytes of text. The coalescing interval and observer count are both zero. Each hop handles 200 batches plus two opens and two terminal frames, each with a reply. Both variants delivered 109,262 bytes of serialized gateway request envelopes in order. The HTTP keep-alive implementation exists only in the test. For a shorter run, set `LOOP_GATEWAY_LOAD=1 LOOP_GATEWAY_LOAD_CYCLE=50ms` when invoking the script.
 
 | Measured path | Requests | WS upgrades | TCP connections | TCP payload bytes, both ways | Cold open µs | First batch µs | Batch p50 / p95 µs | Terminal µs | Mean idle until peer close µs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

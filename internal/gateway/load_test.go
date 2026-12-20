@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,7 +64,14 @@ func workerProcess(t *testing.T, url, token string) func(string) processSample {
 	}
 	t.Cleanup(func() {
 		in.Close()
-		if err := cmd.Wait(); err != nil {
+		// A failed heartbeat or dial can strand an active synthetic model
+		// waiting for "end". Do not leave its Worker waiting for the test timeout.
+		if t.Failed() {
+			cancel()
+		}
+		stop := time.AfterFunc(5*time.Second, cancel)
+		defer stop.Stop()
+		if err := cmd.Wait(); err != nil && !t.Failed() {
 			t.Error("worker exit", err)
 		}
 	})
@@ -122,6 +130,9 @@ func parallelLoad(t *testing.T, from, to int, f func(int) error) {
 	for lane := range 48 {
 		wg.Go(func() {
 			for i := from + lane; i < to; i += 48 {
+				if len(failures) != 0 {
+					return
+				}
 				if err := f(i); err != nil {
 					select {
 					case failures <- fmt.Errorf("client %d: %w", i, err):
@@ -185,49 +196,154 @@ func clientPair(ctx context.Context, cfg Config, windowURL, deviceURL string, n 
 	return pair, nil
 }
 
-// Opt in explicitly. The test opens real loopback sockets and never changes
-// host limits. Use separate listeners for the two ingress roles.
-func TestGatewayIdleScale(t *testing.T) {
-	maxCount, err := strconv.Atoi(os.Getenv("LOOP_GATEWAY_LOAD"))
-	if err != nil || maxCount < 1 {
-		t.Skip("set LOOP_GATEWAY_LOAD to a positive window/device count")
+// Each mode is opt-in. Thousands of loopback sockets require an isolated
+// Linux network namespace even when the driver runs on another OS.
+func loadCount(t *testing.T, mode string) int {
+	t.Helper()
+	selected := os.Getenv("LOOP_GATEWAY_LOAD_MODE")
+	if selected == "" {
+		selected = "idle"
 	}
-	if os.Getenv("LOOP_LOAD_ISOLATED") != "1" {
-		t.Fatal("use scripts/gateway-load.sh for high connection counts")
+	if selected != mode || os.Getenv("LOOP_GATEWAY_LOAD") == "" {
+		t.Skipf("run scripts/gateway-load.sh %s", mode)
 	}
-	if maxCount > 10000 {
-		t.Fatal("test limited to 10,000 windows and devices")
+	if runtime.GOOS != "linux" || os.Getenv("LOOP_LOAD_ISOLATED") != "1" {
+		t.Fatal("use scripts/gateway-load.sh in an isolated Linux container")
 	}
-	t.Run("bridge", profileGatewayTransport)
-	cycle := 30 * time.Second
-	if raw := os.Getenv("LOOP_GATEWAY_LOAD_CYCLE"); raw != "" {
-		cycle, err = time.ParseDuration(raw)
-		if err != nil || cycle <= 0 || cycle > 35*time.Second {
-			t.Fatal("invalid heartbeat interval")
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range interfaces {
+		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0 {
+			t.Fatal("load test requires a network namespace with only loopback enabled")
 		}
 	}
+	count, err := strconv.Atoi(os.Getenv("LOOP_GATEWAY_LOAD"))
+	if err != nil || count < 1 || count > 10000 {
+		t.Fatal("LOOP_GATEWAY_LOAD must be between 1 and 10000")
+	}
+	return count
+}
+
+type loadHarness struct {
+	gw        *Server
+	step      func(string) processSample
+	clients   [][2]*websocket.Conn
+	listeners [][2]string
+}
+
+func newLoadHarness(t *testing.T, count, listeners int) *loadHarness {
+	t.Helper()
 	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: rand.Text() + rand.Text(), DeviceJournal: filepath.Join(t.TempDir(), "devices.db"), ReceiptToken: rand.Text() + rand.Text(), HostURL: "http://127.0.0.1:1"}
 	gw, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	windows, devices := httptest.NewServer(gw), httptest.NewServer(gw)
-	defer windows.Close()
-	defer devices.Close()
-	defer gw.Close()
-	step := workerProcess(t, windows.URL, cfg.ServiceToken)
-	clients := make([][2]*websocket.Conn, maxCount)
-	closeAll := func() {
-		parallelLoad(t, 0, len(clients), func(i int) error {
-			for _, ws := range clients[i] {
-				if ws != nil {
-					_ = ws.CloseNow()
-				}
-			}
-			return nil
-		})
+	h := &loadHarness{gw: gw, clients: make([][2]*websocket.Conn, count)}
+	for range listeners {
+		windows, devices := httptest.NewServer(gw), httptest.NewServer(gw)
+		t.Cleanup(windows.Close)
+		t.Cleanup(devices.Close)
+		h.listeners = append(h.listeners, [2]string{windows.URL, devices.URL})
 	}
-	defer closeAll()
+	t.Cleanup(func() {
+		if err := gw.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	h.step = workerProcess(t, h.listeners[0][0], cfg.ServiceToken)
+	t.Cleanup(func() { h.disconnect(t) })
+	return h
+}
+
+func closeLoadPair(pair [2]*websocket.Conn) {
+	for _, ws := range pair {
+		if ws != nil {
+			_ = ws.CloseNow()
+		}
+	}
+}
+
+func (h *loadHarness) disconnect(t *testing.T) {
+	parallelLoad(t, 0, len(h.clients), func(i int) error {
+		closeLoadPair(h.clients[i])
+		h.clients[i] = [2]*websocket.Conn{}
+		return nil
+	})
+}
+
+func (h *loadHarness) connect(t *testing.T, from, to, round int, subscribe bool) {
+	t.Helper()
+	endpoint := h.listeners[round%len(h.listeners)]
+	parallelLoad(t, from, to, func(i int) error {
+		ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+		defer stop()
+		// Alternate abrupt disconnect and takeover before closing the prior
+		// pair. Keep the prior pair reachable by cleanup if the dial fails.
+		old := h.clients[i]
+		if (i+round)%2 == 0 {
+			closeLoadPair(old)
+			old = [2]*websocket.Conn{}
+			h.clients[i] = old
+		}
+		pair, err := clientPair(ctx, h.gw.cfg, endpoint[0], endpoint[1], i)
+		if err != nil {
+			closeLoadPair(pair)
+			return err
+		}
+		h.clients[i] = pair
+		closeLoadPair(old)
+		if !subscribe {
+			return nil
+		}
+		req := request{Type: "subscribe", OperationID: fmt.Sprintf("op_go_idle_%d", i)}
+		if err := wsjson.Write(ctx, pair[0], req); err != nil {
+			return err
+		}
+		var reply struct {
+			Type        string
+			OperationID string
+			Pending     bool
+		}
+		if err := wsjson.Read(ctx, pair[0], &reply); err != nil || reply.Type != "resume_complete" || !reply.Pending || reply.OperationID != req.OperationID {
+			return errors.New("idle subscription not restored")
+		}
+		return nil
+	})
+}
+
+func (h *loadHarness) heartbeat(t *testing.T, from, to int) {
+	t.Helper()
+	parallelLoad(t, from, to, func(i int) error {
+		ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+		defer stop()
+		for _, ws := range h.clients[i] {
+			if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"heartbeat"}`)); err != nil {
+				return err
+			}
+			var ack struct{ Type string }
+			if err := wsjson.Read(ctx, ws, &ack); err != nil || ack.Type != "heartbeat_ack" {
+				return errors.New("heartbeat failed")
+			}
+		}
+		return nil
+	})
+}
+
+func TestGatewayIdleScale(t *testing.T) {
+	maxCount := loadCount(t, "idle")
+	t.Run("bridge", profileGatewayTransport)
+	cycle := 30 * time.Second
+	if raw := os.Getenv("LOOP_GATEWAY_LOAD_CYCLE"); raw != "" {
+		var err error
+		cycle, err = time.ParseDuration(raw)
+		if err != nil || cycle <= 0 || cycle > 35*time.Second {
+			t.Fatal("invalid heartbeat interval")
+		}
+	}
+	h := newLoadHarness(t, maxCount, 1)
+	gw, step := h.gw, h.step
 	var baseline processSample
 	var completed int32
 	prior := 0
@@ -238,13 +354,7 @@ func TestGatewayIdleScale(t *testing.T) {
 	levels = append(levels, maxCount)
 	for _, count := range levels {
 		began := time.Now()
-		parallelLoad(t, prior, count, func(i int) error {
-			ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
-			defer stop()
-			pair, e := clientPair(ctx, cfg, windows.URL, devices.URL, i)
-			clients[i] = pair
-			return e
-		})
+		h.connect(t, prior, count, 0, false)
 		prior = count
 		t.Logf("connected %d pairs in %s", count, time.Since(began).Round(time.Millisecond))
 		heartbeat := func() {
@@ -256,20 +366,7 @@ func TestGatewayIdleScale(t *testing.T) {
 				t.Fatal(t.Context().Err())
 			case <-time.After(cycle):
 			}
-			parallelLoad(t, 0, count, func(i int) error {
-				ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
-				defer stop()
-				for _, ws := range clients[i] {
-					if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"heartbeat"}`)); err != nil {
-						return err
-					}
-					var ack struct{ Type string }
-					if err := wsjson.Read(ctx, ws, &ack); err != nil || ack.Type != "heartbeat_ack" {
-						return errors.New("heartbeat failed")
-					}
-				}
-				return nil
-			})
+			h.heartbeat(t, 0, count)
 		}
 		for range 2 {
 			heartbeat()
