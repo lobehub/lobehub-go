@@ -75,6 +75,9 @@ func TestNativeConnectRuntime(t *testing.T) {
 	}
 	client := &http.Client{Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
+	t.Run("switch-and-repair", func(t *testing.T) {
+		runRouteMatrix(t, rpc.NewAdapterServiceClient(client, endpoint), true)
+	})
 	for _, provider := range []string{"anthropic", "openai"} {
 		scenarios := []string{"function", "untraced", "hosted", "mixed", "eof", "partialHosted", "catalog", "policy"}
 		if provider == "anthropic" {

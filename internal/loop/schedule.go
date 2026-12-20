@@ -66,7 +66,14 @@ func value(d *json.Decoder, depth int) (any, error) {
 // ActionKey is used only for matching pending proposals in this cause and
 // authority. It cannot grant permission or reuse a completed side effect.
 func ActionKey(call *v1.ToolCall, def *v1.ToolDefinition) (string, error) {
-	if def == nil || call == nil || call.Name != def.Name || call.Id == "" || len(call.Id) > 512 || len(call.ArgumentsJson) > 1<<20 {
+	if def == nil || call == nil || call.Name != def.Name {
+		return "", ErrCalls
+	}
+	return callKey(call, def.Target, def.Executor, def.Version, def.Scopes)
+}
+
+func callKey(call *v1.ToolCall, target, executor string, version uint64, binding any) (string, error) {
+	if call.GetName() == "" || call.Id == "" || len(call.Id) > 512 || len(call.ArgumentsJson) > 1<<20 {
 		return "", ErrCalls
 	}
 	decoder := json.NewDecoder(strings.NewReader(call.ArgumentsJson))
@@ -81,12 +88,31 @@ func ActionKey(call *v1.ToolCall, def *v1.ToolDefinition) (string, error) {
 	if _, err = decoder.Token(); err != io.EOF {
 		return "", ErrCalls
 	}
-	raw, err := json.Marshal([]any{def.Name, def.Target, def.Executor, def.Version, def.Scopes, args})
+	raw, err := json.Marshal([]any{call.Name, target, executor, version, binding, args})
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// ProgressKeys never authorize execution. A receipt may arrive after the
+// host has removed or replaced the declaration. Compare the actual registered
+// proposals and their frozen versions, independent of today's tool catalog.
+func ProgressKeys(actions []*v1.Action) ([]string, error) {
+	keys := make([]string, len(actions))
+	for i, action := range actions {
+		p := action.GetProposal()
+		if p == nil {
+			return nil, ErrCalls
+		}
+		key, err := callKey(p.Call, p.Target, action.Executor, p.DefinitionVersion, p.DeviceOwnerId)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	return keys, nil
 }
 
 // Dependencies are provider call IDs in the same attempt. Only earlier

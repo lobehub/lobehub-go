@@ -261,7 +261,7 @@ func (t *turn) collect(run *v1.RunRecord) error {
 	t.observeMessages(inputs)
 	d.NextIntent = "model"
 	if len(group) > 0 {
-		keys, err := loop.Validate(run.Response.ToolCalls, t.definitions())
+		keys, err := loop.ProgressKeys(group)
 		if err != nil {
 			d.NextIntent = "invalid_tool"
 		} else if loop.RecordProgress(d, keys, group, run.Inputs) {

@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestRegisteredProgressUsesFrozenBinding(t *testing.T) {
+	first := &v1.Action{Executor: "device", Proposal: &v1.Proposal{
+		Call:   &v1.ToolCall{Id: "first", Name: "read", ArgumentsJson: `{"x":1,"y":2}`},
+		Target: "laptop", DefinitionVersion: 2, DeviceOwnerId: "owner",
+	}}
+	other := proto.CloneOf(first)
+	other.Proposal.Call.Id = "other"
+	other.Proposal.Call.ArgumentsJson = `{"y":2, "x":1}`
+	key := func(action *v1.Action) string {
+		t.Helper()
+		keys, err := ProgressKeys([]*v1.Action{action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys[0]
+	}
+	if key(first) != key(other) {
+		t.Fatal("call ID changed progress")
+	}
+	other.Proposal.DefinitionVersion++
+	if key(first) == key(other) {
+		t.Fatal("replaced tool considered identical")
+	}
+	other.Proposal.DefinitionVersion--
+	other.Proposal.DeviceOwnerId = "new-owner"
+	if key(first) == key(other) {
+		t.Fatal("different enrollment considered identical")
+	}
+	if _, err := ProgressKeys([]*v1.Action{nil}); err == nil {
+		t.Fatal("empty action")
+	}
+}
+
 func TestValidateWholeGroup(t *testing.T) {
 	defs := map[string]*v1.ToolDefinition{"read": {Name: "read", Version: 2, Target: "db", ReadOnly: true}}
 	a := &v1.ToolCall{Id: "a", Name: "read", ArgumentsJson: `{"x":1,"y":[{},false]}`}
