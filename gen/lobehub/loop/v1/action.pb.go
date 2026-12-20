@@ -34,8 +34,11 @@ type Proposal struct {
 	DeadlineMs        int64                  `protobuf:"varint,9,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
 	RunNo             uint32                 `protobuf:"varint,10,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
 	AttemptId         string                 `protobuf:"bytes,11,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Verified against the frozen definition and the live workspace grant.
+	// The original actor and the device owner remain distinct.
+	DeviceOwnerId string `protobuf:"bytes,12,opt,name=device_owner_id,json=deviceOwnerId,proto3" json:"device_owner_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Proposal) Reset() {
@@ -141,6 +144,13 @@ func (x *Proposal) GetRunNo() uint32 {
 func (x *Proposal) GetAttemptId() string {
 	if x != nil {
 		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *Proposal) GetDeviceOwnerId() string {
+	if x != nil {
+		return x.DeviceOwnerId
 	}
 	return ""
 }
@@ -984,7 +994,7 @@ var File_lobehub_loop_v1_action_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\n" +
-	"\x1clobehub/loop/v1/action.proto\x12\x0flobehub.loop.v1\x1a\x1alobehub/loop/v1/plan.proto\"\xf6\x02\n" +
+	"\x1clobehub/loop/v1/action.proto\x12\x0flobehub.loop.v1\x1a\x1alobehub/loop/v1/plan.proto\"\x9e\x03\n" +
 	"\bProposal\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1f\n" +
 	"\vorigin_turn\x18\x02 \x01(\tR\n" +
@@ -1003,7 +1013,8 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\x06run_no\x18\n" +
 	" \x01(\rR\x05runNo\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\v \x01(\tR\tattemptId\"\xe3\x01\n" +
+	"attempt_id\x18\v \x01(\tR\tattemptId\x12&\n" +
+	"\x0fdevice_owner_id\x18\f \x01(\tR\rdeviceOwnerId\"\xe3\x01\n" +
 	"\x06Action\x125\n" +
 	"\bproposal\x18\x01 \x01(\v2\x19.lobehub.loop.v1.ProposalR\bproposal\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x16\n" +

@@ -372,8 +372,12 @@ type ToolDefinition struct {
 	Namespace        string   `protobuf:"bytes,11,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	ApiName          string   `protobuf:"bytes,12,opt,name=api_name,json=apiName,proto3" json:"api_name,omitempty"`
 	Scopes           []string `protobuf:"bytes,13,rep,name=scopes,proto3" json:"scopes,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Host-resolved routing subject for a shared workspace device only.
+	// An empty owner keeps personal routing. Neither field grants execution.
+	DeviceOwnerId       string `protobuf:"bytes,14,opt,name=device_owner_id,json=deviceOwnerId,proto3" json:"device_owner_id,omitempty"`
+	DeviceGrantRevision string `protobuf:"bytes,15,opt,name=device_grant_revision,json=deviceGrantRevision,proto3" json:"device_grant_revision,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ToolDefinition) Reset() {
@@ -495,6 +499,20 @@ func (x *ToolDefinition) GetScopes() []string {
 		return x.Scopes
 	}
 	return nil
+}
+
+func (x *ToolDefinition) GetDeviceOwnerId() string {
+	if x != nil {
+		return x.DeviceOwnerId
+	}
+	return ""
+}
+
+func (x *ToolDefinition) GetDeviceGrantRevision() string {
+	if x != nil {
+		return x.DeviceGrantRevision
+	}
+	return ""
 }
 
 type ToolCall struct {
@@ -1430,7 +1448,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\vparent_turn\x18\x05 \x01(\tR\n" +
 	"parentTurn\x12\x1b\n" +
 	"\tmax_depth\x18\x06 \x01(\rR\bmaxDepth\x12\x14\n" +
-	"\x05depth\x18\a \x01(\rR\x05depth\"\x91\x03\n" +
+	"\x05depth\x18\a \x01(\rR\x05depth\"\xed\x03\n" +
 	"\x0eToolDefinition\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1f\n" +
@@ -1448,7 +1466,9 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	" \x01(\x03R\ttimeoutMs\x12\x1c\n" +
 	"\tnamespace\x18\v \x01(\tR\tnamespace\x12\x19\n" +
 	"\bapi_name\x18\f \x01(\tR\aapiName\x12\x16\n" +
-	"\x06scopes\x18\r \x03(\tR\x06scopes\"\xc5\x01\n" +
+	"\x06scopes\x18\r \x03(\tR\x06scopes\x12&\n" +
+	"\x0fdevice_owner_id\x18\x0e \x01(\tR\rdeviceOwnerId\x122\n" +
+	"\x15device_grant_revision\x18\x0f \x01(\tR\x13deviceGrantRevision\"\xc5\x01\n" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
