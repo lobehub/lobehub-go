@@ -212,12 +212,20 @@ func TestFencingAndConflictingEvents(t *testing.T) {
 	s := newTestServer(t)
 	original := s.publisher(t, s.init)
 	publish(t, original, "same", event("stream_chunk", "once"))
+	s.mu.Lock()
+	previous, identity := s.ops[s.init.OperationID].publisher, s.ops[s.init.OperationID].Init
+	s.mu.Unlock()
 	takeover := s.init
 	takeover.Epoch++
 	takeover.StreamID = "next"
 	next := s.publisher(t, takeover)
-	if err := original.Publish(t.Context(), "bad", event("stream_chunk", "stale")); err == nil || !strings.Contains(err.Error(), "stale_publisher") {
-		t.Fatalf("stale stream: %v", err)
+	// A frame may have passed transport decoding before the takeover.
+	stale := frame{Type: "publish", EventID: "bad", Event: event("stream_chunk", "stale")}
+	if code := s.publish(previous, identity, stale); code != "stale_publisher" {
+		t.Fatalf("in-flight stale frame: %s", code)
+	}
+	if err := original.Publish(t.Context(), stale.EventID, stale.Event); err == nil {
+		t.Fatal("stale stream accepted")
 	}
 	for _, change := range []func(*Init){
 		func(i *Init) { i.UserID = "other" },

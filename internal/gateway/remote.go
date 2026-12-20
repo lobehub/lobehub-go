@@ -44,7 +44,7 @@ func (s *Server) configurePeers() error {
 // There is only one visible publisher. When remote, the operation DO owns
 // sequencing and browser replay. A failed bridge must not activate local fanout.
 func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
-	forwardPublisher(ctx, ws, s.cfg.AgentBridge.Version, func(init Init) (agentLink, error) {
+	s.forwardPublisher(ctx, ws, s.cfg.AgentBridge.Version, func(init Init) (agentLink, error) {
 		stream, err := s.agentPeer.Acquire(init.OperationID, init.UserID, init.StreamID, init.Epoch)
 		if err != nil {
 			return nil, err
@@ -58,8 +58,11 @@ type agentLink interface {
 	Close()
 }
 
-func forwardPublisher(ctx context.Context, ws *websocket.Conn, version uint64, acquire func(Init) (agentLink, error)) {
+func (s *Server) forwardPublisher(ctx context.Context, ws *websocket.Conn, version uint64, acquire func(Init) (agentLink, error)) {
 	ws.SetReadLimit(maxFrameSize)
+	ctx, stopWriter := context.WithCancel(ctx)
+	lease := &writerLease{stop: stopWriter}
+	defer s.releaseWriter(lease)
 	var stream agentLink
 	defer func() {
 		if stream != nil {
@@ -90,12 +93,14 @@ func forwardPublisher(ctx context.Context, ws *websocket.Conn, version uint64, a
 				err = bridge.ErrProtocol
 				break
 			}
-			stream, err = acquire(init)
-			if err == nil {
-				err = stream.Call(send, "open", init, &reply.viewCursors)
-				if !reply.viewCursors.valid(init.Scope) {
-					err = bridge.ErrProtocol
+			if s.activateWriter(lease, init.OperationID, func() string {
+				stream, err = acquire(init)
+				if err != nil || stream.Call(send, "open", init, &reply.viewCursors) != nil || !reply.viewCursors.valid(init.Scope) {
+					return "bridge_rejected"
 				}
+				return ""
+			}) != "" {
+				err = bridge.ErrProtocol
 			}
 		case stream != nil && f.Init == nil && (f.Type == "publish" || f.Type == "end") && validID(f.EventID):
 			err = stream.Call(send, "batch", []frame{f}, nil)

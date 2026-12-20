@@ -143,17 +143,19 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 		return
 	}
 	ws.SetReadLimit(maxFrameSize)
+	ctx, stop := context.WithCancel(ctx)
+	lease := &writerLease{stop: stop}
+	defer s.releaseWriter(lease)
 	var init *Init
-	var publisher string
 	if s.cluster != nil {
-		publisher = rand.Text()
+		lease.nonce = rand.Text()
 	}
 	defer func() {
 		if init == nil {
 			return
 		}
 		if s.cluster != nil {
-			s.cluster.release(ctx, init.OperationID, publisher)
+			s.cluster.release(ctx, init.OperationID, lease.nonce)
 			return
 		}
 		s.mu.Lock()
@@ -186,17 +188,18 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 				code = "stale_route"
 				break
 			}
-			if s.cluster != nil {
-				code = s.cluster.open(ctx, *f.Init, publisher, &reply.viewCursors)
-			} else {
-				code = s.open(ws, *f.Init, &reply.viewCursors)
-			}
+			code = s.activateWriter(lease, f.Init.OperationID, func() string {
+				if s.cluster != nil {
+					return s.cluster.open(ctx, *f.Init, lease.nonce, &reply.viewCursors)
+				}
+				return s.open(ws, *f.Init, &reply.viewCursors)
+			})
 			if code == "" {
 				init = f.Init
 			}
 		case init != nil && (f.Type == "publish" || f.Type == "end") && f.Init == nil:
 			if s.cluster != nil {
-				code = s.cluster.publish(ctx, *init, f, publisher)
+				code = s.cluster.publish(ctx, *init, f, lease.nonce)
 			} else {
 				code = s.publish(ws, *init, f)
 			}

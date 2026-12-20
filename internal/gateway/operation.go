@@ -18,6 +18,7 @@ type operation struct {
 	seen               map[string][sha256.Size]byte
 	seq                uint64
 	history            []*list.Element
+	completed          *list.Element
 	bytes              int
 	recipient          string
 	projections        map[string]*operation
@@ -28,8 +29,8 @@ type operation struct {
 // Track both per-operation and process-wide bounds. Each frame appears once,
 // even with multiple windows and subscription retries.
 type cache struct {
-	order list.List
-	bytes int
+	order, completed list.List
+	bytes            int
 }
 type entry struct {
 	op   *operation
@@ -59,6 +60,28 @@ func (c *cache) dropFirst(op *operation) {
 func (c *cache) forget(op *operation) {
 	for len(op.history) > 0 {
 		c.dropFirst(op)
+	}
+	op.history = nil
+}
+
+// Keep only a bounded number of completed tails. Compacting a tail leaves
+// its identity, revocations, view cursors, sequence and accepted digests
+// intact. since() will report a gap for any unread or out-of-range cursor.
+func (c *cache) complete(op *operation) {
+	op.completed = c.completed.PushBack(op)
+	if c.completed.Len() > maxOperations {
+		c.discard(c.completed.Front().Value.(*operation))
+	}
+}
+
+func (c *cache) discard(op *operation) {
+	if op.completed != nil {
+		c.completed.Remove(op.completed)
+		op.completed = nil
+	}
+	c.forget(op)
+	for _, projection := range op.projections {
+		c.forget(projection)
 	}
 }
 
@@ -110,7 +133,7 @@ func (s *Server) open(ws *websocket.Conn, init Init, cursors *viewCursors) strin
 		}
 		return ""
 	}
-	if len(s.ops) >= maxOperations {
+	if len(s.ops) >= maxRetainedOperations {
 		return "capacity"
 	}
 	op := &operation{Init: init, status: "running", publisher: ws, seen: make(map[string][sha256.Size]byte)}
@@ -257,6 +280,7 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 			s.broadcast(p, "agent_event", encode(map[string]any{"type": "agent_runtime_end", "operationId": op.OperationID, "data": map[string]string{"status": terminal}}))
 			s.broadcast(p, "session_complete", nil)
 		}
+		s.replay.complete(op)
 		s.lifecycle(op, op.status)
 		for b := range s.subscribers[op.OperationID] {
 			s.unsub(b, op.OperationID)

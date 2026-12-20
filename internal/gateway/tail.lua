@@ -12,7 +12,7 @@ end
 
 if cmd == 'open' then
   local identity, epoch, stream, publisher, init, incarnation = unpack(ARGV,5)
-  local old = redis.call('HMGET',meta,'identity','epoch','stream','status')
+  local old = redis.call('HMGET',meta,'identity','epoch','stream','publisher')
   if old[1] then
     if old[1] ~= identity then return {'identity_conflict'} end
     if tonumber(old[2]) > tonumber(epoch) or (old[2] == epoch and old[3] ~= stream) then
@@ -24,6 +24,11 @@ if cmd == 'open' then
   redis.call('HSET',meta,'init',init,'epoch',epoch,'stream',stream,'publisher',publisher)
   refresh()
   if not old[1] then notify('running') end
+  -- The displaced gateway can close its idle upstream without waiting for
+  -- another frame. No live publisher nonce or client credential is exposed.
+  if old[4] and old[4] ~= publisher then
+    redis.call('PUBLISH',channel,cjson.encode({id=operation,kind='retired',retired=old[4]}))
+  end
   -- Fence the previous publisher and snapshot both independent lanes
   -- atomically. The mux replay sequence has a different lifetime.
   local function cursor(scope)

@@ -33,11 +33,14 @@ const (
 	maxReplayEvents  = 1024
 	maxSubscriptions = 256
 	maxOperations    = 4096
-	maxKeys          = 1 << 20
-	maxCacheBytes    = 128 << 20
-	browserIdle      = 180 * time.Second
-	publisherIdle    = 15 * time.Minute
-	retention        = 10 * time.Minute
+	// Retain compact operation identity and idempotency records across
+	// replay eviction. This is independent of the concurrent writer limit.
+	maxRetainedOperations = 1 << 16
+	maxKeys               = 1 << 20
+	maxCacheBytes         = 128 << 20
+	browserIdle           = 180 * time.Second
+	publisherIdle         = 15 * time.Minute
+	retention             = 10 * time.Minute
 )
 
 type Config struct {
@@ -74,6 +77,7 @@ type Server struct {
 	users       map[string]map[*browser]struct{}
 	// Includes subscriptions that race ahead of the Worker's open.
 	subscribers           map[string]map[*browser]struct{}
+	writers               map[string]writerSlot
 	ops                   map[string]*operation
 	totalKeys             int
 	replay                cache
@@ -334,10 +338,7 @@ func (s *Server) reap(now time.Time) {
 			s.unsub(b, id)
 		}
 		s.totalKeys -= len(op.seen)
-		s.replay.forget(op)
-		for _, p := range op.projections {
-			s.replay.forget(p)
-		}
+		s.replay.discard(op)
 		delete(s.ops, id)
 	}
 }

@@ -29,10 +29,20 @@ Keep the browser and device addresses separate from the Worker's internal gatewa
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Optional private management credential |
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Comma-separated exact HTTP(S) origins for browser traffic |
 | `LOOP_GATEWAY_MAX_WINDOWS` | Concurrent v2 connections, default 32,768 |
-| `LOOP_GATEWAY_MAX_PUBLISHERS` | Concurrent publish sockets and separate device RPC admission limit, each default 4,096 |
+| `LOOP_GATEWAY_MAX_PUBLISHERS` | Concurrent publishing operations and separate device RPC admission limit, each default 4,096 |
 | `LOOP_AGENT_ROUTE_VERSION`, `LOOP_DEVICE_ROUTE_VERSION` | Positive integers up to 2^53 − 1. Each defaults to its bridge version or 1 |
 
 Use separate random credentials of at least 32 bytes for each purpose. Serve public routes over TLS. Deny public access to `/internal/*`. Scrub URLs, query strings and authorization headers in ingress and request logs. Browser mux tickets use HS256, issuer `urn:lobehub:loop`, audience `urn:lobehub:loop:gateway` and a lifetime of at most five minutes. Device and terminal tickets have audiences ending in `:device` and `:terminal`.
+
+### Publisher handoff and replay
+
+At full capacity the gateway permits up to 16 extra sockets to present an authenticated open frame. A new operation still needs a free slot. A valid reconnect takes over its existing slot and cancels the prior writer. Failed ownership checks leave the active stream intact. Redis publishes the displaced writer's unique nonce to let another replica close it. Every write still verifies the current owner if the notification is lost.
+
+The standalone replay cache holds up to 128 MiB and retains tails for the latest 4,096 completed operations, subject to per-projection limits. Eviction preserves the original identities, access cutoffs, event digests, scoped watermarks and terminal state. A cursor missing unread frames receives `gap=true` and the final status so the client can fetch an authorized projection from the host. A duplicate terminal retry acknowledges the original result without broadcasting it again.
+
+Size this instance for the ten-minute retry window after writer release. It caps operation records at 65,536 and applies backpressure to new non-terminal events at 1,048,576 accepted IDs. Both limits include compacted records. Expiration runs once a minute. Use shared Redis tails when the required retention volume exceeds these local bounds.
+
+Run `go test -race -count=1 -run 'TestPublisherReplacement|TestCompletedHistoryPressure' ./internal/gateway` to exercise handoff and cache pressure. The optional local Redis and edge fixtures below enable replica and hybrid checks.
 
 ### Local devices
 

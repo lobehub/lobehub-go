@@ -255,6 +255,7 @@ func profileGatewayTransport(t *testing.T) {
 				return m, nil
 			}
 			service := rand.Text() + rand.Text()
+			proxy := &Server{cfg: Config{MaxPublishers: 2}}
 			front := upstream.serve(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer "+service {
 					w.WriteHeader(401)
@@ -265,7 +266,7 @@ func profileGatewayTransport(t *testing.T) {
 					return
 				}
 				defer ws.CloseNow()
-				forwardPublisher(t.Context(), ws, 1, acquire)
+				proxy.forwardPublisher(t.Context(), ws, 1, acquire)
 			})
 			defer front.Close()
 			var publishers []*Publisher

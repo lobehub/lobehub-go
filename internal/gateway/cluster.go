@@ -49,8 +49,9 @@ type cluster struct {
 }
 
 type notice struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Retired string `json:"retired,omitempty"`
 }
 
 func fingerprint(v string) string {
@@ -301,6 +302,10 @@ func (s *Server) startReaders() {
 				}
 				var n notice
 				if len(m.Payload) > 2048 || json.Unmarshal([]byte(m.Payload), &n) != nil || !validID(n.ID) {
+					continue
+				}
+				if n.Kind == "retired" {
+					s.retireWriter(n.ID, n.Retired)
 					continue
 				}
 				s.mu.Lock()
