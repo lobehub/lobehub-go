@@ -193,7 +193,7 @@ func (h *Hub) nativeProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.update(s.Target, msg.DispatchID, func(rec *record) error {
-		if rec.Target != s.Target || rec.SessionEpoch != s.SessionEpoch || rec.ActionID != msg.ActionID || rec.Outcome.Status == "completed" || s.ctx.Err() != nil {
+		if rec.Target != s.Target || rec.SessionEpoch != s.SessionEpoch || rec.ActionID != msg.ActionID || rec.Outcome.Status == "completed" || rec.Identifier == DelegatedNamespace || s.ctx.Err() != nil {
 			return errConflict
 		}
 		if msg.ProgressSeq > rec.Outcome.ProgressSeq {

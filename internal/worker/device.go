@@ -78,7 +78,7 @@ func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, 
 			return nil
 		}
 	}
-	return deviceReceipt(req, f.Started, result)
+	return boundReceipt(req, p, f.Started, result)
 }
 
 // A local restart can have a completed gateway result and no host receipt.
@@ -118,7 +118,7 @@ func (t *turn) probeDevices(ctx context.Context) error {
 		if err != nil || res.Status == "offline" {
 			continue
 		}
-		receipt := deviceReceipt(query, f.Started, res)
+		receipt := boundReceipt(query, p, f.Started, res)
 		if receipt == nil {
 			continue
 		}

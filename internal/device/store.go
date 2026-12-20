@@ -18,9 +18,10 @@ import (
 type record struct {
 	Revision uint64
 	Request
-	Digest  string
-	Outcome Result
-	Receipt string
+	Digest        string
+	SessionDigest string `json:"sessionDigest,omitempty"`
+	Outcome       Result
+	Receipt       string
 }
 
 var (
@@ -93,7 +94,7 @@ func load(tx *bolt.Tx, key []byte) (record, error) {
 
 // Register before the first byte leaves the gateway. An uncertain delivery
 // survives process restarts and must never be converted to a fresh dispatch.
-func (h *Hub) reserveLocal(request Request, fingerprint string) (record, bool, error) {
+func (h *Hub) reserveLocal(request Request, fingerprint, sessionDigest string) (record, bool, error) {
 	var r record
 	created := false
 	err := h.db.Update(func(tx *bolt.Tx) error {
@@ -117,7 +118,7 @@ func (h *Hub) reserveLocal(request Request, fingerprint string) (record, bool, e
 			return err
 		}
 		request.Arguments = nil
-		r = record{Request: request, Digest: fingerprint, Outcome: Result{Status: "unknown"}}
+		r = record{Request: request, Digest: fingerprint, SessionDigest: sessionDigest, Outcome: Result{Status: "unknown"}}
 		if err = save(tx, r); err != nil {
 			return err
 		}

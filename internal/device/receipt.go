@@ -34,7 +34,7 @@ func (h *Hub) receive(s *session, m envelope) {
 	}
 	var result Result
 	err := h.update(s.Target, m.RequestID, func(r *record) error {
-		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch {
+		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch || !r.validDelegation(m.Result, watch) {
 			return errConflict
 		}
 		if r.Outcome.Status == "unknown" {
@@ -84,7 +84,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 	if err != nil {
 		return "retry"
 	}
-	if r.Receipt == "rejected" {
+	if r.Receipt == "rejected" || !r.validDelegation(m.Result, false) {
 		return "rejected"
 	}
 	if r.Outcome.Status == "completed" {

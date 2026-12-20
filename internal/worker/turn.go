@@ -82,8 +82,19 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	if j.Phase == claim {
 		t.renewBy = t.renewBy.Add(renewInterval)
 	}
+	if err := validateDelegation(j.Turn, nil, input.Plan); err != nil {
+		return err
+	}
 	if err := t.restore(); err != nil {
 		return err
+	}
+	if input.Plan.DelegatedCall != nil {
+		p := delegatedProposal(j.Turn, input.Plan)
+		for _, a := range input.Recovery.Actions {
+			if !validDelegatedAction(a, p) {
+				return invalid("invalid recovered delegation")
+			}
+		}
 	}
 	t.view = s.newView(j)
 	t.view.mu.Lock()
@@ -140,8 +151,10 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
 		}
-		switch t.state.NextIntent {
-		case "model":
+		switch {
+		case input.Plan.DelegatedCall != nil:
+			err = t.delegate(ctx)
+		case t.state.NextIntent == "model":
 			if t.actionChange {
 				t.state.NextIntent = "actions"
 				continue
@@ -151,7 +164,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 				continue
 			}
 			err = t.model(ctx)
-		case "actions":
+		case t.state.NextIntent == "actions":
 			err = t.actionsStep(ctx)
 		default:
 			err = t.seal(ctx)
@@ -309,6 +322,9 @@ func (t *turn) sync(ctx context.Context) error {
 		if res.Plan.Generation != j.Generation || res.Plan.Route == nil || res.Plan.Versions == nil || res.Plan.Budget == nil {
 			return invalid("invalid replacement plan")
 		}
+		if err := validateDelegation(j.Turn, t.input.Plan, res.Plan); err != nil {
+			return err
+		}
 		for _, feature := range res.Plan.Features {
 			if !slices.Contains(features(), feature) {
 				return invalid("unsupported replacement capability")
@@ -370,6 +386,9 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 			if cmd.Action.GetProposal().GetCall() == nil {
 				return invalid("empty action")
 			}
+			if t.input.GetPlan().GetDelegatedCall() != nil && !validDelegatedAction(cmd.Action, delegatedProposal(t.j.Turn, t.input.Plan)) {
+				return invalid("mismatched delegated action")
+			}
 			t.action(cmd.Action)
 		}
 		if t.state.NextIntent != "stopped" {
@@ -402,6 +421,7 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 
 func (t *turn) park(wait []string, until int64) error {
 	j := t.j
+	t.retainDeviceBindings()
 	r, err := t.recovery()
 	if err != nil {
 		return err
@@ -416,6 +436,9 @@ func (t *turn) park(wait []string, until int64) error {
 
 func (t *turn) seal(ctx context.Context) error {
 	j, d := t.j, t.state
+	if d.NextIntent == "stopped" || d.NextIntent == "deadline" {
+		t.cancelBoundDevices(ctx)
+	}
 	result := &v1.ModelResult{AttemptId: j.Attempt, Runs: d.Runs, Actions: t.input.Recovery.Actions, CauseId: t.input.Plan.CauseId, TraceSeq: j.TraceSeq, ContextJson: t.contextJSON}
 	if len(d.Runs) > 0 {
 		last := d.Runs[len(d.Runs)-1]

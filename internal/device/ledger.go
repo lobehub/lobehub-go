@@ -38,7 +38,10 @@ func (h *Hub) ledger(msg peerRequest) (peerReply, error) {
 		if msg.Record == nil || len(msg.Record.Digest) != 64 || !req.valid() || req.Arguments != nil || req.DeadlineMS <= time.Now().UnixMilli() {
 			return out, errConflict
 		}
-		rec, fresh, err := h.reserveLocal(req, msg.Record.Digest)
+		if req.Identifier == DelegatedNamespace && (req.ToolName != DelegatedTool || req.ToolCallID != DelegatedCallID(req.OperationID) || len(msg.Record.SessionDigest) != 64) {
+			return out, errConflict
+		}
+		rec, fresh, err := h.reserveLocal(req, msg.Record.Digest, msg.Record.SessionDigest)
 		out.Record = &rec
 		out.Fresh = fresh
 		return out, err
@@ -55,6 +58,9 @@ func (h *Hub) ledger(msg peerRequest) (peerReply, error) {
 			if cur.Revision != change.Revision || cur.Digest != change.Digest ||
 				(cur.Receipt != "" && cur.Receipt != change.Receipt) ||
 				(cur.Outcome.Status == "completed" && (change.Outcome.Status != "completed" || !bytes.Equal(cur.Outcome.Result, change.Outcome.Result))) {
+				return errConflict
+			}
+			if change.Outcome.Status != "unknown" && !cur.validDelegation(change.Outcome.Result, change.Outcome.Status == "pending") {
 				return errConflict
 			}
 			cur.Outcome = change.Outcome
@@ -89,8 +95,16 @@ func (h *Hub) reserve(req Request) (record, bool, error) {
 	if err != nil {
 		return record{}, false, err
 	}
+	binding := &record{Digest: digest(raw)}
+	if req.Identifier == DelegatedNamespace {
+		session := DelegatedSession(req.Arguments)
+		if session == "" {
+			return record{}, false, errConflict
+		}
+		binding.SessionDigest = digest([]byte(session))
+	}
 	req.Arguments = nil
-	out, err := h.journal(peerRequest{Method: "reserve", Packet: packet{Request: req}, Record: &record{Digest: digest(raw)}})
+	out, err := h.journal(peerRequest{Method: "reserve", Packet: packet{Request: req}, Record: binding})
 	if err != nil {
 		return record{}, false, err
 	}

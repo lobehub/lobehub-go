@@ -1,0 +1,257 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/protobuf/proto"
+
+	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"github.com/lobehub/lobehub-go/internal/device"
+	"github.com/lobehub/lobehub-go/internal/gateway"
+)
+
+const delegateArgs = `{"sessionId":"private-session","agentType":"test-agent","prompt":"private-prompt","cwd":"/scoped"}`
+const delegateDone = `{"content":"","success":true,"executionTimeMs":604,"state":{"sessionId":"private-session","finishReason":"stop","sourceSeq":77}}`
+
+func delegationPlan() *v1.Plan {
+	return &v1.Plan{
+		Features: []string{"turn.v1", "sync.v1", "park.v1", "trace.v1", "device.v1", "actions.v1", delegatedFeature},
+		CauseId:  "origin", TracePolicy: "full", Generation: 1, Versions: &v1.Versions{Route: 1},
+		Budget:        &v1.Budget{DeadlineMs: time.Now().Add(time.Hour).UnixMilli()},
+		Route:         &v1.Route{Protocol: "hetero", Model: "external", Provider: "cli"},
+		Tools:         []*v1.ToolDefinition{{Namespace: device.DelegatedNamespace, ApiName: device.DelegatedTool, Name: device.DelegatedTool, Executor: "device", Target: "laptop", Version: 7, TimeoutMs: 3600_000, WaitInTurn: true}},
+		DelegatedCall: &v1.ToolCall{Id: device.DelegatedCallID("op1"), Name: device.DelegatedTool, ArgumentsJson: delegateArgs},
+	}
+}
+
+func TestDelegatedPlanRejectsUntrustedVariants(t *testing.T) {
+	good := delegationPlan()
+	if validateDelegation("op1", nil, good) != nil {
+		t.Fatal("rejected a host-frozen call")
+	}
+	for name, change := range map[string]func(*v1.Plan){
+		"extra tool":     func(p *v1.Plan) { p.Tools = append(p.Tools, &v1.ToolDefinition{}) },
+		"different call": func(p *v1.Plan) { p.DelegatedCall.Id = "forged" },
+		"unnegotiated":   func(p *v1.Plan) { p.Features = nil },
+		"implicit model": func(p *v1.Plan) { p.Route.Protocol = "openai" },
+		"model tool":     func(p *v1.Plan) { p.Route.Protocol = "openai"; p.DelegatedCall = nil },
+		"missing tool":   func(p *v1.Plan) { p.Tools = nil },
+		"arbitrary executable": func(p *v1.Plan) {
+			p.DelegatedCall.ArgumentsJson = `{"sessionId":"s","agentType":"a","prompt":"p","command":"/bin/sh"}`
+		},
+		"credential": func(p *v1.Plan) {
+			p.DelegatedCall.ArgumentsJson = `{"sessionId":"s","agentType":"a","prompt":"p","apiKey":"private"}`
+		},
+		"wrong executor": func(p *v1.Plan) { p.Tools[0].Executor = "adapter" },
+		"duplicate": func(p *v1.Plan) {
+			p.DelegatedCall.ArgumentsJson = `{"sessionId":"s","sessionId":"t","agentType":"a","prompt":"p"}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := proto.CloneOf(good)
+			change(p)
+			if validateDelegation("op1", nil, p) == nil {
+				t.Fatal("accepted a different call")
+			}
+		})
+	}
+	replacement := proto.CloneOf(good)
+	replacement.Tools[0].Target = "other"
+	if validateDelegation("op1", good, replacement) == nil {
+		t.Fatal("retargeted a frozen CLI call")
+	}
+	if validateDelegation("op1", good, &v1.Plan{}) == nil {
+		t.Fatal("delegation changed to model")
+	}
+}
+
+type cliHost struct {
+	*planHost
+	registrations int
+}
+
+func (h *cliHost) Register(_ context.Context, r *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.registrations++
+	if len(r.Msg.Proposals) != 1 || !proto.Equal(delegatedProposal("op1", h.plan), r.Msg.Proposals[0]) {
+		h.t.Error("unbound CLI proposal")
+	}
+	h.action = &v1.Action{Executor: "device", Proposal: r.Msg.Proposals[0], Status: "approved", Version: 1, WaitInTurn: true}
+	return connect.NewResponse(&v1.RegisterResponse{Actions: []*v1.Action{proto.CloneOf(h.action)}}), nil
+}
+
+func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocket.Conn, func(uint64)) {
+	t.Helper()
+	receiptToken := strings.Repeat("h", 36)
+	mux := http.NewServeMux()
+	mux.Handle(rpc.NewTurnServiceHandler(h))
+	mux.Handle(rpc.NewAdapterServiceHandler(h))
+	mux.Handle(rpc.NewActionServiceHandler(h))
+	mux.Handle(rpc.NewTraceServiceHandler(h))
+	mux.HandleFunc("POST /api/agent/device-tool-completion", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			OperationID, ActionID, DispatchID, ToolCallID string
+			Result                                        json.RawMessage
+		}
+		if r.Header.Get("Authorization") != "Bearer "+receiptToken || json.NewDecoder(r.Body).Decode(&body) != nil || body.OperationID != "op1" || body.ToolCallID != device.DelegatedCallID("op1") {
+			t.Error("bad device callback")
+			w.WriteHeader(401)
+			return
+		}
+		req := device.Request{ActionID: body.ActionID, DispatchID: body.DispatchID}
+		receipt := deviceReceipt(req, time.Now().UnixMilli(), device.Result{Status: "completed", Result: body.Result})
+		if _, err := h.RecordReceipt(r.Context(), connect.NewRequest(&v1.RecordReceiptRequest{Receipt: receipt})); err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(204)
+	})
+	host := httptest.NewServer(mux)
+	t.Cleanup(host.Close)
+	secret := strings.Repeat("k", 36)
+	gw, err := gateway.New(gateway.Config{JWTSecret: secret, ServiceToken: cfg.GatewayToken, DeviceRouteVersion: 5, DeviceJournal: filepath.Join(t.TempDir(), "device.db"), ReceiptToken: receiptToken, HostURL: host.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := httptest.NewServer(gw)
+	t.Cleanup(func() { _ = gw.Close(); edge.Close() })
+	cfg.HostURL, cfg.AdapterURL, cfg.GatewayURL = host.URL, host.URL, edge.URL
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	t.Cleanup(cancel)
+	now := time.Now()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"iss": "urn:lobehub:loop", "aud": "urn:lobehub:loop:device", "deviceId": "laptop", "sub": "owner", "iat": now.Unix(), "exp": now.Add(time.Minute).Unix()}).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := websocket.Dial(ctx, edge.URL+"/ws?engine=go-v1&userId=owner&deviceId=laptop&platform=test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	if err := wsjson.Write(ctx, ws, map[string]any{"type": "auth", "tokenType": "jwt", "token": token}); err != nil {
+		t.Fatal(err)
+	}
+	var ack struct{ Type string }
+	if err := wsjson.Read(ctx, ws, &ack); err != nil || ack.Type != "auth_success" {
+		t.Fatalf("auth failed %s %v", ack.Type, err)
+	}
+	browser := subscribe(t, ctx, cfg, secret)
+	return ws, browser, func(generation uint64) {
+		cfg.Path = filepath.Join(t.TempDir(), "worker.db")
+		_, client := start(t, cfg)
+		q := wake()
+		q.TurnId = "op1"
+		q.Generation = generation
+		if generation > 1 {
+			q.Kind = "resume"
+			q.AcceptedSeq = 2
+			q.EventId = "resume"
+		}
+		if _, err := client.Wake(ctx, request(q, cfg.ServiceToken)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDelegatedCLIExecution(t *testing.T) {
+	for _, scenario := range []string{"immediate", "handoff", "stop", "lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}}
+			cfg := Config{ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
+			ws, browser, wake := launchCLI(t, h, cfg)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			wake(1)
+			var frame struct {
+				Type, RequestID, OperationID string
+				Completion                   struct{ ToolCallID string }
+				ToolCall                     struct{ ApiName, Identifier, Arguments string }
+			}
+			if err := wsjson.Read(ctx, ws, &frame); err != nil || frame.Type != "tool_call_request" || frame.OperationID != "op1" || frame.Completion.ToolCallID != device.DelegatedCallID("op1") || frame.ToolCall.ApiName != device.DelegatedTool || frame.ToolCall.Identifier != device.DelegatedNamespace || frame.ToolCall.Arguments != delegateArgs {
+				t.Fatalf("unbound device frame: %v", err)
+			}
+			expected := "stop"
+			pending := scenario == "handoff" || scenario == "stop"
+			result := delegateDone
+			if pending {
+				result = `{"success":true,"content":"","state":{"completionWatch":true}}`
+			}
+			if err := wsjson.Write(ctx, ws, map[string]any{"type": "tool_call_response", "requestId": frame.RequestID, "result": json.RawMessage(result)}); err != nil {
+				t.Fatal(err)
+			}
+			if pending {
+				await(t, h.parked)
+				h.mu.Lock()
+				cp := &v1.RecoveryDelta{}
+				if proto.Unmarshal(h.waiting.Checkpoint, cp) != nil || len(cp.Runs) > 0 || len(cp.DeviceBindings) != 1 || cp.DeviceBindings[0].RouteVersion != 5 || bytes.Contains(h.waiting.Checkpoint, []byte("private-")) {
+					t.Error("park retained private input or lost cancellation binding")
+				}
+				h.plan.Generation = 2
+				if scenario == "stop" {
+					h.commands = append(h.commands, &v1.Command{Kind: "stop", CommandId: "stop", Seq: 2})
+					expected = "interrupted"
+				}
+				h.mu.Unlock()
+				if scenario != "stop" {
+					if err := wsjson.Write(ctx, ws, map[string]any{"type": "tool_call_completion", "operationId": "op1", "toolCallId": frame.Completion.ToolCallID, "result": json.RawMessage(delegateDone)}); err != nil {
+						t.Fatal(err)
+					}
+					var ack struct{ Type, Status string }
+					if err := wsjson.Read(ctx, ws, &ack); err != nil || ack.Type != "tool_call_completion_ack" || ack.Status != "delivered" {
+						t.Fatalf("uncommitted receipt %v %+v", err, ack)
+					}
+				}
+				wake(2)
+				if scenario == "stop" {
+					var stop struct{ Type, RequestID string }
+					if err := wsjson.Read(ctx, ws, &stop); err != nil || stop.Type != "tool_call_cancel" || stop.RequestID != frame.RequestID {
+						t.Fatalf("wrong cancellation %v", err)
+					}
+				}
+			}
+			await(t, h.done)
+			await(t, h.sealed)
+			for {
+				_, b, err := browser.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(b, []byte("private-")) || bytes.Contains(b, []byte("secret-grant")) {
+					t.Fatal("launch data leaked to subscriber")
+				}
+				if bytes.Contains(b, []byte("session_complete")) {
+					break
+				}
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.registrations != 1 || h.grants != 1 || h.invoked != 0 || len(h.input) != 0 || len(h.traces) != 1 || h.traces[0].Type != "call_tool" {
+				t.Fatal("duplicated dispatch or synthetic model call")
+			}
+			if bytes.Contains(h.traces[0].Payload, []byte("private-")) {
+				t.Fatal("private values leaked to trace")
+			}
+			if scenario == "lost" && (len(h.submitted) != 2 || !proto.Equal(h.submitted[0], h.submitted[1])) {
+				t.Fatal("changed commit after uncertain reply")
+			}
+			out := h.submitted[0].GetResult()
+			if out.FinishReason != expected || out.OutputText != "" || len(out.Runs) != 0 || len(out.Actions) != 0 || out.TraceSeq != 1 || !slices.Contains(features(), delegatedFeature) {
+				t.Fatal("wrong external terminal projection")
+			}
+		})
+	}
+}

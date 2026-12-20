@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 	"google.golang.org/protobuf/proto"
 )
@@ -19,7 +20,7 @@ import (
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1"}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", delegatedFeature}
 }
 
 func (s *Service) Capabilities(_ context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
@@ -160,6 +161,11 @@ func (v *liveView) action(ctx context.Context, pub *gateway.Publisher, j *job, a
 	}
 	proposal := a.Proposal
 	call := proposal.Call
+	// The outer launch carries a private session and prompt. The host
+	// projects the CLI's persisted messages and tool calls separately.
+	if call.Name == device.DelegatedTool && call.Id == device.DelegatedCallID(j.Turn) {
+		return
+	}
 	v.mu.Lock()
 	item := proto.CloneOf(a)
 	if item.Receipt != nil {
