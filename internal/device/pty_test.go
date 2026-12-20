@@ -108,6 +108,7 @@ func TestInteractivePTY(t *testing.T) {
 			wrongClient := strings.Replace(write, `:"cli"`, `:"desktop"`, 1)
 			caller.request(t, ptyPath, ticket(wrongClient), 0, wrongClient, 403)
 			if mode == "shared" {
+				caller.request(t, ptyPath, caller.ptyTicket(t, target, subject, strings.ToUpper(revision), write), 0, write, 401)
 				caller.request(t, ptyPath, caller.ptyTicket(t, target, "other", revision, write), 0, write, 403)
 				caller.request(t, ptyPath, caller.ptyTicket(t, target, subject, strings.Repeat("e", 64), write), 0, write, 403)
 				caller.request(t, ptyPath, caller.ptyTicket(t, target, target.UserID, "", write), 0, write, 403)
@@ -160,7 +161,43 @@ func TestPTYReplayAfterRestart(t *testing.T) {
 	again.request(t, ptyPath, token, 0, body, 409)
 }
 
+func TestPTYRejectsReplyAfterRouteLoss(t *testing.T) {
+	home, edge := pair(t, nil)
+	const body = `{"method":"createTerminalSession","params":{"rows":24,"cols":80}}`
+	token := home.ptyTicket(t, owner, owner.UserID, "", body)
+	ws := edge.dial(t, "/ws?deviceId=laptop&userId=alice&channel=cli-dev", "")
+	if err := send(edge.ctx, ws, envelope{Type: "auth", TokenType: "jwt", Token: edge.ticket(t, owner, ""), Capabilities: json.RawMessage(`{"terminalRpc":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	edge.read(t, ws, "auth_success")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		home.request(t, ptyPath, token, 0, body, 412)
+	}()
+	request := edge.read(t, ws, "rpc_request")
+	// Simulate a lost or expired route before a delayed successful response.
+	// The socket remains open, so local connection state alone is insufficient.
+	if err := edge.replicas.cfg.DB.Del(edge.ctx, edge.replicas.routeKey(owner)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(edge.ctx, ws, envelope{Type: "rpc_response", RequestID: request["requestId"].(string), Result: json.RawMessage(`{"success":true,"data":{"id":"private","client":"cli"}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	home.request(t, ptyPath, home.ptyTicket(t, owner, owner.UserID, "", body), 0, body, 412)
+}
+
 func TestPTYParams(t *testing.T) {
+	sessions := ptySessions{open: map[string]*ptyBinding{}}
+	q := ptyCall{method: ptyCreate}
+	claimed := json.RawMessage(`{"success":true,"data":{"id":"test","client":"desktop"}}`)
+	if _, ok := sessions.finish(q, claims{}, "cli", claimed); ok || len(sessions.open) != 0 {
+		t.Fatal("accepted a different PTY client")
+	}
+	if _, ok := sessions.finish(q, claims{}, "desktop-dev", claimed); !ok {
+		t.Fatal("rejected matching PTY client")
+	}
 	if string(PublicCapabilities(json.RawMessage(`{"loopPtyV1":"cli"}`), "foreign")) != "{}" {
 		t.Fatal("untrusted PTY capability")
 	}

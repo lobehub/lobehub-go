@@ -3,6 +3,7 @@ package device
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -27,7 +28,7 @@ func (h *Hub) ptyClaims(raw string) (claims, bool) {
 		if !validID(c.DeviceOwnerID) || c.DeviceOwnerID == c.Subject || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 {
 			return claims{}, false
 		}
-		if _, err := hex.DecodeString(c.DeviceGrantRevision); err != nil {
+		if _, err := hex.DecodeString(c.DeviceGrantRevision); err != nil || c.DeviceGrantRevision != strings.ToLower(c.DeviceGrantRevision) {
 			return claims{}, false
 		}
 		c.deviceOwner = c.DeviceOwnerID

@@ -171,7 +171,7 @@ type ptyResult struct {
 	Error   string          `json:"error,omitempty"`
 }
 
-func (p *ptySessions) finish(q ptyCall, c claims, raw json.RawMessage) (ptyResult, bool) {
+func (p *ptySessions) finish(q ptyCall, c claims, channel string, raw json.RawMessage) (ptyResult, bool) {
 	var result ptyResult
 	if json.Unmarshal(raw, &result) != nil || result.Success == nil {
 		return result, false
@@ -192,9 +192,11 @@ func (p *ptySessions) finish(q ptyCall, c claims, raw json.RawMessage) (ptyResul
 			PID    int64  `json:"pid"`
 			Shell  string `json:"shell"`
 		}
-		if json.Unmarshal(result.Data, &d) != nil || !validID(d.ID) || (d.Client != "" && d.Client != "cli" && d.Client != "desktop") {
+		client := strings.TrimSuffix(ptyChannel(channel), "-dev")
+		if json.Unmarshal(result.Data, &d) != nil || !validID(d.ID) || client == "" || (d.Client != "" && d.Client != client) {
 			return result, false
 		}
+		d.Client = client
 		for _, s := range p.open {
 			if s.id == d.ID {
 				return result, false
@@ -269,7 +271,13 @@ func (h *Hub) terminalRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case raw := <-reply:
-		result, ok := s.pty.finish(q, c, raw)
+		// A lease can expire or move without this replica seeing a kick.
+		// Do not expose output or mint a handle on a superseded route.
+		if !h.current(s, false) {
+			http.Error(w, "device changed", 412)
+			return
+		}
+		result, ok := s.pty.finish(q, c, s.Channel, raw)
 		if !ok || s.ctx.Err() != nil {
 			http.Error(w, "terminal result unknown", 503)
 			return

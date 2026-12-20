@@ -52,6 +52,8 @@ Each terminal operation passes through the host's authenticated device router an
 
 Only `createTerminalSession`, `writeTerminal`, `readTerminal`, `resizeTerminal` and `closeTerminal` reach the enrolled device. The gateway consumes the nonce before sending, binds an opaque PTY ID to the current connection, actor and grant revision, and admits at most one mutation at a time per PTY. The device owns shell state and output. Read from the last confirmed cursor. A lost create or write response leaves its effect unknown. Do not automatically repeat that command. The device client controls shell lifetime after a disconnect and a replacement socket cannot use the old handle.
 
+The terminal client must match the authenticated channel. A `cli-dev` socket uses `cli` and a `desktop-dev` socket uses `desktop`. An unavailable device or an expired routing lease returns HTTP 412. With multiple replicas, the gateway checks the current device lease before sending and again before it returns any terminal output. The second check prevents old connections from issuing new handles after ownership changes.
+
 ### Hybrid transport
 
 Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. A Device bridge and local device journal cannot be enabled together.
