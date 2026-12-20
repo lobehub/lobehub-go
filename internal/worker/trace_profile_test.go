@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -214,6 +215,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 					t.Fatal("missing evidence parent", s.Seq)
 				}
 			}
+			writeTraceFixture(t, fmt.Sprintf("batch-%06d.pb", b.Steps[0].Seq), b)
 			out.Batches++
 			return nil
 		},
@@ -221,6 +223,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 			if s.Incomplete || s.ExpectedSeq != uint64(in.End) {
 				t.Fatal("incomplete seal")
 			}
+			writeTraceFixture(t, "seal.pb", s)
 			sealed = true
 		},
 	}
@@ -239,6 +242,29 @@ func TestTraceWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("PROFILE_SLICE %s\n", result)
+}
+
+// Explicit opt-in only. The data is the synthetic sender's exact wire
+// format, so the real host can measure ingestion, lookup and export.
+func writeTraceFixture(t *testing.T, name string, message proto.Message) {
+	t.Helper()
+	dir := os.Getenv("LOOP_TRACE_BATCH_OUT")
+	if dir == "" {
+		return
+	}
+	data, err := wire.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatal(writeErr, closeErr)
+	}
 }
 
 type timings struct {
@@ -262,6 +288,16 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
+	}
+	var outDir string
+	if dir := os.Getenv("LOOP_PROFILE_BATCH_DIR"); dir != "" && enabled && repetition == 0 {
+		outDir, err = filepath.Abs(filepath.Join(dir, strconv.Itoa(steps)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Mkdir(outDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var owner *profileOwner
 	var profile profileNetwork
@@ -287,6 +323,9 @@ func profileTurn(t *testing.T, steps, repetition int, enabled bool) {
 		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestTraceWorkerProcess$", "-test.v")
 		cmd.Dir = t.TempDir()
 		cmd.Env = []string{"LOOP_PROFILE_SLICE=1", "GOMAXPROCS=2"}
+		if outDir != "" {
+			cmd.Env = append(cmd.Env, "LOOP_TRACE_BATCH_OUT="+outDir)
+		}
 		if owner != nil {
 			cmd.Env = append(cmd.Env, "LOOP_TEST_REDIS_URL="+mirrorTestEndpoint(t))
 		}

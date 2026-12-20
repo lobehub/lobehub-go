@@ -234,3 +234,11 @@ synthetic coordinates to the next process. An allowlist rejects diagnostic
 reads during recovery. The 816-step case switches processes 13 times to
 stress the storage path, bypassing the host's three-loss limit and lease
 wait. It measures recovery cost, not takeover latency or tolerated failures.
+
+To test the host's object storage with these same synthetic inputs, set
+`LOOP_PROFILE_BATCH_DIR` to an empty temporary directory. On the first
+enabled pass the sender writes one file per actual TraceBatch and the
+final TraceSeal in a new subdirectory named for the step count. Existing
+directories are never overwritten. The files contain only this test's
+generated data. Leave this option unset when measuring queue drain time
+because the extra local file writes are then included.
