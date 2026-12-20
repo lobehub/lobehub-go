@@ -24,6 +24,7 @@ const (
 )
 
 type sharedJournal struct {
+	peers                                              peerViews
 	missedBackups, recoveredBackups, repaired, adopted atomic.Uint64
 	drafts                                             chan draftUpdate
 	dropped                                            atomic.Uint64
@@ -111,7 +112,9 @@ func unavailable() error {
 func (s *Service) listenHints(ctx context.Context) {
 	defer s.wg.Done()
 	c := s.shared
-	sub := c.db.Subscribe(ctx, c.prefix+"wake")
+	query := c.peerChannel(s.store.workerID, false)
+	reply := c.peerChannel(s.store.workerID, true)
+	sub := c.db.Subscribe(ctx, c.prefix+"wake", query, reply)
 	defer sub.Close()
 	events := sub.Channel()
 	for {
@@ -123,6 +126,14 @@ func (s *Service) listenHints(ctx context.Context) {
 		case event, ok := <-events:
 			if !ok {
 				return
+			}
+			switch event.Channel {
+			case query:
+				s.servePeerView(ctx, query, event.Payload)
+				continue
+			case reply:
+				c.receivePeerView(reply, event.Payload)
+				continue
 			}
 			if len(event.Payload) > 512 {
 				continue

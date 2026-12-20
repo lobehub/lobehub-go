@@ -67,6 +67,21 @@ The gateway replay store and the worker journal can be configured independently.
    hours. The shared store can contain conversation content. Limit access
    and include it in the deployment's retention and deletion procedures.
 
+A foreground snapshot may reach a different replica from the one holding
+the turn. The host sends the current worker ID after authorizing the
+viewer. A shared replica can ask that peer over two dedicated channels on
+its existing Redis subscription. No channel is allocated per user.
+Restrict Redis Pub/Sub access to the deployment. Replies may contain
+private text. The channel-specific MAC authenticates records but does
+not encrypt them. Requests expire after 600 ms, with at most 16 pending
+reads and eight concurrent replies per process. Replies over 1 MiB,
+stale or inconsistent revisions and missing peers invalidate the live
+view. The caller then uses committed history. A successful read requires
+another host scope and lease check. Workspace and visitor replies carry
+only public status and version fields. Monitor
+`loop_worker_snapshot_peer_request_total`, `loop_worker_snapshot_peer_served_total`
+and `loop_worker_snapshot_peer_miss_total`. There is no Redis snapshot cache.
+
 The local diagnostic sender remains active. Each checkpoint also offers
 new step records to an independently bounded fallback queue. Eight
 partitions each allow 16 MiB of signed payloads and 16,384 entries. A

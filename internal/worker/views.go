@@ -57,22 +57,36 @@ type liveView struct {
 	data            *v1.SnapshotResponse
 }
 
-func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
+func (s *Service) GetSnapshot(ctx context.Context, r *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
 	q := r.Msg
 	if q.OperationId == "" || q.UserId == "" || q.Scope == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("missing scope"))
 	}
-	invalid := connect.NewResponse(&v1.SnapshotResponse{OperationId: q.OperationId, Scope: q.Scope, Invalidated: true})
+	if q.WorkerId != "" && (s.store == nil || q.WorkerId != s.store.workerID) {
+		if v := s.requestPeerView(ctx, q); v != nil {
+			return connect.NewResponse(v), nil
+		}
+		return connect.NewResponse(unavailableView(q)), nil
+	}
+	return connect.NewResponse(s.localView(q, 0)), nil
+}
+
+func unavailableView(q *v1.SnapshotRequest) *v1.SnapshotResponse {
+	return &v1.SnapshotResponse{OperationId: q.OperationId, Scope: q.Scope, Invalidated: true}
+}
+
+func (s *Service) localView(q *v1.SnapshotRequest, maxBytes int) *v1.SnapshotResponse {
+	invalid := unavailableView(q)
 	raw, ok := s.views.Load(q.OperationId)
 	if !ok {
-		return invalid, nil
+		return invalid
 	}
 	v := raw.(*liveView)
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	d := v.data
 	if v.workspace != q.WorkspaceId || q.Generation != d.Generation || q.HistoryRev != d.HistoryRev || q.Epoch != d.Epoch {
-		return invalid, nil
+		return invalid
 	}
 	if v.visitor != "" || q.Scope == "workspace" {
 		// The host has already verified current membership or share access.
@@ -80,15 +94,19 @@ func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotR
 		allowed := v.visitor != "" && q.Scope == "visitor" && v.visitor == q.UserId ||
 			v.visitor == "" && q.Scope == "workspace" && q.WorkspaceId != ""
 		if !allowed || q.ViewSeq > v.publicSeq {
-			return invalid, nil
+			return invalid
 		}
-		return connect.NewResponse(&v1.SnapshotResponse{OperationId: d.OperationId, Scope: q.Scope, Epoch: d.Epoch, Generation: d.Generation,
-			HistoryRev: d.HistoryRev, ViewSeq: v.publicSeq, Status: d.Status}), nil
+		return &v1.SnapshotResponse{OperationId: d.OperationId, Scope: q.Scope, Epoch: d.Epoch, Generation: d.Generation,
+			HistoryRev: d.HistoryRev, ViewSeq: v.publicSeq, Status: d.Status}
 	}
 	if v.user != q.UserId || d.Scope != q.Scope || q.ViewSeq > d.ViewSeq {
-		return invalid, nil
+		return invalid
 	}
-	return connect.NewResponse(proto.CloneOf(d)), nil
+	// Avoid allocating an oversized copy on behalf of a peer.
+	if maxBytes > 0 && proto.Size(d) > maxBytes {
+		return invalid
+	}
+	return proto.CloneOf(d)
 }
 
 func (s *Service) newView(j *job) *liveView {

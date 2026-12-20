@@ -42,9 +42,13 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
 | `LOOP_DEVICE_JOURNAL` | Gateway | Private device journal, e.g. `/journal/devices.db` |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
+| `LOOP_DEVICE_GRANT_TOKEN` | Host, device gateway | Optional independent credential to check shared Workspace terminal grants |
 
 Configure the host's deployment identifier and test user and agent allowlists
-before sending a new conversation. Use a separate terminal for each service.
+before sending a new conversation. With the current v1 host, explicitly
+setting either list to the empty string disables new configuration selections
+and keeps the gateway available to existing bindings. Previously selected
+Agent defaults still apply. Use a separate terminal for each service.
 
 ```sh
 go run ./cmd/gateway
