@@ -158,7 +158,7 @@ func (h *planHost) StreamModel(ctx context.Context, r *connect.Request[v1.Stream
 		}
 	}
 	if h.scenario == "tool" && q.BaseDigest != "" {
-		return s.Send(&v1.StreamModelResponse{Seq: 1, AttemptId: q.AttemptId, Complete: true, Evidence: &v1.RequestEvidence{Disposition: "not_sent", ErrorClass: "cache_miss"}})
+		return s.Send(&v1.StreamModelResponse{Seq: 1, AttemptId: q.AttemptId, Complete: true, Evidence: &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "not_sent", ErrorClass: "cache_miss"}})
 	}
 	out := &v1.StreamModelResponse{Seq: 1, AttemptId: q.AttemptId, TextDelta: "answer", FinishReason: "stop", Complete: true, Evidence: &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "sent", RequestJson: `{"model":"model","messages":[{"role":"user","content":"task"}]}`}}
 	if (h.scenario == "tool" || h.scenario == "approval") && q.RunNo == 1 {
