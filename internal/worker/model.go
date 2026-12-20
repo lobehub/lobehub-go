@@ -65,7 +65,7 @@ func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled
 			pending++
 		}
 	}
-	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, Repair: policy.Repairs, Previous: previous})
+	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler, Repair: policy.Repairs, Previous: previous})
 	if err == nil {
 		t.privateFrom = out.PrivateFrom
 		out.Estimate.PendingActions = pending
@@ -83,6 +83,7 @@ func (t *turn) model(ctx context.Context) error {
 	no := uint32(len(d.Runs) + 1)
 	t.actionChange = false
 	for {
+		authorized := t.input.Plan
 		out, err := t.compile(&policy, previous)
 		if err != nil {
 			switch {
@@ -145,10 +146,22 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		t.contextPanel(ctx, req, run, disposition)
 		t.traceModel(req, run, evidence)
-		replaced := !proto.Equal(out.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(out.Plan.Route, t.input.Plan.Route)
+		replaced := !proto.Equal(authorized.Versions, t.input.Plan.Versions) || !proto.Equal(authorized.Route, t.input.Plan.Route)
 		if replaced {
 			// A replacement can arrive while this old request is streaming.
 			t.usage = turnUsage{}
+		}
+		if field := decision.OmitSampler; field != "" {
+			if _, ok := compiler.WithoutSampler(route.OptionsJson, field); !ok || replaced || t.omitSampler != "" {
+				decision.Retry = false
+			} else {
+				// Keep this downgrade only for the current authorized plan. The
+				// plan and its approval versions remain immutable.
+				t.omitSampler = field
+				t.privateFrom = len(t.history()) + len(run.Inputs)
+				t.prefix, t.prefixDigest = nil, ""
+				t.usage = turnUsage{}
+			}
 		}
 		if j.Scope != "visitor" {
 			_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))

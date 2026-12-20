@@ -50,6 +50,56 @@ The backlog, loss count and journal rejection counter survive restart. Delivery
 and phase counters are process-local. Job count includes active jobs.
 Scheduler and GC histograms use Go runtime buckets and expose counts only.
 
+## Model usage
+
+The worker counts a sent physical attempt once after its final cumulative
+usage frame. Rejections before acceptance and ambiguous transport failures
+without usage or output do not enter this population. Tool outcomes and
+replayed traces do not increment these process-local counters.
+
+The `loop_worker_usage_` series have bounded `provider`, `protocol` and
+`position` labels. `first` marks the start of a contiguous execution on
+the same route, including a resumed worker or changed authority. It does
+not establish an upstream cache miss. `continued` marks later attempts in
+that execution. The provider and protocol allowlists group custom names
+under `other`. Private op evidence holds the exact route identity.
+
+Use this PromQL expression for the weighted read hit ratio over 15 minutes.
+Omit a ratio where the denominator is zero.
+
+```promql
+sum by (provider, protocol, position) (increase(loop_worker_usage_cache_read_tokens_total[15m]))
+/
+(sum by (provider, protocol, position) (increase(loop_worker_usage_cache_read_input_tokens_total[15m])) > 0)
+```
+
+The numerator and denominator include only calls reporting both cache read
+and full input. A reported zero counts toward coverage. For the fraction of
+requests lacking this pair, use the following query.
+
+```promql
+1 - (
+  sum by (provider, protocol, position) (increase(loop_worker_usage_cache_read_reports_total[15m]))
+  /
+  (sum by (provider, protocol, position) (increase(loop_worker_usage_requests_total[15m])) > 0)
+)
+```
+
+Check write, cost, input and output totals against their respective
+`*_reports_total` counters. Cache reads and writes are input subcounts.
+`estimated_input_tokens_total` covers requests missing full input. Compare
+`prediction_absolute_error_tokens_total` against `prediction_samples_total`
+to recover mean absolute error on comparable reported calls. These metrics
+serve diagnostics. Use the host ledger for reconciliation and billing.
+
+The owner context panel keeps the raw estimate and the prediction made
+before the current measurement. After four positive, comparable pure-text
+samples it uses the median observed ratio from up to 32 prior samples.
+Ratios outside 0.25 to 4 keep the fallback estimate. Reported zeros have
+their own absolute error. A media, tool, compressed or failed call clears
+the calibration window. The window never crosses an authorized plan,
+model, protocol, estimator or worker transition. It cannot raise a budget.
+
 ## Local paired profile
 
 Run on an otherwise idle machine with room for multiple temporary journals.

@@ -34,9 +34,10 @@ type Input struct {
 	Pinned      map[string]bool
 	PrivateFrom int
 	// The last accepted request in this generation, before its response.
-	Prefix   []*v1.ModelMessage
-	Preview  bool
-	Portable bool
+	Prefix      []*v1.ModelMessage
+	Preview     bool
+	Portable    bool
+	OmitSampler string
 	// Repair is 0 for the initial request, 1 or 2 after an explicit rejection.
 	Repair   int
 	Previous uint64
@@ -187,6 +188,23 @@ func changedPrefix(prefix []*v1.ModelMessage, out *Compiled, err error) bool {
 	return false
 }
 
+// A named sampling rejection can drop exactly that parameter. Do not parse
+// the remaining fields through float64 or change a deployment alias.
+func WithoutSampler(options, key string) (string, bool) {
+	switch key {
+	case "temperature", "top_p", "frequency_penalty", "presence_penalty":
+	default:
+		return "", false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(options), &fields) != nil || len(fields[key]) == 0 {
+		return "", false
+	}
+	delete(fields, key)
+	raw, err := json.Marshal(fields)
+	return string(raw), err == nil
+}
+
 func (c *Compiler) compile(in Input) (*Compiled, error) {
 	if in.Plan.GetRoute().GetModel() == "" || in.Plan.Route.Provider == "" || in.Repair < 0 || in.Repair > 2 {
 		return nil, ErrInvalidInput
@@ -194,6 +212,13 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	plan := proto.CloneOf(in.Plan)
 	plan.Materials = materials(plan.Materials)
 	route := plan.Route
+	if in.OmitSampler != "" {
+		options, ok := WithoutSampler(route.OptionsJson, in.OmitSampler)
+		if !ok {
+			return nil, ErrInvalidInput
+		}
+		route.OptionsJson = options
+	}
 	if in.Portable {
 		route.Capabilities = []string{"text"}
 	}
@@ -205,6 +230,9 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		system = in.System
 	}
 	out := &Compiled{Plan: plan, System: system, PrivateFrom: in.PrivateFrom}
+	if in.OmitSampler != "" {
+		out.Changes = append(out.Changes, Change{Source: in.OmitSampler, Kind: "omitted", Reason: "unsupported_parameter"})
+	}
 	scope := digest(encode(&v1.Plan{Route: route, Versions: plan.Versions, Materials: plan.Materials, Generation: plan.Generation, ThreadId: plan.ThreadId, GroupId: plan.GroupId}))
 	if scope != c.scope || !c.AppendOnly {
 		c.groups = nil

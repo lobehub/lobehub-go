@@ -3,6 +3,7 @@
 package loop
 
 import (
+	"strings"
 	"time"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -11,11 +12,13 @@ import (
 type Policy struct {
 	Repairs             int
 	Portable, Refreshed bool
+	OmittedSampler      bool
 	Backoffs            uint32
 }
 type Decision struct {
 	Retry, Refresh bool
 	Delay          time.Duration
+	OmitSampler    string
 }
 
 func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision {
@@ -28,6 +31,11 @@ func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision
 		return Decision{}
 	}
 	switch evidence.ErrorClass {
+	case "unsupported_temperature", "unsupported_top_p", "unsupported_frequency_penalty", "unsupported_presence_penalty":
+		if evidence.Disposition == "rejected" && !p.OmittedSampler {
+			p.OmittedSampler = true
+			return Decision{Retry: true, OmitSampler: strings.TrimPrefix(evidence.ErrorClass, "unsupported_")}
+		}
 	case "context_length_exceeded":
 		if p.Repairs < 2 {
 			p.Repairs++

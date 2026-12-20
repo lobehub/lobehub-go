@@ -43,6 +43,7 @@ type turn struct {
 	privateFrom  int
 	speed        loop.Speed
 	usage        turnUsage
+	omitSampler  string
 	attemptPanel string
 	saved        progress
 	delivered    map[string]uint64
@@ -354,6 +355,7 @@ func (t *turn) sync(ctx context.Context) error {
 		if !proto.Equal(res.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(res.Plan.Route, t.input.Plan.Route) {
 			t.privateFrom = len(t.history())
 			t.usage = turnUsage{}
+			t.omitSampler = ""
 		}
 		t.input.Plan = res.Plan
 		t.input.SystemRole = ""
