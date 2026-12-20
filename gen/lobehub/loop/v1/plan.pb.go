@@ -714,6 +714,92 @@ func (x *Material) GetRouteRef() string {
 	return ""
 }
 
+// A host pins the selected authorities for a turn. A bridge is always
+// reached through a Go gateway. Versions identify independent cutovers.
+type GatewayRoute struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Engine             string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Mode               string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	AgentAuthority     string                 `protobuf:"bytes,3,opt,name=agent_authority,json=agentAuthority,proto3" json:"agent_authority,omitempty"`
+	DeviceAuthority    string                 `protobuf:"bytes,4,opt,name=device_authority,json=deviceAuthority,proto3" json:"device_authority,omitempty"`
+	AgentRouteVersion  uint64                 `protobuf:"varint,5,opt,name=agent_route_version,json=agentRouteVersion,proto3" json:"agent_route_version,omitempty"`
+	DeviceRouteVersion uint64                 `protobuf:"varint,6,opt,name=device_route_version,json=deviceRouteVersion,proto3" json:"device_route_version,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *GatewayRoute) Reset() {
+	*x = GatewayRoute{}
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayRoute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayRoute) ProtoMessage() {}
+
+func (x *GatewayRoute) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayRoute.ProtoReflect.Descriptor instead.
+func (*GatewayRoute) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GatewayRoute) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetAgentAuthority() string {
+	if x != nil {
+		return x.AgentAuthority
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetDeviceAuthority() string {
+	if x != nil {
+		return x.DeviceAuthority
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetAgentRouteVersion() uint64 {
+	if x != nil {
+		return x.AgentRouteVersion
+	}
+	return 0
+}
+
+func (x *GatewayRoute) GetDeviceRouteVersion() uint64 {
+	if x != nil {
+		return x.DeviceRouteVersion
+	}
+	return 0
+}
+
 type Plan struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Versions     *Versions              `protobuf:"bytes,1,opt,name=versions,proto3" json:"versions,omitempty"`
@@ -731,14 +817,15 @@ type Plan struct {
 	ThreadId     string                 `protobuf:"bytes,13,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
 	// Only the host can supply the one authorized action for an external
 	// executor. It is never selected by a model or a client-supplied tool.
-	DelegatedCall *ToolCall `protobuf:"bytes,14,opt,name=delegated_call,json=delegatedCall,proto3" json:"delegated_call,omitempty"`
+	DelegatedCall *ToolCall     `protobuf:"bytes,14,opt,name=delegated_call,json=delegatedCall,proto3" json:"delegated_call,omitempty"`
+	Gateway       *GatewayRoute `protobuf:"bytes,15,opt,name=gateway,proto3" json:"gateway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
 	*x = Plan{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +837,7 @@ func (x *Plan) String() string {
 func (*Plan) ProtoMessage() {}
 
 func (x *Plan) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +850,7 @@ func (x *Plan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plan.ProtoReflect.Descriptor instead.
 func (*Plan) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{6}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Plan) GetVersions() *Versions {
@@ -864,6 +951,13 @@ func (x *Plan) GetDelegatedCall() *ToolCall {
 	return nil
 }
 
+func (x *Plan) GetGateway() *GatewayRoute {
+	if x != nil {
+		return x.Gateway
+	}
+	return nil
+}
+
 // An opaque content address of an ordered, sanitized adapter projection.
 // It is a trace hint, never a source of model input or authorization.
 type ProjectionCursor struct {
@@ -877,7 +971,7 @@ type ProjectionCursor struct {
 
 func (x *ProjectionCursor) Reset() {
 	*x = ProjectionCursor{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -889,7 +983,7 @@ func (x *ProjectionCursor) String() string {
 func (*ProjectionCursor) ProtoMessage() {}
 
 func (x *ProjectionCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -902,7 +996,7 @@ func (x *ProjectionCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectionCursor.ProtoReflect.Descriptor instead.
 func (*ProjectionCursor) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{7}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProjectionCursor) GetRequestDigest() string {
@@ -951,7 +1045,7 @@ type RequestEvidence struct {
 
 func (x *RequestEvidence) Reset() {
 	*x = RequestEvidence{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -963,7 +1057,7 @@ func (x *RequestEvidence) String() string {
 func (*RequestEvidence) ProtoMessage() {}
 
 func (x *RequestEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -976,7 +1070,7 @@ func (x *RequestEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEvidence.ProtoReflect.Descriptor instead.
 func (*RequestEvidence) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{8}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RequestEvidence) GetDigest() string {
@@ -1082,7 +1176,7 @@ type ContextSection struct {
 
 func (x *ContextSection) Reset() {
 	*x = ContextSection{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1094,7 +1188,7 @@ func (x *ContextSection) String() string {
 func (*ContextSection) ProtoMessage() {}
 
 func (x *ContextSection) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1107,7 +1201,7 @@ func (x *ContextSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextSection.ProtoReflect.Descriptor instead.
 func (*ContextSection) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{9}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ContextSection) GetId() string {
@@ -1161,7 +1255,7 @@ type ContextEstimate struct {
 
 func (x *ContextEstimate) Reset() {
 	*x = ContextEstimate{}
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1173,7 +1267,7 @@ func (x *ContextEstimate) String() string {
 func (*ContextEstimate) ProtoMessage() {}
 
 func (x *ContextEstimate) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_plan_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1186,7 +1280,7 @@ func (x *ContextEstimate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextEstimate.ProtoReflect.Descriptor instead.
 func (*ContextEstimate) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{10}
+	return file_lobehub_loop_v1_plan_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ContextEstimate) GetOperationId() string {
@@ -1378,7 +1472,14 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\x06tokens\x18\n" +
 	" \x01(\x04H\x00R\x06tokens\x88\x01\x01\x12\x1b\n" +
 	"\troute_ref\x18\v \x01(\tR\brouteRefB\t\n" +
-	"\a_tokens\"\xe2\x04\n" +
+	"\a_tokens\"\xf0\x01\n" +
+	"\fGatewayRoute\x12\x16\n" +
+	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\x12'\n" +
+	"\x0fagent_authority\x18\x03 \x01(\tR\x0eagentAuthority\x12)\n" +
+	"\x10device_authority\x18\x04 \x01(\tR\x0fdeviceAuthority\x12.\n" +
+	"\x13agent_route_version\x18\x05 \x01(\x04R\x11agentRouteVersion\x120\n" +
+	"\x14device_route_version\x18\x06 \x01(\x04R\x12deviceRouteVersion\"\x9b\x05\n" +
 	"\x04Plan\x125\n" +
 	"\bversions\x18\x01 \x01(\v2\x19.lobehub.loop.v1.VersionsR\bversions\x12,\n" +
 	"\x05route\x18\x02 \x01(\v2\x16.lobehub.loop.v1.RouteR\x05route\x12/\n" +
@@ -1396,7 +1497,8 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\x0elease_until_ms\x18\v \x01(\x03R\fleaseUntilMs\x12\x19\n" +
 	"\bgroup_id\x18\f \x01(\tR\agroupId\x12\x1b\n" +
 	"\tthread_id\x18\r \x01(\tR\bthreadId\x12@\n" +
-	"\x0edelegated_call\x18\x0e \x01(\v2\x19.lobehub.loop.v1.ToolCallR\rdelegatedCall\"|\n" +
+	"\x0edelegated_call\x18\x0e \x01(\v2\x19.lobehub.loop.v1.ToolCallR\rdelegatedCall\x127\n" +
+	"\agateway\x18\x0f \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\"|\n" +
 	"\x10ProjectionCursor\x12%\n" +
 	"\x0erequest_digest\x18\x01 \x01(\tR\rrequestDigest\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12+\n" +
@@ -1457,7 +1559,7 @@ func file_lobehub_loop_v1_plan_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_plan_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_lobehub_loop_v1_plan_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_lobehub_loop_v1_plan_proto_goTypes = []any{
 	(*Versions)(nil),         // 0: lobehub.loop.v1.Versions
 	(*Route)(nil),            // 1: lobehub.loop.v1.Route
@@ -1465,27 +1567,29 @@ var file_lobehub_loop_v1_plan_proto_goTypes = []any{
 	(*ToolDefinition)(nil),   // 3: lobehub.loop.v1.ToolDefinition
 	(*ToolCall)(nil),         // 4: lobehub.loop.v1.ToolCall
 	(*Material)(nil),         // 5: lobehub.loop.v1.Material
-	(*Plan)(nil),             // 6: lobehub.loop.v1.Plan
-	(*ProjectionCursor)(nil), // 7: lobehub.loop.v1.ProjectionCursor
-	(*RequestEvidence)(nil),  // 8: lobehub.loop.v1.RequestEvidence
-	(*ContextSection)(nil),   // 9: lobehub.loop.v1.ContextSection
-	(*ContextEstimate)(nil),  // 10: lobehub.loop.v1.ContextEstimate
+	(*GatewayRoute)(nil),     // 6: lobehub.loop.v1.GatewayRoute
+	(*Plan)(nil),             // 7: lobehub.loop.v1.Plan
+	(*ProjectionCursor)(nil), // 8: lobehub.loop.v1.ProjectionCursor
+	(*RequestEvidence)(nil),  // 9: lobehub.loop.v1.RequestEvidence
+	(*ContextSection)(nil),   // 10: lobehub.loop.v1.ContextSection
+	(*ContextEstimate)(nil),  // 11: lobehub.loop.v1.ContextEstimate
 }
 var file_lobehub_loop_v1_plan_proto_depIdxs = []int32{
-	0, // 0: lobehub.loop.v1.Plan.versions:type_name -> lobehub.loop.v1.Versions
-	1, // 1: lobehub.loop.v1.Plan.route:type_name -> lobehub.loop.v1.Route
-	2, // 2: lobehub.loop.v1.Plan.budget:type_name -> lobehub.loop.v1.Budget
-	3, // 3: lobehub.loop.v1.Plan.tools:type_name -> lobehub.loop.v1.ToolDefinition
-	5, // 4: lobehub.loop.v1.Plan.materials:type_name -> lobehub.loop.v1.Material
-	1, // 5: lobehub.loop.v1.Plan.alternatives:type_name -> lobehub.loop.v1.Route
-	4, // 6: lobehub.loop.v1.Plan.delegated_call:type_name -> lobehub.loop.v1.ToolCall
-	7, // 7: lobehub.loop.v1.RequestEvidence.projection_cursor:type_name -> lobehub.loop.v1.ProjectionCursor
-	9, // 8: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	0,  // 0: lobehub.loop.v1.Plan.versions:type_name -> lobehub.loop.v1.Versions
+	1,  // 1: lobehub.loop.v1.Plan.route:type_name -> lobehub.loop.v1.Route
+	2,  // 2: lobehub.loop.v1.Plan.budget:type_name -> lobehub.loop.v1.Budget
+	3,  // 3: lobehub.loop.v1.Plan.tools:type_name -> lobehub.loop.v1.ToolDefinition
+	5,  // 4: lobehub.loop.v1.Plan.materials:type_name -> lobehub.loop.v1.Material
+	1,  // 5: lobehub.loop.v1.Plan.alternatives:type_name -> lobehub.loop.v1.Route
+	4,  // 6: lobehub.loop.v1.Plan.delegated_call:type_name -> lobehub.loop.v1.ToolCall
+	6,  // 7: lobehub.loop.v1.Plan.gateway:type_name -> lobehub.loop.v1.GatewayRoute
+	8,  // 8: lobehub.loop.v1.RequestEvidence.projection_cursor:type_name -> lobehub.loop.v1.ProjectionCursor
+	10, // 9: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_plan_proto_init() }
@@ -1501,7 +1605,7 @@ func file_lobehub_loop_v1_plan_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_plan_proto_rawDesc), len(file_lobehub_loop_v1_plan_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
