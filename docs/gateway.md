@@ -38,11 +38,13 @@ Use separate random credentials of at least 32 bytes for each purpose. Serve pub
 
 At full capacity the gateway permits up to 16 extra sockets to present an authenticated open frame. A new operation still needs a free slot. A valid reconnect takes over its existing slot and cancels the prior writer. Failed ownership checks leave the active stream intact. Redis publishes the displaced writer's unique nonce to let another replica close it. Every write still verifies the current owner if the notification is lost.
 
+The agent bridge opts into retirement with `retire=1` on the service WebSocket. After accepting a replacement, a supporting edge authority sends a `reject` with `code=stale_publisher`, `seq=1` and the displaced writer's original open request ID. Only that worker stream closes. Observers and other users of the service socket remain connected. The authority also records displaced instances for the operation's retention period, so a retried open cannot take back the same epoch. Older peers can ignore the query parameter. Without opt-in or if the notice is lost, the previous stream closes on a rejected write or its idle timeout.
+
 The standalone replay cache holds up to 128 MiB and retains tails for the latest 4,096 completed operations, subject to per-projection limits. Eviction preserves the original identities, access cutoffs, event digests, scoped watermarks and terminal state. A cursor missing unread frames receives `gap=true` and the final status so the client can fetch an authorized projection from the host. A duplicate terminal retry acknowledges the original result without broadcasting it again.
 
 Size this instance for the ten-minute retry window after writer release. It caps operation records at 65,536 and applies backpressure to new non-terminal events at 1,048,576 accepted IDs. Both limits include compacted records. Expiration runs once a minute. Use shared Redis tails when the required retention volume exceeds these local bounds.
 
-Run `go test -race -count=1 -run 'TestPublisherReplacement|TestCompletedHistoryPressure' ./internal/gateway` to exercise handoff and cache pressure. The optional local Redis and edge fixtures below enable replica and hybrid checks.
+Run `go test -race -count=1 -run 'TestPublisherReplacement|TestCompletedHistoryPressure|TestPublisherRetirement|TestLocalAgentPeerRetires' ./internal/bridge ./internal/gateway` to exercise handoff and cache pressure. The optional local Redis and edge fixtures below enable replica and hybrid checks.
 
 ### Local devices
 
