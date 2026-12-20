@@ -1052,15 +1052,18 @@ func (x *CapabilitiesResponse) GetGateway() *GatewayRoute {
 }
 
 type SnapshotRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Scope         string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
-	HistoryRev    uint64                 `protobuf:"varint,4,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
-	Generation    uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	ViewSeq       uint64                 `protobuf:"varint,7,opt,name=view_seq,json=viewSeq,proto3" json:"view_seq,omitempty"`
-	WorkspaceId   string                 `protobuf:"bytes,8,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	UserId      string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Scope       string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
+	HistoryRev  uint64                 `protobuf:"varint,4,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
+	Generation  uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`
+	Epoch       uint64                 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	ViewSeq     uint64                 `protobuf:"varint,7,opt,name=view_seq,json=viewSeq,proto3" json:"view_seq,omitempty"`
+	WorkspaceId string                 `protobuf:"bytes,8,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// Optional host-derived route to the live owner. This hint never grants
+	// visibility and cannot change the operation's epoch or scope.
+	WorkerId      string `protobuf:"bytes,9,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1147,6 +1150,13 @@ func (x *SnapshotRequest) GetViewSeq() uint64 {
 func (x *SnapshotRequest) GetWorkspaceId() string {
 	if x != nil {
 		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *SnapshotRequest) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
 	}
 	return ""
 }
@@ -1390,7 +1400,7 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\tsupported\x18\x02 \x03(\tR\tsupported\x12\x18\n" +
 	"\amissing\x18\x03 \x03(\tR\amissing\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\x04R\aversion\x127\n" +
-	"\agateway\x18\x05 \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\"\xf8\x01\n" +
+	"\agateway\x18\x05 \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\"\x95\x02\n" +
 	"\x0fSnapshotRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x14\n" +
@@ -1402,7 +1412,8 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"generation\x12\x14\n" +
 	"\x05epoch\x18\x06 \x01(\x04R\x05epoch\x12\x19\n" +
 	"\bview_seq\x18\a \x01(\x04R\aviewSeq\x12!\n" +
-	"\fworkspace_id\x18\b \x01(\tR\vworkspaceId\"\x9f\x03\n" +
+	"\fworkspace_id\x18\b \x01(\tR\vworkspaceId\x12\x1b\n" +
+	"\tworker_id\x18\t \x01(\tR\bworkerId\"\x9f\x03\n" +
 	"\x10SnapshotResponse\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x1f\n" +
