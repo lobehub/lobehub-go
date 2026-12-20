@@ -111,7 +111,7 @@ func (h *planHost) Sync(_ context.Context, r *connect.Request[v1.SyncRequest]) (
 		h.t.Error("bad sync identity")
 	}
 	res := &v1.SyncResponse{HistoryRev: 3, AcceptedSeq: uint64(len(h.commands) + 1), Commands: h.commands[r.Msg.LastApplied-1:]}
-	if r.Msg.Versions.Route != h.plan.Versions.Route {
+	if !proto.Equal(r.Msg.Versions, h.plan.Versions) {
 		res.Plan = proto.CloneOf(h.plan)
 	}
 	return connect.NewResponse(res), nil

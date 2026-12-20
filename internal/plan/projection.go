@@ -89,6 +89,25 @@ func sameRoute(route *v1.Route, provider, ref string) bool {
 	return route.RouteRef != "" && ref == route.RouteRef && provider == route.Provider
 }
 
+func containsPrivate(messages []*v1.ModelMessage) bool {
+	for _, m := range messages {
+		if m.GetSignature() != "" || m.GetReasoning() != "" {
+			return true
+		}
+		for _, c := range m.GetToolCalls() {
+			if c.GetSignature() != "" {
+				return true
+			}
+		}
+		for _, part := range m.GetParts() {
+			if part.GetRouteRef() != "" || part.GetProvider() != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (e *exchange) change(source, kind, reason string) {
 	e.changes = append(e.changes, Change{Source: source, Kind: kind, Reason: reason})
 }
@@ -215,26 +234,41 @@ func (p *projector) group(messages []*v1.ModelMessage, private bool) (exchange, 
 	}
 	ordered := make([]*v1.ModelMessage, len(lead.ToolCalls))
 	parents := map[string]bool{"": true, lead.Id: true}
-	for _, result := range e.output[1:] {
+	rewritten := false
+	for position, result := range e.output[1:] {
 		i, ok := byID[result.ToolCallId]
 		if !ok || !parents[result.ParentId] || ordered[i] != nil || len(result.ToolCalls) > 0 {
 			e.facts("orphan_or_duplicate_result")
 			return e, nil
 		}
 		parents[result.Id] = true
+		rewritten = rewritten || position != i
 		ordered[i] = result
 	}
 	for i, c := range lead.ToolCalls {
 		alias := p.alias(lead.Id, c.Id, i)
 		if alias != c.Id {
+			rewritten = true
 			e.changes = append(e.changes, Change{Source: lead.Id, Kind: "converted", Reason: fmt.Sprintf("call_id_%d", i), Alias: alias})
 		}
 		c.Id, c.Index = alias, uint32(i)
 		if ordered[i] == nil {
+			rewritten = true
 			e.change(lead.Id, "converted", "missing_result")
 			ordered[i] = &v1.ModelMessage{Role: "tool", Name: c.Name, Content: `{"status":"interrupted","execution":"unknown"}`}
 		}
 		ordered[i].ToolCallId = alias
+	}
+	if rewritten && e.private && containsPrivate(e.output[:1]) {
+		// A valid signature covers the original call IDs and order. Re-run
+		// projection with private state disabled, including private media.
+		var unscoped exchange
+		portable, err := p.message(&unscoped, lead)
+		if err != nil {
+			return e, err
+		}
+		lead = portable
+		e.changes = append(e.changes, unscoped.changes...)
 	}
 	e.output = append([]*v1.ModelMessage{lead}, ordered...)
 	return e, nil

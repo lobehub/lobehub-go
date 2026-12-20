@@ -33,23 +33,26 @@ type Input struct {
 	// The caller can pin the latest version of pending action inputs.
 	Pinned      map[string]bool
 	PrivateFrom int
-	Preview     bool
-	Portable    bool
+	// The last accepted request in this generation, before its response.
+	Prefix   []*v1.ModelMessage
+	Preview  bool
+	Portable bool
 	// Repair is 0 for the initial request, 1 or 2 after an explicit rejection.
 	Repair   int
 	Previous uint64
 }
 
 type Compiled struct {
-	Plan     *v1.Plan
-	System   string
-	Messages []*v1.ModelMessage
-	Estimate *v1.ContextEstimate
-	Raw      uint64
-	Changes  []Change
-	Digest   string
-	Reused   int
-	Covered  []string
+	Plan        *v1.Plan
+	System      string
+	Messages    []*v1.ModelMessage
+	Estimate    *v1.ContextEstimate
+	Raw         uint64
+	Changes     []Change
+	Digest      string
+	Reused      int
+	Covered     []string
+	PrivateFrom int
 }
 
 type chainEntry struct {
@@ -146,6 +149,45 @@ func (p *projector) sources(plan *v1.Plan) ([]exchange, error) {
 // Compile constructs complete exchanges before considering budgets. No
 // retrieval, provider, tool or persistence service is reachable here.
 func (c *Compiler) Compile(in Input) (*Compiled, error) {
+	out, err := c.compile(in)
+	if in.Preview || out == nil || in.PrivateFrom >= len(in.History) {
+		return out, err
+	}
+	// A new summary or a rewritten result changes the prefix covered by an
+	// opaque response. Rebuild from canonical sources once, so removed state
+	// cannot be counted, summarized, or resurrected on the next request.
+	if !changedPrefix(in.Prefix, out, err) {
+		return out, err
+	}
+	if containsPrivate(in.History[in.PrivateFrom:]) {
+		in.PrivateFrom = len(in.History)
+		out, err = c.compile(in)
+	}
+	if out != nil {
+		out.PrivateFrom = len(in.History)
+	}
+	return out, err
+}
+
+func changedPrefix(prefix []*v1.ModelMessage, out *Compiled, err error) bool {
+	if err != nil {
+		return errors.Is(err, ErrBudget)
+	}
+	if len(prefix) == 0 {
+		return out.Estimate.Compression == "extractive"
+	}
+	if len(prefix) > len(out.Messages) {
+		return true
+	}
+	for i, m := range prefix {
+		if m != out.Messages[i] && !proto.Equal(m, out.Messages[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Compiler) compile(in Input) (*Compiled, error) {
 	if in.Plan.GetRoute().GetModel() == "" || in.Plan.Route.Provider == "" || in.Repair < 0 || in.Repair > 2 {
 		return nil, ErrInvalidInput
 	}
@@ -162,7 +204,7 @@ func (c *Compiler) Compile(in Input) (*Compiled, error) {
 	if len(in.Plan.Materials) == 0 {
 		system = in.System
 	}
-	out := &Compiled{Plan: plan, System: system}
+	out := &Compiled{Plan: plan, System: system, PrivateFrom: in.PrivateFrom}
 	scope := digest(encode(&v1.Plan{Route: route, Versions: plan.Versions, Materials: plan.Materials, Generation: plan.Generation, ThreadId: plan.ThreadId, GroupId: plan.GroupId}))
 	if scope != c.scope || !c.AppendOnly {
 		c.groups = nil

@@ -59,8 +59,9 @@ func (t *turn) compile(policy *loop.Policy, previous uint64) (*compiler.Compiled
 			pending++
 		}
 	}
-	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Portable: policy.Portable, Repair: policy.Repairs, Previous: previous})
+	out, err := t.engine.Compile(compiler.Input{Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source, Pinned: pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, Repair: policy.Repairs, Previous: previous})
 	if err == nil {
+		t.privateFrom = out.PrivateFrom
 		out.Estimate.PendingActions = pending
 	}
 	return out, err
@@ -140,6 +141,12 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		if !decision.Retry || d.NextIntent == "stopped" || ctx.Err() != nil {
 			d.Runs = append(d.Runs, run)
+			// A Sync can update the plan while this request is streaming.
+			// This response was absent from history at that earlier fence.
+			if policy.Portable || !proto.Equal(out.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(out.Plan.Route, t.input.Plan.Route) {
+				t.privateFrom = len(t.history())
+				t.prefix, t.prefixDigest = nil, ""
+			}
 			d.NextIntent = loop.NextIntent(d.NextIntent == "stopped", t.actionChange, run, len(d.Pending))
 			// With no known work pending, persist the response, diagnostic
 			// delta and exact Commit in one fsync. An input accepted after

@@ -219,6 +219,9 @@ func (t *turn) restore() error {
 	local := t.state != nil
 	if !local {
 		t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+		// Acquisition history predates this generation. In particular an
+		// older host might still include a previous turn's private fields.
+		t.privateFrom = len(in.Messages)
 	}
 	if in.Recovery == nil {
 		in.Recovery = &v1.Recovery{LastApplied: 1}
@@ -228,6 +231,9 @@ func (t *turn) restore() error {
 		if !bytes.Equal(sum(r.Checkpoint), r.Digest) || proto.Unmarshal(r.Checkpoint, t.state) != nil || t.state.HistoryRev != j.Revision {
 			return invalid("invalid continuation")
 		}
+		// Host checkpoints span lease epochs. The new owner can recover
+		// actions and visible text, but cannot attest the old wire prefix.
+		t.privateFrom = len(t.history())
 	} else if !local && len(r.Actions) > 0 {
 		t.state.NextIntent = "actions"
 	}
@@ -342,9 +348,9 @@ func (t *turn) sync(ctx context.Context) error {
 				return invalid("unsupported replacement capability")
 			}
 		}
-		// Once we have changed providers, returning to the previous one
-		// must not revive a stale signature or a private reference.
-		if res.Plan.Route.RouteRef != t.input.Plan.Route.RouteRef || res.Plan.Versions.Route != t.input.Plan.Versions.Route {
+		// A change to policy, instructions, tools, or the authorized route
+		// breaks signed continuity even if the provider label is unchanged.
+		if !proto.Equal(res.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(res.Plan.Route, t.input.Plan.Route) {
 			t.privateFrom = len(t.history())
 		}
 		t.input.Plan = res.Plan
