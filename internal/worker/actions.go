@@ -389,7 +389,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			defer cancel()
 			var receipt *v1.Receipt
 			if a.Executor == "device" {
-				receipt = t.deviceCall(child, p, binding, def, info, deadline)
+				receipt = t.deviceCall(child, p, binding, def, info, deadline, c.Grant)
 			} else {
 				receipt = t.adapterCall(child, input, updates)
 			}

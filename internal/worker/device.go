@@ -56,7 +56,7 @@ func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Re
 	return &v1.Receipt{ActionId: req.ActionID, DispatchId: req.DispatchID, ReceiptId: "device-" + req.DispatchID, ResultJson: body, ResultDigest: sum([]byte(body)), Status: status, StartedAtMs: start, FinishedAtMs: max(start, time.Now().UnixMilli())}
 }
 
-func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, def *v1.ToolDefinition, info device.Info, deadline int64) *v1.Receipt {
+func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, def *v1.ToolDefinition, info device.Info, deadline int64, grant string) *v1.Receipt {
 	req := t.boundRequest(p, f)
 	if !info.Online {
 		return deviceReceipt(req, f.Started, device.Result{Status: "offline"})
@@ -64,6 +64,9 @@ func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, 
 	client := t.deviceClient()
 	req.CapabilitiesHash, req.ToolName, req.Identifier = info.CapabilitiesHash, def.ApiName, def.Namespace
 	req.Arguments, req.DeadlineMS = json.RawMessage(p.Call.ArgumentsJson), deadline
+	if isDeviceMCP(def) && !prepareDeviceMCP(&req, info, grant) {
+		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"This device does not support bound MCP calls."}`)})
+	}
 	result, err := client.Dispatch(ctx, req)
 	query := t.boundRequest(p, f)
 	if ctx.Err() != nil {
