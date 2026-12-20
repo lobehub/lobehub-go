@@ -376,8 +376,15 @@ type ToolDefinition struct {
 	// An empty owner keeps personal routing. Neither field grants execution.
 	DeviceOwnerId       string `protobuf:"bytes,14,opt,name=device_owner_id,json=deviceOwnerId,proto3" json:"device_owner_id,omitempty"`
 	DeviceGrantRevision string `protobuf:"bytes,15,opt,name=device_grant_revision,json=deviceGrantRevision,proto3" json:"device_grant_revision,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Host-owned policy from the activated manifest, never provider input.
+	// A zero invocation cap is unset. Ordering is local to one response.
+	MaxCallsPerOperation uint32 `protobuf:"varint,16,opt,name=max_calls_per_operation,json=maxCallsPerOperation,proto3" json:"max_calls_per_operation,omitempty"`
+	Ordered              bool   `protobuf:"varint,17,opt,name=ordered,proto3" json:"ordered,omitempty"`
+	// Calls sharing this argument's value across APIs in a namespace
+	// must preserve emission order. An empty field disables this constraint.
+	SerializeBy   string `protobuf:"bytes,18,opt,name=serialize_by,json=serializeBy,proto3" json:"serialize_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ToolDefinition) Reset() {
@@ -511,6 +518,27 @@ func (x *ToolDefinition) GetDeviceOwnerId() string {
 func (x *ToolDefinition) GetDeviceGrantRevision() string {
 	if x != nil {
 		return x.DeviceGrantRevision
+	}
+	return ""
+}
+
+func (x *ToolDefinition) GetMaxCallsPerOperation() uint32 {
+	if x != nil {
+		return x.MaxCallsPerOperation
+	}
+	return 0
+}
+
+func (x *ToolDefinition) GetOrdered() bool {
+	if x != nil {
+		return x.Ordered
+	}
+	return false
+}
+
+func (x *ToolDefinition) GetSerializeBy() string {
+	if x != nil {
+		return x.SerializeBy
 	}
 	return ""
 }
@@ -1448,7 +1476,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\vparent_turn\x18\x05 \x01(\tR\n" +
 	"parentTurn\x12\x1b\n" +
 	"\tmax_depth\x18\x06 \x01(\rR\bmaxDepth\x12\x14\n" +
-	"\x05depth\x18\a \x01(\rR\x05depth\"\xed\x03\n" +
+	"\x05depth\x18\a \x01(\rR\x05depth\"\xe1\x04\n" +
 	"\x0eToolDefinition\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1f\n" +
@@ -1468,7 +1496,10 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\bapi_name\x18\f \x01(\tR\aapiName\x12\x16\n" +
 	"\x06scopes\x18\r \x03(\tR\x06scopes\x12&\n" +
 	"\x0fdevice_owner_id\x18\x0e \x01(\tR\rdeviceOwnerId\x122\n" +
-	"\x15device_grant_revision\x18\x0f \x01(\tR\x13deviceGrantRevision\"\xc5\x01\n" +
+	"\x15device_grant_revision\x18\x0f \x01(\tR\x13deviceGrantRevision\x125\n" +
+	"\x17max_calls_per_operation\x18\x10 \x01(\rR\x14maxCallsPerOperation\x12\x18\n" +
+	"\aordered\x18\x11 \x01(\bR\aordered\x12!\n" +
+	"\fserialize_by\x18\x12 \x01(\tR\vserializeBy\"\xc5\x01\n" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
