@@ -13,6 +13,12 @@ Use `LOOP_GATEWAY_MODE=standalone` for the initial deployment. For `hybrid` conf
 | Hybrid with Device bridge | Go | Device edge | Go |
 | Hybrid with both bridges | Agent edge | Device edge | Go |
 
+### Checking the current execution route
+
+The Worker checks the private `GET /internal/v1/route` using its gateway service bearer during capability negotiation. This endpoint never opens a downstream socket. It reports `engine=go-v1`, `mode` (`standalone` or `hybrid`), `agentAuthority` and `deviceAuthority` (`go` or `edge`), and the corresponding `agentRouteVersion` and `deviceRouteVersion`. Disabled device ingress reports `disabled` with version zero and omits device and delegated CLI capabilities. Redirects, older endpoints lacking this contract, missing fields, unsupported modes, invalid credentials and unavailable gateways fail negotiation. A draining gateway stops advertising a route.
+
+Keep the browser and device addresses separate from the Worker's internal gateway URL. The descriptor identifies the Go service and its configured routing, without certifying network reachability of every downstream peer. The host stores the descriptor on the accepted plan. Worker admission checks the wake version against that plan. Replacement plans must preserve the descriptor. Browser publication checks the expected agent authority and revision. Before an execution claim the Worker checks the actual device lookup result against the frozen device authority and revision. Older persisted plans without a route can use revision 1 only.
+
 ### Common configuration
 
 | Variable | Purpose |
@@ -69,7 +75,7 @@ For revocation, the host calls `POST /internal/v1/revoke` with the Worker bearer
 
 ## Local verification
 
-Use synthetic fixtures and a disposable local Redis. Run these commands at the repository root. The high-connection test uses a network-isolated container and the same Worker-side gateway client in a separate process. It does not touch the host's ephemeral port range or change any system limits.
+Use synthetic fixtures and a disposable local Redis. Run these commands at the repository root. The high-connection test uses a network-isolated container and the actual Go Worker service in a separate process. It does not touch the host's ephemeral port range or change any system limits.
 
 ```sh
 go test -race ./cmd/gateway ./internal/gateway ./internal/device ./internal/bridge
@@ -97,17 +103,17 @@ Edge sessions cannot be enumerated by the Go proxy. For a known operation, DC fi
 
 ### Local results
 
-One isolated Linux arm64 run used a four-CPU, 4 GiB container. At each nonzero level it ran two 30-second idle heartbeat intervals and a third interval with four active tasks. The four tasks sent 100 event frames in total. Including the transport comparison below, the run took 181.53 seconds.
+One isolated Linux arm64 run used a four-CPU, 4 GiB container. A child process hosted a single Go Worker service, its HTTP listener, private transport pools, persistent journal and queue. The parent hosted the gateway, browser and device sockets, and two separate synthetic Connect servers for turn storage and the model adapter. At each nonzero level the clients crossed two idle 30-second heartbeat intervals and a third interval with four concurrent turns. Each turn received 25 model deltas and a terminal model frame. Including the transport comparison below and the final idle timeout, the run took 196.92 seconds.
 
-| Windows | Devices | Worker FDs idle / busy / released | Worker goroutines idle / busy / released | Worker heap bytes after release | Dedicated streams after release |
+| Windows | Devices | Worker FDs idle / active / just committed | Worker goroutines idle / active / just committed | Worker heap bytes just committed | Active turns / journal jobs / dedicated streams after commit |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0 | 6 / 10 / 6 | 2 / 2 / 2 | 174,224 | 0 |
-| 1,000 | 1,000 | 6 / 10 / 6 | 2 / 2 / 2 | 174,944 | 0 |
-| 10,000 | 10,000 | 6 / 10 / 6 | 2 / 2 / 2 | 176,464 | 0 |
+| 0 | 0 | 8 / 18 / 10 | 8 / 24 / 12 | 711,504 | 0 / 0 / 0 |
+| 1,000 | 1,000 | 8 / 16 / 10 | 8 / 20 / 12 | 723,184 | 0 / 0 / 0 |
+| 10,000 | 10,000 | 8 / 16 / 10 | 8 / 20 / 12 | 732,136 | 0 / 0 / 0 |
 
-The peer observed zero remaining publish streams, device RPCs and pending device actions after every level. A separate bridge fixture sent 201 frames across two targets, observed two handshakes and confirmed both connections closed. Replica tests exercise lost notifications, stale publishers, restricted replay, route deletion, device takeover, late receipts, native probes, and terminal cleanup.
+All twelve turns had exactly one acquire, model call and commit. No idle user triggered a request. The gateway observed four dedicated publish sockets during each active interval and zero after each release. The model peer observed four simultaneous streams, then zero. Immediately after each batch the host observed two idle HTTP connections and no active requests. Those two connections were also still present in the zero-window active sample because it had no heartbeat wait. The peer observed the last pool close 14.997 seconds after the final release. At that point the Worker had eight FDs, eight goroutines, 712,888 heap bytes and no outstanding jobs. No direct DO endpoints were configured in this standalone run.
 
-These measurements cover an isolated Go gateway and its task-side client. They do not measure the full application, TypeScript adapter, live execution leases, production TLS, Cloudflare billing or production capacity.
+This measures the Go Worker service on its single-model execution path. The two synthetic servers exclude production TypeScript execution, database leases, external providers and Cloudflare billing. Separate tests cover lost notifications, stale publishers, scoped replay, device takeover, late receipts, read-only probes and terminal cleanup.
 
 ### Transport comparison inside the isolated container
 
@@ -115,10 +121,10 @@ The same load script runs the production Worker publisher and forwarding loop tw
 
 | Measured path | Requests | WS upgrades | TCP connections | TCP payload bytes, both ways | Cold open µs | First batch µs | Batch p50 / p95 µs | Terminal µs | Mean idle until peer close µs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Worker to gateway, HTTP downstream | 2 | 2 | 2 | 89,160 | 1,182 | 46 | 26 / 37 | 32 | 4 |
-| Gateway to HTTP receiver | 204 | 0 | 1 | 211,046 | 121 | 30 | 17 / 25 | 17 | 100,090 |
-| Worker to gateway, WS downstream | 2 | 2 | 2 | 89,160 | 311 | 26 | 20 / 27 | 22 | 3 |
-| Gateway to WS receiver | 2 | 2 | 2 | 129,368 | 185 | 14 | 11 / 15 | 9 | 100,771 |
+| Worker to gateway, HTTP downstream | 2 | 2 | 2 | 89,160 | 823 | 79 | 32 / 46 | 37 | 4 |
+| Gateway to HTTP receiver | 204 | 0 | 1 | 211,046 | 184 | 34 | 20 / 33 | 20 | 102,129 |
+| Worker to gateway, WS downstream | 2 | 2 | 2 | 89,160 | 371 | 861 | 23 / 43 | 38 | 7 |
+| Gateway to WS receiver | 2 | 2 | 2 | 129,368 | 186 | 104 | 12 / 26 | 21 | 100,529 |
 
 The Worker measures round trips through the downstream acknowledgement. The gateway measures its own nested exchange. Open, first and terminal values use the slower of the two targets. The HTTP connection served both targets serially at the same origin. Each WS peer reused its original upgrade for 100 batches and the terminal frame. Neither mode needed a reconnect. The receiver observed all TCP closes, including the two WS sockets after a test-only 100 ms idle limit.
 

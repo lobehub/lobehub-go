@@ -6,13 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,92 +21,33 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/golang-jwt/jwt/v5"
+	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
 )
 
-type loadStep struct {
-	URL, Token, Action string
-}
 type processSample struct {
-	WorkerFD, WorkerGoroutines, WorkerStreams int
-	WorkerHeapBytes                           uint64
+	WorkerFD, WorkerGoroutines, Active               int
+	WorkerHeapBytes                                  uint64
+	Jobs                                             int `json:"journal_jobs"`
+	Retries                                          int `json:"retries_total"`
+	Rejected                                         int `json:"journal_rejected_total"`
+	HostActive, HostIdle, AdapterActive, AdapterIdle int
+	HostNew, AdapterNew                              int
+	Acquires, Models, Commits                        int32
 }
 
-func reportWorker(n int) processSample {
-	runtime.GC()
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-	fdCount := -1
-	for _, path := range []string{"/proc/self/fd", "/dev/fd"} {
-		fd, err := os.Open(path)
-		if err != nil {
-			continue
-		}
-		names, err := fd.Readdirnames(-1)
-		fd.Close()
-		if err == nil {
-			fdCount = len(names) - 1
-			break
-		}
-	}
-	return processSample{fdCount, runtime.NumGoroutine(), n, mem.HeapAlloc}
-}
-
-// This child executes only the actual Worker-side gateway client. The driver,
-// idle users, device simulators, and HTTP listeners all live in the parent.
-func TestGatewayLoadWorker(t *testing.T) {
-	if os.Getenv("LOOP_LOAD_CHILD") != "1" {
-		t.Skip("private load-test subprocess")
-	}
-	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
-	var publishers []*Publisher
-	for {
-		var step loadStep
-		if err := in.Decode(&step); err == io.EOF {
-			return
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		switch step.Action {
-		case "start":
-			for range 4 {
-				p, err := Open(t.Context(), step.URL, step.Token, Init{OperationID: rand.Text(), StreamID: rand.Text(), Epoch: 1, UserID: "active"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				publishers = append(publishers, p)
-			}
-		case "batch":
-			for i := range 25 {
-				for _, p := range publishers {
-					if err := p.Publish(t.Context(), fmt.Sprintf("e%d", i), json.RawMessage(`{"type":"stream_chunk","data":{"content":"batch"}}`)); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-		case "end":
-			for _, p := range publishers {
-				if err := p.End(t.Context(), "done", json.RawMessage(done)); err != nil {
-					t.Fatal(err)
-				}
-				p.Close()
-			}
-			publishers = nil
-		case "sample":
-		default:
-			t.Fatal("unknown load step")
-		}
-		if err := out.Encode(reportWorker(len(publishers))); err != nil {
-			t.Fatal(err)
-		}
-	}
+func (s processSample) pooled() int {
+	return s.HostIdle + s.HostNew + s.AdapterIdle + s.AdapterNew
 }
 
 func workerProcess(t *testing.T, url, token string) func(string) processSample {
+	h := newLoadHost(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestGatewayLoadWorker$")
+	life, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(life, exe, "-test.run=^TestGatewayLoadWorker$")
 	cmd.Env = []string{"LOOP_LOAD_CHILD=1", "GOMAXPROCS=2"}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -121,17 +61,57 @@ func workerProcess(t *testing.T, url, token string) func(string) processSample {
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { in.Close(); _ = cmd.Wait() })
+	t.Cleanup(func() {
+		in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Error("worker exit", err)
+		}
+	})
 	encoder, decoder := json.NewEncoder(in), json.NewDecoder(out)
+	if err := encoder.Encode(map[string]any{"GatewayURL": url, "GatewayToken": token, "ServiceToken": h.token, "HostURL": h.host.url, "AdapterURL": h.adapter.url, "MetricsToken": rand.Text() + rand.Text(), "Concurrency": 4}); err != nil {
+		t.Fatal(err)
+	}
+	var address string
+	if err := decoder.Decode(&address); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the driver's own four wake requests out of the measured pools.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	t.Cleanup(client.CloseIdleConnections)
+	dispatch := rpc.NewDispatchServiceClient(client, address)
 	return func(action string) processSample {
-		if err := encoder.Encode(loadStep{url, token, action}); err != nil {
-			t.Fatal(err)
+		t.Helper()
+		switch action {
+		case "start":
+			h.start(t, dispatch)
+		case "end":
+			for range 4 {
+				h.finish <- struct{}{}
+			}
+		case "sample":
+		default:
+			t.Fatal(action)
 		}
-		var sample processSample
-		if err := decoder.Decode(&sample); err != nil {
-			t.Fatal(err)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if err := encoder.Encode("sample"); err != nil {
+				t.Fatal(err)
+			}
+			var sample processSample
+			if err := decoder.Decode(&sample); err != nil {
+				t.Fatal(err)
+			}
+			sample.HostActive, sample.HostIdle, sample.HostNew = h.host.count()
+			sample.AdapterActive, sample.AdapterIdle, sample.AdapterNew = h.adapter.count()
+			sample.Acquires, sample.Models, sample.Commits = h.acquired.Load(), h.models.Load(), h.committed.Load()
+			if action != "end" || (sample.Active == 0 && sample.Jobs == 0 && sample.HostActive == 0 && sample.AdapterActive == 0) {
+				return sample
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("work did not drain", sample)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		return sample
 	}
 }
 
@@ -212,7 +192,7 @@ func TestGatewayIdleScale(t *testing.T) {
 	if err != nil || maxCount < 1 {
 		t.Skip("set LOOP_GATEWAY_LOAD to a positive window/device count")
 	}
-	if maxCount > 1000 && os.Getenv("LOOP_LOAD_ISOLATED") != "1" {
+	if os.Getenv("LOOP_LOAD_ISOLATED") != "1" {
 		t.Fatal("use scripts/gateway-load.sh for high connection counts")
 	}
 	if maxCount > 10000 {
@@ -249,6 +229,7 @@ func TestGatewayIdleScale(t *testing.T) {
 	}
 	defer closeAll()
 	var baseline processSample
+	var completed int32
 	prior := 0
 	levels := []int{0}
 	if maxCount > 1000 {
@@ -294,13 +275,17 @@ func TestGatewayIdleScale(t *testing.T) {
 			heartbeat()
 		}
 		idle := step("sample")
+		if idle.Acquires != completed || idle.Commits != completed || idle.Models != completed {
+			t.Fatal("idle connected clients started execution", idle)
+		}
 		active := step("start")
 		heartbeat()
-		busy := step("batch")
-		if gw.stats()["active_publish_streams"] != 4 || active.WorkerStreams != 4 || busy.WorkerStreams != 4 {
+		busy := step("sample")
+		if gw.stats()["active_publish_streams"] != 4 || active.Active != 4 || busy.Active != 4 || busy.AdapterActive != 4 || busy.Jobs != 4 {
 			t.Fatal("wrong active stream budget")
 		}
 		step("end")
+		completed += 4
 		deadline := time.Now().Add(5 * time.Second)
 		for gw.stats()["active_publish_streams"] != 0 && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
@@ -315,15 +300,37 @@ func TestGatewayIdleScale(t *testing.T) {
 				t.Fatalf("leaked %s: %d", key, stats[key])
 			}
 		}
+		if released.Commits != completed || released.Models != completed || released.Acquires != completed {
+			t.Fatal("inconsistent execution count", released)
+		}
 		if count == 0 {
-			baseline = released
+			baseline = idle
+		} else if cycle >= 30*time.Second && idle.pooled() != 0 {
+			t.Fatal("pool did not expire over two heartbeat cycles", idle)
 		}
 		for _, sample := range []processSample{idle, released} {
-			if sample.WorkerFD > baseline.WorkerFD+1 || sample.WorkerGoroutines > baseline.WorkerGoroutines+2 || sample.WorkerStreams != 0 {
+			// Idle HTTP sockets are deliberately reusable. Account for each
+			// observed socket and its read/write loops, then compare to cold.
+			n := sample.pooled()
+			if n > 8 || sample.WorkerFD > baseline.WorkerFD+n+1 || sample.WorkerGoroutines > baseline.WorkerGoroutines+2*n+2 || sample.Active != 0 || sample.Jobs != 0 || sample.Retries != 0 || sample.Rejected != 0 || sample.HostActive != 0 || sample.AdapterActive != 0 {
 				t.Fatal("Worker resources increased", sample, baseline)
 			}
 		}
 		raw, _ := json.Marshal(map[string]any{"windows": count, "devices": count, "heartbeat": cycle.String(), "idle": idle, "active": busy, "released": released, "gateway": stats})
 		t.Log(string(raw))
+	}
+	if cycle >= 30*time.Second {
+		start := time.Now()
+		for {
+			last := step("sample")
+			if last.pooled() == 0 && last.WorkerFD <= baseline.WorkerFD && last.WorkerGoroutines <= baseline.WorkerGoroutines {
+				t.Logf("peer observed all worker HTTP pools closed after %s, cold=%+v released=%+v", time.Since(start).Round(time.Millisecond), baseline, last)
+				break
+			}
+			if time.Since(start) > 35*time.Second {
+				t.Fatal("shared Worker transport not reclaimed", last)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
 	}
 }
