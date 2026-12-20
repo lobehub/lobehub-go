@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -91,8 +92,28 @@ func (h *cliHost) Register(_ context.Context, r *connect.Request[v1.RegisterRequ
 	if len(r.Msg.Proposals) != 1 || !proto.Equal(delegatedProposal("op1", h.plan), r.Msg.Proposals[0]) {
 		h.t.Error("unbound CLI proposal")
 	}
+	if h.action != nil && !proto.Equal(h.action.Proposal, r.Msg.Proposals[0]) {
+		h.t.Error("changed registration after uncertainty")
+	}
 	h.action = &v1.Action{Executor: "device", Proposal: r.Msg.Proposals[0], Status: "approved", Version: 1, WaitInTurn: true}
+	if h.scenario == "registration" && h.registrations == 1 {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("lost registration response"))
+	}
 	return connect.NewResponse(&v1.RegisterResponse{Actions: []*v1.Action{proto.CloneOf(h.action)}}), nil
+}
+
+func (h *cliHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	receipt := r.Msg.Receipt
+	if receipt.ActionId != h.action.Proposal.ActionId || receipt.DispatchId != h.action.Proposal.DispatchId {
+		h.t.Error("unbound CLI receipt")
+	}
+	h.action.Receipt = receipt
+	h.action.Status = receipt.Status
+	h.action.Version++
+	h.commands = append(h.commands, &v1.Command{Kind: "receipt", CommandId: "done", Seq: 2, Action: proto.CloneOf(h.action)})
+	return connect.NewResponse(&v1.RecordReceiptResponse{Version: h.action.Version, AcceptedSeq: 2}), nil
 }
 
 func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocket.Conn, func(uint64)) {
@@ -168,7 +189,7 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 }
 
 func TestDelegatedCLIExecution(t *testing.T) {
-	for _, scenario := range []string{"immediate", "handoff", "stop", "lost"} {
+	for _, scenario := range []string{"immediate", "handoff", "stop", "lost", "registration", "error", "interrupted"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}}
 			cfg := Config{ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
@@ -187,6 +208,10 @@ func TestDelegatedCLIExecution(t *testing.T) {
 			expected := "stop"
 			pending := scenario == "handoff" || scenario == "stop"
 			result := delegateDone
+			if scenario == "error" || scenario == "interrupted" {
+				expected = scenario
+				result = strings.NewReplacer("true", "false", "stop", scenario).Replace(delegateDone)
+			}
 			if pending {
 				result = `{"success":true,"content":"","state":{"completionWatch":true}}`
 			}
@@ -239,7 +264,11 @@ func TestDelegatedCLIExecution(t *testing.T) {
 			}
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			if h.registrations != 1 || h.grants != 1 || h.invoked != 0 || len(h.input) != 0 || len(h.traces) != 1 || h.traces[0].Type != "call_tool" {
+			registrations := 1
+			if scenario == "registration" {
+				registrations = 2
+			}
+			if h.registrations != registrations || h.grants != 1 || h.invoked != 0 || len(h.input) != 0 || len(h.traces) != 1 || h.traces[0].Type != "call_tool" {
 				t.Fatal("duplicated dispatch or synthetic model call")
 			}
 			if bytes.Contains(h.traces[0].Payload, []byte("private-")) {
@@ -249,9 +278,35 @@ func TestDelegatedCLIExecution(t *testing.T) {
 				t.Fatal("changed commit after uncertain reply")
 			}
 			out := h.submitted[0].GetResult()
+			if (out.ErrorMessage != "") != (expected == "error") {
+				t.Error("incorrect failure projection")
+			}
 			if out.FinishReason != expected || out.OutputText != "" || len(out.Runs) != 0 || len(out.Actions) != 0 || out.TraceSeq != 1 || !slices.Contains(features(), delegatedFeature) {
 				t.Fatal("wrong external terminal projection")
 			}
 		})
+	}
+}
+
+func TestDelegatedRecoveryCoordinatesNeverGrant(t *testing.T) {
+	p := delegatedProposal("op1", delegationPlan())
+	a := &v1.Action{Executor: "device", Proposal: p, Status: "approved", Version: 1}
+	binding := &v1.DeviceBinding{ActionId: p.ActionId, GatewayDigest: fingerprint([]byte("private-edge")), SessionEpoch: 71, RouteVersion: 17}
+	tr := &turn{j: &job{Turn: "op1"}, input: &v1.AcquireResponse{Recovery: &v1.Recovery{Actions: []*v1.Action{a}}}, state: &v1.RecoveryDelta{DeviceBindings: []*v1.DeviceBinding{binding}}}
+	tr.retainDeviceBindings()
+	if len(tr.devices) != 0 || len(tr.state.DeviceBindings) != 0 {
+		t.Fatal("unclaimed action accepted another session's binding")
+	}
+	tr.state.DeviceBindings = []*v1.DeviceBinding{binding}
+	a.Status = "claimed"
+	tr.retainDeviceBindings()
+	if len(tr.devices) != 0 || len(tr.state.DeviceBindings) != 1 {
+		t.Fatal("restored coordinates gained execution authority")
+	}
+	r := device.Request{OperationID: "op1", ToolCallID: p.Call.Id}
+	for _, raw := range []string{strings.Replace(delegateDone, "private-session", "stale-session", 1), strings.Replace(delegateDone, `"content":""`, `"content":"unsafe"`, 1)} {
+		if boundReceipt(r, p, 1, device.Result{Status: "completed", Result: json.RawMessage(raw)}) != nil {
+			t.Fatal("accepted a stale or unsafe remote result")
+		}
 	}
 }
