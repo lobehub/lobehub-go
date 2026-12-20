@@ -43,19 +43,25 @@ func TestListDevicesOnlyChecksBoundTargets(t *testing.T) {
 			Type    string
 			Request device.Request
 		}
-		if wsjson.Read(r.Context(), ws, &body) != nil || body.Type != "lookup" || body.Request.UserID != "u" || body.Request.WorkspaceID != "w" {
+		if wsjson.Read(r.Context(), ws, &body) != nil || body.Type != "lookup_many" || body.Request.UserID != "u" || body.Request.WorkspaceID != "w" {
 			return
 		}
-		i := device.Info{Target: body.Request.Target, Online: body.Request.DeviceID != "offline", Authority: "edge", RouteVersion: 4, SessionEpoch: 47, Platform: "linux", Capabilities: json.RawMessage(`{"loopMcpV1":true,"token":"omitted","paths":["omitted"]}`)}
-		switch body.Request.DeviceID {
-		case "wrong":
-			i.UserID = "other"
-		case "stale":
-			i.RouteVersion = 3
-		case "empty":
-			i.SessionEpoch = 0
+		var items []device.Info
+		for _, id := range body.Request.CandidateIDs {
+			target := body.Request.Target
+			target.DeviceID = id
+			i := device.Info{Target: target, Online: id != "offline", Authority: "edge", RouteVersion: 4, SessionEpoch: 47, Platform: "linux", Capabilities: json.RawMessage(`{"loopMcpV1":true,"token":"omitted","paths":["omitted"]}`)}
+			switch id {
+			case "wrong":
+				i.UserID = "other"
+			case "stale":
+				i.RouteVersion = 3
+			case "empty":
+				i.SessionEpoch = 0
+			}
+			items = append(items, i)
 		}
-		_ = wsjson.Write(r.Context(), ws, map[string]any{"info": i})
+		_ = wsjson.Write(r.Context(), ws, map[string]any{"items": items})
 	}))
 	defer upstream.Close()
 	pool := newRPCPools(3)
@@ -88,6 +94,9 @@ func TestListDevicesOnlyChecksBoundTargets(t *testing.T) {
 	res, err := call("offline", "active")
 	if err != nil || len(res.Items) != 1 {
 		t.Fatal(res, err)
+	}
+	if probes.Load() != 2 {
+		t.Fatal("expected one route query and one WS for the complete page")
 	}
 	i := res.Items[0]
 	if i.DeviceId != "active" || i.CapabilitiesJson != `{"loopMcpV1":true}` || i.SessionEpoch != 47 || i.Platform != "linux" || i.Authority != "edge" || i.RouteVersion != 4 {

@@ -159,6 +159,10 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	ctx := ws.CloseRead(parent)
+	if p.Type == "lookup_many" {
+		_ = send(ctx, ws, lookupMany(ctx, p.Request, call))
+		return
+	}
 	_ = send(ctx, ws, call(ctx, p))
 }
 
