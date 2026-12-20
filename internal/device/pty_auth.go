@@ -19,8 +19,17 @@ var ptyNonces = []byte("device.terminal.nonces.v1")
 
 // Only the host signs each exact operation, after checking the current user,
 // enrollment and grant. Browser and binary exec tickets cannot name an RPC.
-func (h *Hub) ptyClaims(raw string) (claims, bool) {
-	c, ok := h.verify(raw, ptyAudience)
+func (h *Hub) rpcClaims(raw, path string) (claims, bool) {
+	var audience string
+	switch path {
+	case ptyPath:
+		audience = ptyAudience
+	case fileVersionPath:
+		audience = fileVersionAudience
+	default:
+		return claims{}, false
+	}
+	c, ok := h.verify(raw, audience)
 	if !ok || !validID(c.ID) || c.ExpiresAt.Sub(c.IssuedAt.Time) > 30*time.Second || c.TerminalID != "" || c.Access != "" || len(c.BodyDigest) != 64 {
 		return claims{}, false
 	}

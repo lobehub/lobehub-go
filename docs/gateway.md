@@ -44,6 +44,12 @@ The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `
 
 A synchronous tool reply normally returns to the waiting Worker. If cancellation, timeout or disconnection takes that Worker away, the journal owner forwards an actual late reply to the same authenticated receipt endpoint. The journal keeps a retry index until final acknowledgement, definitive rejection or registration expiry. A restart retries outstanding receipts, and a running replica sweeps them every 15 seconds. In hybrid mode the original Device DO owns the index and uses its alarm to retry after 30 seconds. Neither path resends a tool call. A progress marker, cancellation or timeout alone leaves the outcome unconfirmed. The host deduplicates under the original dispatch ID and retains late evidence for a stopped turn without waking it again.
 
+### File approvals
+
+For `writeFile`, `editFile` and `moveFiles` the application obtains a fresh device fingerprint before showing an approval. Only authenticated `engine=go-v1` sockets declaring both `loopDirectoryV1: true` and `loopFileVersionV1: true` support these mutations. The host sends a signed POST to `/loop/v1/file-version` using audience `urn:lobehub:loop:file-version`. The one-time ticket binds the exact body, device, actor and grant with a 30-second maximum lifetime. It cannot be used on the terminal endpoint.
+
+The only query sent to the device is `getFileVersion` with the registered root, effective directory and canonical paths. Queries exclude the write contents and edits. The request limit is 256 KiB with at most 32 move pairs and 4,096 UTF-8 bytes per path. The gateway returns only the combined fingerprint. A claimed write must carry that approved value in `__loopDirectory.resourceVersion`. The endpoint rechecks the actual files before mutation. A failed read, unsupported client or changed resource requires a fresh approval before proceeding.
+
 ### Interactive PTY from a chat
 
 The client advertises `terminalRpc: true` on the authenticated device socket and selects one of `cli`, `cli-dev`, `desktop` or `desktop-dev` in the channel query. The directory exposes that channel as `loopPtyV1` only when the device and gateway both support these operations. `loopDirectoryV1: true` separately indicates support for enforcing the authorized working directory. Neither field confers permission. Missing capabilities keep the affected controls unavailable. There is no fallback to the legacy device endpoint.
@@ -120,6 +126,8 @@ Bridge totals use the `loop_gateway_bridge_` prefix. The corresponding `loop_gat
 Edge sessions cannot be enumerated by the Go proxy. For a known operation, DC first resolves the owner at the host. Go asks the agent authority via the scoped `observe` bridge request and returns a five-minute observer ticket for that operation only. Set the browser gateway to the edge ingress in this configuration. The edge uses the browser verification key and the distinct `urn:lobehub:loop:gateway:observer` audience. It checks ownership again at connection and subscription, excludes visitor sessions and never joins the user's hub. Keep the DC admin token solely on the Go side.
 
 To exercise PTY creation and capability discovery through the same host protocol on standalone and edge deployments, set `LOOP_GATEWAY_FIXTURES` as above and run `go test -race -count=1 -run TestDirectoryAndTerminalTransports ./internal/gateway`. The local fixture signs synthetic requests and uses a scripted device. It does not start a shell.
+
+Set `LOBEHUB_CHECKOUT` to a trusted application checkout with dependencies installed and `LOOP_GATEWAY_FIXTURES` to the local fixture directory to run `go test -race -count=1 -run TestProductFileVersion ./internal/gateway`. The test uses the application's device client and path checks on both routes. It swaps regular files for byte-identical replacements and counts mutation callbacks in a temporary directory.
 
 ### Local results
 

@@ -45,7 +45,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		Version      int             `json:"version"`
 		Capabilities json.RawMessage `json:"capabilities"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Version != 1 {
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Version != 1 || fileVersionCapable(body.Capabilities) {
 		http.Error(w, "unsupported protocol", 400)
 		return
 	}

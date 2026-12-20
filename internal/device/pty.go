@@ -126,7 +126,7 @@ func (p *ptySessions) begin(q ptyCall, c claims, request string) (chan json.RawM
 			return nil, 429
 		}
 		p.creating++
-	} else {
+	} else if q.method != fileVersionMethod {
 		s := p.open[q.id]
 		if s == nil || s.actor != c.Subject || s.revision != c.DeviceGrantRevision || (q.client != "" && s.client != q.client) || now.Sub(s.last) > 30*time.Minute {
 			return nil, 403
@@ -214,18 +214,22 @@ func (p *ptySessions) finish(q ptyCall, c claims, channel string, raw json.RawMe
 	return result, true
 }
 
-func (h *Hub) terminalRPC(w http.ResponseWriter, r *http.Request) {
-	c, ok := h.ptyClaims(bearer(r))
+func (h *Hub) signedRPC(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.rpcClaims(bearer(r), r.URL.Path)
 	if !ok || r.Header.Get("Origin") != "" || r.URL.RawQuery != "" {
 		http.Error(w, "unauthorized", 401)
 		return
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 80<<10))
+	parse, limit := parsePTY, int64(80<<10)
+	if r.URL.Path == fileVersionPath {
+		parse, limit = parseFileVersion, 256<<10
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || digest(raw) != c.BodyDigest {
 		http.Error(w, "unbound request", 403)
 		return
 	}
-	q, ok := parsePTY(raw)
+	q, ok := parse(raw)
 	if !ok {
 		http.Error(w, "invalid terminal operation", 400)
 		return
@@ -233,7 +237,8 @@ func (h *Hub) terminalRPC(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	s := h.online[c.target()]
 	h.mu.Unlock()
-	if s == nil || s.socket == nil || s.Channel == "" || h.draining.Load() {
+	version := q.method == fileVersionMethod
+	if s == nil || s.socket == nil || h.draining.Load() || (!version && s.Channel == "") || (version && !fileVersionCapable(s.Capabilities)) {
 		http.Error(w, "device unavailable", 412)
 		return
 	}
@@ -275,6 +280,15 @@ func (h *Hub) terminalRPC(w http.ResponseWriter, r *http.Request) {
 		// Do not expose output or mint a handle on a superseded route.
 		if !h.current(s, false) {
 			http.Error(w, "device changed", 412)
+			return
+		}
+		if version {
+			value := checkedVersion(raw)
+			if value == "" {
+				http.Error(w, "version unavailable", 412)
+				return
+			}
+			answer(w, 200, map[string]string{"resourceVersion": value})
 			return
 		}
 		result, ok := s.pty.finish(q, c, s.Channel, raw)

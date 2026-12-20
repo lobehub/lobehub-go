@@ -106,10 +106,11 @@ func (h *Hub) verify(token, aud string) (claims, bool) {
 	}
 	_, err := jwt.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) { return []byte(h.cfg.JWTSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(issuer), jwt.WithAudience(aud), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-	if aud != ptyAudience && (c.DeviceOwnerID != "" || c.BodyDigest != "") {
+	rpc := aud == ptyAudience || aud == fileVersionAudience
+	if !rpc && (c.DeviceOwnerID != "" || c.BodyDigest != "") {
 		return c, false
 	}
-	if c.DeviceGrantRevision != "" && ((aud != terminalAudience && aud != ptyAudience) || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 || h.cfg.GrantToken == "") {
+	if c.DeviceGrantRevision != "" && ((aud != terminalAudience && !rpc) || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 || h.cfg.GrantToken == "") {
 		return c, false
 	}
 	return c, err == nil && len(c.Audience) == 1 && c.IssuedAt != nil && c.ExpiresAt.After(c.IssuedAt.Time) && c.ExpiresAt.Sub(c.IssuedAt.Time) <= 5*time.Minute && c.target().valid()
@@ -164,7 +165,8 @@ func (h *Hub) Register(m *http.ServeMux) {
 		"POST /loop/v1/devices/{id}/progress":  h.nativeProgress,
 		"POST /loop/v1/devices/{id}/receipt":   h.nativeReceipt,
 		"POST /api/exec/open":                  h.openTerminal,
-		"POST " + ptyPath:                      h.terminalRPC,
+		"POST " + ptyPath:                      h.signedRPC,
+		"POST " + fileVersionPath:              h.signedRPC,
 		"GET /loop/v1/terminals/{id}":          h.attachTerminal,
 	}
 	if h.replicas != nil {

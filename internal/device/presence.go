@@ -117,7 +117,7 @@ func SupportsMCP(raw json.RawMessage) bool {
 
 // ValidLocalArguments is checked on the claimed arguments and at handoff
 // to the current session. Only the endpoint can validate physical paths.
-func ValidLocalArguments(args, capabilities json.RawMessage) bool {
+func ValidLocalArguments(api string, args, capabilities json.RawMessage) bool {
 	var fields map[string]json.RawMessage
 	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
 		return false
@@ -130,10 +130,16 @@ func ValidLocalArguments(args, capabilities json.RawMessage) bool {
 	}
 	grant, scoped := fields[key]
 	if !scoped {
-		return true
+		return !fileMutation(api)
 	}
 	var bounds map[string]string
-	if string(capabilityFields(capabilities)["loopDirectoryV1"]) != "true" || json.Unmarshal(grant, &bounds) != nil || len(bounds) != 2 {
+	if string(capabilityFields(capabilities)["loopDirectoryV1"]) != "true" || json.Unmarshal(grant, &bounds) != nil {
+		return false
+	}
+	if fileMutation(api) {
+		return len(bounds) == 3 && fileVersionCapable(capabilities) && versionDigest(bounds["resourceVersion"]) && filePathsAllowed(api, fields, bounds)
+	}
+	if len(bounds) != 2 {
 		return false
 	}
 	for _, k := range []string{"root", "path"} {
@@ -146,16 +152,18 @@ func ValidLocalArguments(args, capabilities json.RawMessage) bool {
 
 func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage {
 	var caps struct {
-		Directory bool   `json:"loopDirectoryV1,omitempty"`
-		MCP       bool   `json:"loopMcpV1,omitempty"`
-		PTY       string `json:"loopPtyV1,omitempty"`
-		Streaming *struct {
+		Directory   bool   `json:"loopDirectoryV1,omitempty"`
+		FileVersion bool   `json:"loopFileVersionV1,omitempty"`
+		MCP         bool   `json:"loopMcpV1,omitempty"`
+		PTY         string `json:"loopPtyV1,omitempty"`
+		Streaming   *struct {
 			Desktop   bool `json:"desktop"`
 			Simulator bool `json:"simulator"`
 		} `json:"streaming,omitempty"`
 	}
 	fields := capabilityFields(raw)
 	caps.Directory = string(fields["loopDirectoryV1"]) == "true"
+	caps.FileVersion = caps.Directory && string(fields["loopFileVersionV1"]) == "true"
 	caps.MCP = string(fields["loopMcpV1"]) == "true"
 	if raw := fields["streaming"]; raw != nil && json.Unmarshal(raw, &caps.Streaming) != nil {
 		caps.Streaming = nil

@@ -47,6 +47,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 	c, valid := h.verify(msg.Token, deviceAudience)
 	t := c.target()
 	if q.Get("engine") != "" && q.Get("engine") != "go-v1" || msg.Type != "auth" || msg.TokenType != "jwt" || !valid || q.Get("deviceId") != t.DeviceID ||
+		fileVersionCapable(msg.Capabilities) && q.Get("engine") != "go-v1" ||
 		q.Get("workspaceId") != t.WorkspaceID || t.WorkspaceID == "" && q.Get("userId") != t.UserID ||
 		t.WorkspaceID != "" && q.Get("userId") != "" {
 		_ = send(h.ctx, ws, map[string]string{"type": "auth_failed", "reason": "invalid device ticket"})
@@ -246,7 +247,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		return response{Error: "stale_session"}
 	}
 	if r.Identifier == "lobe-device-mcp" && (r.ToolName != "execute" || !SupportsMCP(s.Capabilities)) ||
-		r.Identifier == "lobe-local-system" && !ValidLocalArguments(r.Arguments, s.Capabilities) {
+		r.Identifier == "lobe-local-system" && !ValidLocalArguments(r.ToolName, r.Arguments, s.Capabilities) {
 		return response{Error: "unsupported_capability"}
 	}
 	h.mu.Lock()

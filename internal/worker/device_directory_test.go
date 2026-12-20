@@ -56,3 +56,26 @@ func TestDeviceDirectoryOnlyUsesTheClaim(t *testing.T) {
 		t.Fatal("MCP grant changed")
 	}
 }
+
+func TestWriteRequiresFrozenFileVersion(t *testing.T) {
+	caps := []byte(`{"loopDirectoryV1":true,"loopFileVersionV1":true}`)
+	call := &v1.ToolCall{ArgumentsJson: `{"path":"a.txt"}`}
+	def := &v1.ToolDefinition{ApiName: "writeFile", Namespace: "lobe-local-system", Executor: "device", Scopes: []string{"builtin", "builtin"}}
+	for _, raw := range []string{
+		`{"path":"/scope/a.txt"}`,
+		`{"path":"/scope/a.txt","__loopDirectory":{"root":"/scope","path":"/scope"}}`,
+		`{"path":"/scope/a.txt","__loopDirectory":{"root":"/scope","path":"/scope","resourceVersion":"bad"}}`,
+	} {
+		if _, ok := boundDeviceArgs(def, call, &v1.ClaimResponse{DeviceArgumentsJson: &raw}, true, caps); ok {
+			t.Fatal("write allowed without an authorized file version")
+		}
+	}
+	checked := `{"path":"/scope/a.txt","content":"body","__loopDirectory":{"root":"/scope","path":"/scope","resourceVersion":"` + strings.Repeat("a", 64) + `"}}`
+	claim := &v1.ClaimResponse{DeviceArgumentsJson: &checked}
+	if _, ok := boundDeviceArgs(def, call, claim, true, []byte(`{"loopDirectoryV1":true}`)); ok {
+		t.Fatal("write allowed on older client")
+	}
+	if got, ok := boundDeviceArgs(def, call, claim, true, caps); !ok || string(got) != checked {
+		t.Fatal("approved version did not reach endpoint")
+	}
+}

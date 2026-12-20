@@ -238,11 +238,11 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 	ctx, stop := context.WithTimeout(r.Context(), routeTimeout)
 	defer stop()
 	switch {
-	case r.URL.Path == "/api/exec/open" || r.URL.Path == ptyPath:
+	case r.URL.Path == "/api/exec/open" || r.URL.Path == ptyPath || r.URL.Path == fileVersionPath:
 		var claims claims
 		var ok bool
-		if r.URL.Path == ptyPath {
-			claims, ok = h.ptyClaims(bearer(r))
+		if r.URL.Path != "/api/exec/open" {
+			claims, ok = h.rpcClaims(bearer(r), r.URL.Path)
 		} else {
 			claims, ok = h.terminalClaims(ctx, bearer(r))
 			ok = ok && claims.Access == "write"
@@ -253,7 +253,7 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 		}
 		var route location
 		route, err = c.resolve(ctx, claims.target())
-		if err == nil && route.Hub == "" && r.URL.Path == ptyPath {
+		if err == nil && route.Hub == "" && r.URL.Path != "/api/exec/open" {
 			http.Error(w, "device unavailable", http.StatusPreconditionFailed)
 			return true
 		}

@@ -94,7 +94,7 @@ func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimR
 	args := json.RawMessage(grant.GetDeviceArgumentsJson())
 	// Presence is advisory. A reconnect between projection and claim can
 	// replace the device with a client lacking physical-path enforcement.
-	if !device.ValidLocalArguments(args, capabilities) {
+	if !device.ValidLocalArguments(def.ApiName, args, capabilities) {
 		return nil, false
 	}
 	return args, true
