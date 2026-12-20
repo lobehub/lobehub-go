@@ -14,13 +14,14 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	compiler "github.com/lobehub/lobehub-go/internal/plan"
 	"google.golang.org/protobuf/proto"
 )
 
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature, workspaceDeviceFeature}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature, workspaceDeviceFeature, compiler.ToolAnchorFeature}
 }
 
 func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {

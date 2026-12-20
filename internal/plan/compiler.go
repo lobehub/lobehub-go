@@ -25,6 +25,8 @@ type Compiler struct {
 	rolling    []chainEntry
 }
 
+const ToolAnchorFeature = "tool_anchors.v1"
+
 type Input struct {
 	Plan    *v1.Plan
 	System  string
@@ -38,6 +40,7 @@ type Input struct {
 	Prefix      []*v1.ModelMessage
 	Preview     bool
 	Portable    bool
+	FullTools   bool
 	OmitSampler string
 	// Repair is 0 for the initial request, 1 or 2 after an explicit rejection.
 	Repair   int
@@ -211,6 +214,9 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		return nil, ErrInvalidInput
 	}
 	plan := proto.CloneOf(in.Plan)
+	if in.FullTools {
+		plan.Features = slices.DeleteFunc(plan.Features, func(feature string) bool { return feature == ToolAnchorFeature })
+	}
 	plan.Materials = materials(plan.Materials)
 	route := plan.Route
 	if in.OmitSampler != "" {
@@ -231,6 +237,9 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		system = in.System
 	}
 	out := &Compiled{Plan: plan, System: system, PrivateFrom: in.PrivateFrom}
+	if in.FullTools {
+		out.Changes = append(out.Changes, Change{Source: ToolAnchorFeature, Kind: "converted", Reason: "unsupported_tool_delta"})
+	}
 	if in.OmitSampler != "" {
 		out.Changes = append(out.Changes, Change{Source: in.OmitSampler, Kind: "omitted", Reason: "unsupported_parameter"})
 	}

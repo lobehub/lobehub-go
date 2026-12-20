@@ -13,6 +13,7 @@ type Policy struct {
 	Repairs             int
 	Portable, Refreshed bool
 	OmittedSampler      bool
+	FullTools           bool
 	Backoffs            uint32
 }
 type Decision struct {
@@ -31,6 +32,11 @@ func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision
 		return Decision{}
 	}
 	switch evidence.ErrorClass {
+	case "unsupported_tool_delta":
+		if evidence.Disposition == "rejected" && !p.FullTools && run.Digest != "" && evidence.Digest == run.Digest {
+			p.FullTools = true
+			return Decision{Retry: true}
+		}
 	case "unsupported_temperature", "unsupported_top_p", "unsupported_frequency_penalty", "unsupported_presence_penalty":
 		if evidence.Disposition == "rejected" && !p.OmittedSampler {
 			p.OmittedSampler = true

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -76,7 +77,7 @@ func (t *turn) compile(policy *loop.Policy, previous uint64, reported *compiler.
 		Plan: t.input.Plan, System: t.input.SystemRole, History: t.history(), Anchor: t.j.Source,
 		Actions: t.input.Recovery.Actions,
 		Pinned:  pins, PrivateFrom: t.privateFrom, Prefix: t.prefix, Portable: policy.Portable, OmitSampler: t.omitSampler,
-		Repair: repair, Previous: previous, Reported: reported,
+		Repair: repair, Previous: previous, Reported: reported, FullTools: policy.FullTools,
 	})
 	if err == nil {
 		t.privateFrom = out.PrivateFrom
@@ -180,6 +181,16 @@ func (t *turn) model(ctx context.Context) error {
 		if replaced {
 			// A replacement can arrive while this old request is streaming.
 			t.usage = turnUsage{}
+		}
+		if run.ErrorClass == "unsupported_tool_delta" && decision.Retry {
+			if replaced || !slices.Contains(out.Plan.Features, compiler.ToolAnchorFeature) || len(out.Plan.Tools) == 0 {
+				decision.Retry = false
+			} else {
+				// The rejected attempt did not extend the provider history.
+				// Recompile the same authorized definitions at the top level.
+				t.prefix, t.prefixDigest = nil, ""
+				t.usage = turnUsage{}
+			}
 		}
 		if field := decision.OmitSampler; field != "" {
 			if _, ok := compiler.WithoutSampler(route.OptionsJson, field); !ok || replaced || t.omitSampler != "" {
@@ -469,6 +480,10 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				}
 			}
 			if f.ErrorMessage != "" {
+				if len(f.ToolCalls) > 0 || f.ReasoningSignature != "" {
+					run.ErrorClass = "provider_stream_unconfirmed"
+					return evidence
+				}
 				run.ErrorClass, run.FinishReason = "provider_error", "error"
 				return evidence
 			}
