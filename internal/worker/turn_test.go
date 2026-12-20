@@ -272,6 +272,9 @@ func TestPlanTransitions(t *testing.T) {
 			defer h.mu.Unlock()
 			last := h.submitted[len(h.submitted)-1]
 			output := last.GetResult()
+			if output.TraceSeq > 0 && output.TraceSealStatus == "" {
+				t.Fatal("commit did not bind the terminal capture")
+			}
 			if output.TraceSeq != uint64(len(h.traces)) {
 				t.Fatal("trace count mismatch")
 			}

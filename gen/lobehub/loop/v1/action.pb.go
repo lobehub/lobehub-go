@@ -468,8 +468,12 @@ type ClaimResponse struct {
 	Grant             string                 `protobuf:"bytes,3,opt,name=grant,proto3" json:"grant,omitempty"`
 	ExpiresAtMs       int64                  `protobuf:"varint,4,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
 	AlreadyDispatched bool                   `protobuf:"varint,5,opt,name=already_dispatched,json=alreadyDispatched,proto3" json:"already_dispatched,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Claimed device calls only. The host binds the authorized execution
+	// directory at dispatch without mutating the approved proposal or digest.
+	// Requires device-directory.v1. Absence preserves the original arguments.
+	DeviceArgumentsJson *string `protobuf:"bytes,6,opt,name=device_arguments_json,json=deviceArgumentsJson,proto3,oneof" json:"device_arguments_json,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ClaimResponse) Reset() {
@@ -535,6 +539,13 @@ func (x *ClaimResponse) GetAlreadyDispatched() bool {
 		return x.AlreadyDispatched
 	}
 	return false
+}
+
+func (x *ClaimResponse) GetDeviceArgumentsJson() string {
+	if x != nil && x.DeviceArgumentsJson != nil {
+		return *x.DeviceArgumentsJson
+	}
+	return ""
 }
 
 type Receipt struct {
@@ -1040,14 +1051,16 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\bexecutor\x18\x06 \x01(\tR\bexecutor\x12\x1f\n" +
 	"\vargs_digest\x18\a \x01(\fR\n" +
 	"argsDigest\x12\x16\n" +
-	"\x06target\x18\b \x01(\tR\x06target\"\xca\x01\n" +
+	"\x06target\x18\b \x01(\tR\x06target\"\x9d\x02\n" +
 	"\rClaimResponse\x12/\n" +
 	"\x06action\x18\x01 \x01(\v2\x17.lobehub.loop.v1.ActionR\x06action\x12\x1f\n" +
 	"\vdispatch_id\x18\x02 \x01(\tR\n" +
 	"dispatchId\x12\x14\n" +
 	"\x05grant\x18\x03 \x01(\tR\x05grant\x12\"\n" +
 	"\rexpires_at_ms\x18\x04 \x01(\x03R\vexpiresAtMs\x12-\n" +
-	"\x12already_dispatched\x18\x05 \x01(\bR\x11alreadyDispatched\"\xb1\x02\n" +
+	"\x12already_dispatched\x18\x05 \x01(\bR\x11alreadyDispatched\x127\n" +
+	"\x15device_arguments_json\x18\x06 \x01(\tH\x00R\x13deviceArgumentsJson\x88\x01\x01B\x18\n" +
+	"\x16_device_arguments_json\"\xb1\x02\n" +
 	"\aReceipt\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
 	"dispatchId\x12\x1d\n" +
@@ -1158,6 +1171,7 @@ func file_lobehub_loop_v1_action_proto_init() {
 		return
 	}
 	file_lobehub_loop_v1_plan_proto_init()
+	file_lobehub_loop_v1_action_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

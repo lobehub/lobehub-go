@@ -161,6 +161,13 @@ func (s *Service) prepareCommit(j *job, result *v1.ModelResult) error {
 	if result.FinishReason == "interrupted" || result.FinishReason == "stopped" {
 		j.Reason = "interrupted"
 	}
+	// Commit is the only durable record guaranteed to reach the host if
+	// this worker disappears before the independent TraceService.Seal.
+	// The digest binds the producer assertion to this exact result.
+	result.TraceSealStatus = ""
+	if j.Extended && !j.TraceIncomplete && j.TraceSeq > 0 && result.TraceSeq == j.TraceSeq {
+		result.TraceSealStatus = j.Reason
+	}
 	wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(result)
 	if err != nil {
 		return err
