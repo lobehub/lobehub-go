@@ -44,12 +44,14 @@ func (t *turn) model(ctx context.Context) error {
 	// Freeze this attempt's provider, policy and diagnostic evidence.
 	plan := proto.CloneOf(t.input.Plan)
 	route := plan.Route
-	if !compiler.Supports(route, "tools") {
-		plan.Tools = nil
+	compiler.FilterBuiltinTools(plan)
+	system := t.input.SystemRole
+	if len(t.input.Plan.Materials) != 0 {
+		system = compiler.System(plan)
 	}
 	no := uint32(len(d.Runs) + 1)
 	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, no)
-	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: t.input.SystemRole, Messages: t.history(), RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
+	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: system, Messages: t.history(), RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
 	raw, err := wire.Marshal(req)
 	if err != nil {
 		return err

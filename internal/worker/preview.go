@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/plan"
@@ -20,7 +21,9 @@ func (s *Service) Preview(ctx context.Context, r *connect.Request[v1.PreviewRequ
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	estimate := plan.Estimate(q.Plan, plan.System(q.Plan), q.Messages)
+	effective := proto.CloneOf(q.Plan)
+	plan.FilterBuiltinTools(effective)
+	estimate := plan.Estimate(effective, plan.System(effective), q.Messages)
 	estimate.OperationId, estimate.HistoryRev, estimate.PendingActions = q.OperationId, q.HistoryRev, q.PendingActions
 	estimate.Unknown = append(estimate.Unknown, q.Unknown...)
 	return connect.NewResponse(estimate), nil
