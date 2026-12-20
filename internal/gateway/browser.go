@@ -46,21 +46,33 @@ func encode(v any) []byte {
 // A stalled page may reconnect and replay. It never stalls the publishing
 // Worker or other subscribers. Queue the whole replay as one ordered batch.
 func (b *browser) enqueue(frames ...[]byte) {
+	if b.dropped.Load() {
+		return
+	}
 	var size int64
 	for _, frame := range frames {
 		size += int64(len(frame))
 	}
-	if b.queuedBytes.Add(size) <= maxPendingBytes {
+	// Charge only accepted frames. Concurrent heartbeat replies and replay
+	// must share the same byte budget, even while the socket is closing.
+	for pending := b.queuedBytes.Load(); pending+size <= maxPendingBytes; pending = b.queuedBytes.Load() {
+		if !b.queuedBytes.CompareAndSwap(pending, pending+size) {
+			continue
+		}
 		select {
 		case b.queue <- frames:
 			return
 		default:
+			b.queuedBytes.Add(-size)
 		}
+		break
 	}
-	if b.dropped.CompareAndSwap(false, true) && b.slow != nil {
-		b.slow.Add(1)
+	if b.dropped.CompareAndSwap(false, true) {
+		if b.slow != nil {
+			b.slow.Add(1)
+		}
+		b.cancel()
 	}
-	b.cancel()
 }
 
 // Scoped muxes must receive subscribe_failed before close. Otherwise the

@@ -130,10 +130,20 @@ func TestQueuePressureOnlyCancelsSlowSubscriber(t *testing.T) {
 	if !stopped {
 		t.Fatal("blocked subscriber was not canceled")
 	}
+	if pending := b.queuedBytes.Load(); pending != 3 {
+		t.Errorf("unaccepted frame was charged to slow subscriber: %d bytes", pending)
+	}
 	stopped = false
 	b2 := browser{queue: make(chan [][]byte, 1), cancel: func() { stopped = true }}
 	b2.enqueue([]byte(strings.Repeat("x", maxPendingBytes+1)))
 	if !stopped {
 		t.Fatal("subscriber exceeded byte cap")
+	}
+	if pending := b2.queuedBytes.Load(); pending != 0 {
+		t.Errorf("rejected replay still charged: %d bytes", pending)
+	}
+	b2.enqueue([]byte("late"))
+	if b2.queuedBytes.Load() != 0 || len(b2.queue) != 0 {
+		t.Error("canceled subscriber still accepts work")
 	}
 }
