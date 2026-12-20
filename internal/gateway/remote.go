@@ -44,6 +44,8 @@ func (s *Server) configurePeers() error {
 // There is only one visible publisher. When remote, the operation DO owns
 // sequencing and browser replay. A failed bridge must not activate local fanout.
 func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
+	ctx, stopWriter := context.WithCancel(ctx)
+	defer stopWriter()
 	ws.SetReadLimit(maxFrameSize)
 	var stream *bridge.Stream
 	defer func() {
@@ -76,6 +78,7 @@ func (s *Server) runRemotePublisher(ctx context.Context, ws *websocket.Conn) {
 			}
 			stream, err = s.agentPeer.Acquire(init.OperationID, init.UserID, init.StreamID, init.Epoch)
 			if err == nil {
+				stream.WatchPublisher(stopWriter)
 				err = stream.Call(send, "open", init, nil)
 			}
 		case stream != nil && f.Init == nil && (f.Type == "publish" || f.Type == "end") && validID(f.EventID):

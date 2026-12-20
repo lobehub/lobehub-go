@@ -51,6 +51,7 @@ type key struct{ target, scope string }
 
 type peer struct {
 	key        key
+	writers    sync.Map // original open request id -> context.CancelFunc
 	refs       int
 	idle       *time.Timer
 	generation uint64
@@ -59,6 +60,7 @@ type peer struct {
 }
 
 type socket struct {
+	link    *peer
 	ws      *websocket.Conn
 	cap     int
 	window  int
@@ -73,6 +75,7 @@ type Stream struct {
 	peer     *peer
 	id       string
 	instance string
+	openID   string
 	epoch    uint64
 	mu       sync.Mutex
 	seq      uint64
@@ -179,6 +182,19 @@ func (p *Pool) Acquire(target, scope, streamID string, epoch uint64) (*Stream, e
 	return &Stream{pool: p, peer: link, id: streamID, instance: rand.Text(), epoch: epoch}, nil
 }
 
+// WatchPublisher lets an agent authority reject a previously acknowledged
+// open after another gateway takes over. Old peers can ignore the opt-in.
+// The cancellation affects only the matching upstream publishing operation.
+func (s *Stream) WatchPublisher(stop context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.seq != 0 || s.openID != "" || stop == nil || s.pool.cfg.Role != "agent" {
+		return
+	}
+	s.openID = rand.Text()
+	s.peer.writers.Store(s.openID, stop)
+}
+
 // Release never starts a background dial. Only the last stream arms the idle
 // timer. Reuse invalidates an old timer even after its callback has started.
 func (s *Stream) Close() {
@@ -188,6 +204,9 @@ func (s *Stream) Close() {
 		return
 	}
 	s.closed = true
+	if s.openID != "" {
+		s.peer.writers.Delete(s.openID)
+	}
 	p, link := s.pool, s.peer
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -234,6 +253,9 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 	u, _ := url.Parse(p.cfg.URL)
 	u.Path = strings.TrimRight(u.Path, "/") + path
 	u.RawQuery = url.Values{"target": {link.key.target}, "scope": {link.key.scope}, "routeVersion": {strconv.FormatUint(p.cfg.Version, 10)}, "protocol": {"1"}}.Encode()
+	if p.cfg.Role == "agent" {
+		u.RawQuery += "&retire=1"
+	}
 	dial, cancel := context.WithTimeout(ctx, handshakeLimit)
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
@@ -265,6 +287,7 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		return nil, ErrProtocol
 	}
 	c := &socket{ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, done: make(chan struct{})}
+	c.link = link
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
 		p.mu.Unlock()
@@ -296,6 +319,11 @@ func (c *socket) read(ctx context.Context) {
 		var ack reply
 		if wsjson.Read(ctx, c.ws, &ack) != nil {
 			return
+		}
+		if ack.Type == "reject" && ack.Code == "stale_publisher" && ack.Seq == 1 {
+			if stop, ok := c.link.writers.LoadAndDelete(ack.ID); ok {
+				stop.(context.CancelFunc)()
+			}
 		}
 		c.mu.Lock()
 		if ch := c.pending[ack.ID]; ch != nil {
@@ -354,6 +382,9 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 		return ErrUnavailable
 	}
 	request := frame{kind, rand.Text(), s.id, s.instance, s.epoch, s.seq + 1, payload}
+	if kind == "open" && request.Seq == 1 && s.openID != "" {
+		request.ID = s.openID
+	}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return err
