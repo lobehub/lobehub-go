@@ -51,7 +51,7 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 		}
 		p := a.Proposal
 		def := defs[p.Call.Name]
-		if def == nil || p.Target != def.Target || def.Version != p.DefinitionVersion {
+		if !t.permittedDeviceOwner(def, p.DeviceOwnerId) || p.Target != def.Target || def.Version != p.DefinitionVersion {
 			continue
 		}
 		if key, err := loop.ActionKey(p.Call, def); err == nil {
@@ -68,6 +68,9 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 	ids := make([]string, len(calls))
 	for i, call := range calls {
 		def := defs[call.Name]
+		if !t.permittedDeviceOwner(def, def.GetDeviceOwnerId()) {
+			return invalid("invalid workspace device authority")
+		}
 		if t.compiled != nil {
 			frozen := false
 			for _, original := range t.compiled.Plan.Tools {
@@ -96,7 +99,7 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 		if def.ApprovalRequired {
 			pending[keys[i]] = ids[i]
 		}
-		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
+		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DeviceOwnerId: def.DeviceOwnerId, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
 	}
 	if len(batch.Proposals) > 0 {
 		response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
@@ -334,7 +337,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 		}
 		p := a.Proposal
 		def := t.definition(p.Call.Name)
-		if def == nil || def.Version != p.DefinitionVersion || def.Target != p.Target {
+		if !t.permittedDeviceOwner(def, p.DeviceOwnerId) || def.Version != p.DefinitionVersion || def.Target != p.Target {
 			return invalid("expired definition")
 		}
 		var info device.Info

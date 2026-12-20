@@ -20,7 +20,7 @@ import (
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature, workspaceDeviceFeature}
 }
 
 func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
@@ -192,6 +192,7 @@ func (v *liveView) action(ctx context.Context, pub *gateway.Publisher, j *job, a
 	}
 	item.Proposal.Call.Signature = ""
 	item.Proposal.DispatchId = ""
+	item.Proposal.DeviceOwnerId = ""
 	i := slices.IndexFunc(v.data.Actions, func(old *v1.Action) bool { return old.Proposal.ActionId == proposal.ActionId })
 	if i < 0 {
 		v.data.Actions = append(v.data.Actions, item)

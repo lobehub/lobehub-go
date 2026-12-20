@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -20,11 +21,34 @@ type deviceBinding struct {
 	Started                 int64
 }
 
+const workspaceDeviceFeature = "workspace-device.v1"
+
+// The host authorizes a named workspace machine. Its enrollment subject
+// routes the device connection, never the turn, usage, views or model.
+func (t *turn) permittedDeviceOwner(def *v1.ToolDefinition, owner string) bool {
+	if def == nil || def.DeviceOwnerId != owner {
+		return false
+	}
+	if owner == "" {
+		return def.DeviceGrantRevision == ""
+	}
+	j := t.j
+	return j.Workspace != "" && j.User != owner && j.Scope != "visitor" &&
+		def.Executor == "device" && def.Namespace == "lobe-local-system" &&
+		len(def.Scopes) == 2 && def.Scopes[0] == "builtin" && def.Scopes[1] == "builtin" &&
+		def.DeviceGrantRevision != "" &&
+		slices.Contains(t.input.GetPlan().GetFeatures(), workspaceDeviceFeature)
+}
+
 func (t *turn) deviceClient() device.Client {
 	return device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
 }
 func (t *turn) deviceTarget(p *v1.Proposal) device.Target {
-	return device.Target{UserID: t.j.User, WorkspaceID: t.j.Workspace, DeviceID: p.Target}
+	subject := t.j.User
+	if p.DeviceOwnerId != "" {
+		subject = p.DeviceOwnerId
+	}
+	return device.Target{UserID: subject, WorkspaceID: t.j.Workspace, DeviceID: p.Target}
 }
 func (t *turn) boundRequest(p *v1.Proposal, f deviceBinding) device.Request {
 	return device.Request{Target: t.deviceTarget(p), Authority: t.j.DeviceAuthority, RouteVersion: f.Route, SessionEpoch: f.Session, OperationID: t.j.Turn, ToolCallID: p.Call.Id, ActionID: p.ActionId, DispatchID: p.DispatchId}

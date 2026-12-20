@@ -54,12 +54,19 @@ func (h *receiptHost) Sync(_ context.Context, req *connect.Request[v1.SyncReques
 }
 
 func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
-	for _, scenario := range []string{"completed", "offline", "unknown", "changed", "revoked", "fresh", "malformed", "cancelled"} {
+	for _, scenario := range []string{"completed", "shared", "offline", "unknown", "changed", "revoked", "fresh", "malformed", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
 			tr := localJournal(t)
 			token := strings.Repeat("g", 32)
 			var probes atomic.Int32
 			turnID := tr.j.Turn
+			subject := tr.j.User
+			if scenario == "shared" {
+				tr.j.Workspace = "ws"
+				tr.input.WorkspaceId = &tr.j.Workspace
+				subject = "machine-owner"
+			}
+			workspace := tr.j.Workspace
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer "+token || r.URL.Path != "/internal/v1/device" {
 					t.Error("unexpected credential or path")
@@ -82,10 +89,13 @@ func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
 				}
 				probes.Add(1)
 				q := in.Request
-				if in.Type != "probe" || q.ActionID != "a" || q.OperationID != turnID || q.ToolCallID != "call" || q.DispatchID != "d" || q.UserID != "user" || q.DeviceID != "pc" || q.RouteVersion != 7 || q.SessionEpoch != 8 || q.ToolName != "" || len(q.Arguments) > 0 || q.DeadlineMS != 0 {
+				if in.Type != "probe" || q.ActionID != "a" || q.OperationID != turnID || q.ToolCallID != "call" || q.DispatchID != "d" || q.UserID != subject || q.WorkspaceID != workspace || q.DeviceID != "pc" || q.RouteVersion != 7 || q.SessionEpoch != 8 || q.ToolName != "" || len(q.Arguments) > 0 || q.DeadlineMS != 0 {
 					t.Error("not an identity-only probe of the original dispatch")
 				}
 				outcome := device.Result{Status: scenario, Result: json.RawMessage(`{"success":true,"content":"ok"}`)}
+				if scenario == "shared" {
+					outcome.Status = "completed"
+				}
 				if scenario == "malformed" {
 					outcome.Status = "completed"
 					outcome.Result = json.RawMessage(`{}`)
@@ -97,6 +107,9 @@ func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
 			defer gateway.Close()
 			tr.cfg.GatewayURL, tr.cfg.GatewayToken = gateway.URL, token
 			p := &v1.Proposal{ActionId: "a", DispatchId: "d", Call: fakeCall("call"), Target: "pc", ArgsDigest: sum([]byte("arguments"))}
+			if scenario == "shared" {
+				p.DeviceOwnerId = subject
+			}
 			a := &v1.Action{Proposal: p, Version: 6, Executor: "device", Status: "claimed"}
 			host := &receiptHost{t: t, expected: claimRequest(tr.j, p, "device", 5), action: a, scenario: scenario}
 			tr.actions, tr.host = host, host
@@ -129,7 +142,11 @@ func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
 				if host.claims != 1 || probes.Load() != 1 {
 					t.Error("failed to probe exactly once")
 				}
-				if scenario == "completed" || scenario == "cancelled" {
+				if scenario == "shared" {
+					if host.receipt.GetReceipt().GetStatus() != "completed" || tr.j.User != "user" {
+						t.Fatal("shared device receipt not delivered to actor")
+					}
+				} else if scenario == "completed" || scenario == "cancelled" {
 					rec := host.receipt.GetReceipt()
 					if host.receipt.GetGrant() != "renewed" || rec.GetStartedAtMs() != 102 || rec.GetStatus() != scenario || rec.GetDispatchId() != "d" || rec.GetActionId() != "a" {
 						t.Fatal("wrong recovered evidence")
