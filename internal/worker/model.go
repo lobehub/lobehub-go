@@ -379,6 +379,16 @@ func boundRejection(req *v1.StreamModelRequest, f *v1.StreamModelResponse) bool 
 	return e.Disposition == "rejected" || (e.Disposition == "not_sent" && e.DispatchedAtMs == 0 && e.UpstreamId == "")
 }
 
+// A terminal Connect frame ends generation. Only usage snapshots may
+// follow. An adapter that never sends EOF must not hold a lease for the
+// remaining lifetime of an otherwise finished turn.
+const modelTailTimeout = 2 * time.Second
+
+func usageOnly(f *v1.StreamModelResponse) bool {
+	return f.Usage != nil && proto.Size(f) <= maxOutputBytes &&
+		proto.Equal(f, &v1.StreamModelResponse{AttemptId: f.AttemptId, Seq: f.Seq, Usage: f.Usage})
+}
+
 func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest, run *v1.RunRecord) *v1.RequestEvidence {
 	ctx, cancel := context.WithCancel(parent)
 	if limit := req.Plan.Budget.DeadlineMs; limit > 0 {
@@ -392,6 +402,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	var tokens compiler.TextCounter
 	var seq, chunk uint64
 	var evidence, rejection *v1.RequestEvidence
+	var pendingTool *v1.StreamModelResponse
+	var tail *time.Timer
+	var tailDeadline <-chan time.Time
+	defer func() {
+		if tail != nil {
+			tail.Stop()
+		}
+	}()
 	timer := time.NewTimer(t.nextRenewal())
 	defer timer.Stop()
 	last := time.Time{}
@@ -427,6 +445,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 		select {
 		case <-ctx.Done():
 			return evidence
+		case <-tailDeadline:
+			return evidence
 		case <-t.signal:
 			if t.store.target(j) > j.Seen {
 				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
@@ -440,6 +460,9 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			timer.Reset(t.nextRenewal())
 		case frame, ok := <-frames:
 			if !ok {
+				if ctx.Err() != nil {
+					return evidence
+				}
 				if rejection != nil {
 					if run.Usage != nil {
 						return nil
@@ -449,12 +472,19 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					return rejection
 				}
 				if miss {
-					if ctx.Err() != nil || authorized != t.input.Plan {
+					if authorized != t.input.Plan {
 						return nil
 					}
+					tail.Stop()
+					tail, tailDeadline = nil, nil
 					candidate, seq, miss = req, 0, false
 					frames = t.streamFrames(ctx, req)
 					continue
+				}
+				if pendingTool != nil {
+					run.Response.ToolCalls = pendingTool.ToolCalls
+					run.Response.Signature = pendingTool.ReasoningSignature
+					run.FinishReason, run.ErrorClass = pendingTool.FinishReason, ""
 				}
 				if complete && run.ErrorClass == "" {
 					t.engine.AcceptCatalog(t.compiled, req.AttemptId)
@@ -476,6 +506,18 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
+			if complete {
+				if !usageOnly(f) {
+					run.ErrorClass, run.FinishReason = "after_finish", "error"
+					return evidence
+				}
+				run.Usage = loop.MergeUsage(run.Usage, f.Usage)
+				continue
+			}
+			if f.Complete && tail == nil {
+				tail = time.NewTimer(modelTailTimeout)
+				tailDeadline = tail.C
+			}
 			if rejection != nil || miss || f.Evidence.GetErrorClass() == "cache_miss" {
 				if rejection == nil && !miss && cacheMissProof(candidate, f) {
 					miss = true
@@ -488,7 +530,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				// Merge subsequent usage-only updates for this same attempt.
 				if f.Usage != nil && proto.Size(f) <= maxOutputBytes && (f.Evidence == nil || f.Evidence.Digest == req.PlanDigest) {
 					run.Usage = loop.MergeUsage(run.Usage, f.Usage)
-					if rejection != nil && proto.Equal(f, &v1.StreamModelResponse{AttemptId: req.AttemptId, Seq: seq, Usage: f.Usage}) {
+					if rejection != nil && usageOnly(f) {
 						continue
 					}
 				}
@@ -503,10 +545,6 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			}
 			if f.Usage != nil {
 				run.Usage = loop.MergeUsage(run.Usage, f.Usage)
-			}
-			if complete && (f.Complete || f.TextDelta != "" || f.ReasoningDelta != "" || len(f.ToolCalls) > 0) {
-				run.ErrorClass = "after_finish"
-				return evidence
 			}
 			if proto.Size(f)-len(f.Evidence.GetRequestJson()) > maxOutputBytes || content.Len()+reasoning.Len()+len(f.TextDelta)+len(f.ReasoningDelta) > maxOutputBytes {
 				run.ErrorClass = "output_limit"
@@ -536,7 +574,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					flush()
 				}
 			}
-			if f.ErrorMessage != "" {
+			if f.ErrorMessage != "" || f.Complete && f.FinishReason == "error" {
 				run.ErrorClass, run.FinishReason = "provider_stream_unconfirmed", "error"
 				if len(f.ToolCalls) > 0 || f.ReasoningSignature != "" {
 					return nil
@@ -549,7 +587,11 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					continue
 				}
 				run.ErrorClass = "provider_error"
-				return evidence
+				if !f.Complete {
+					return evidence
+				}
+				complete = true
+				continue
 			}
 			if f.Complete {
 				complete = true
@@ -568,10 +610,16 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					run.ErrorClass, run.FinishReason = "unconfirmed_tool_call", "error"
 					return evidence
 				}
-				run.Response.ToolCalls = f.ToolCalls
+				// A contradictory trailer must not leave an executable tool
+				// in the run, even if a transport error races the final frame.
+				if len(f.ToolCalls) > 0 {
+					pendingTool = f
+					run.ErrorClass, run.FinishReason = "unconfirmed_tool_call", "error"
+					continue
+				}
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""
-				if content.Len() == 0 && len(f.ToolCalls) == 0 {
+				if content.Len() == 0 {
 					run.ErrorClass = "empty"
 				}
 			}
