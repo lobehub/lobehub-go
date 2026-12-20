@@ -22,6 +22,7 @@ type deviceBinding struct {
 }
 
 const workspaceDeviceFeature = "workspace-device.v1"
+const deviceDirectoryFeature = "device-directory.v1"
 
 // The host authorizes a named workspace machine. Its enrollment subject
 // routes the device connection, never the turn, usage, views or model.
@@ -80,15 +81,37 @@ func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Re
 	return &v1.Receipt{ActionId: req.ActionID, DispatchId: req.DispatchID, ReceiptId: "device-" + req.DispatchID, ResultJson: body, ResultDigest: sum([]byte(body)), Status: status, StartedAtMs: start, FinishedAtMs: max(start, time.Now().UnixMilli())}
 }
 
-func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, def *v1.ToolDefinition, info device.Info, deadline int64, grant string) *v1.Receipt {
+// The model's arguments remain the immutable approval subject. Only a
+// successful claim supplies the private, directory-bound wire arguments.
+// Never copy them to proposals, traces, view updates or the journal.
+func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimResponse, directoryAware bool) (json.RawMessage, bool) {
+	if def.Namespace != "lobe-local-system" || isDeviceMCP(def) {
+		return json.RawMessage(call.ArgumentsJson), grant.DeviceArgumentsJson == nil
+	}
+	if !directoryAware || def.Executor != "device" || !slices.Equal(def.Scopes, []string{"builtin", "builtin"}) || grant.DeviceArgumentsJson == nil {
+		return nil, false
+	}
+	args := json.RawMessage(grant.GetDeviceArgumentsJson())
+	var fields map[string]json.RawMessage
+	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
+		return nil, false
+	}
+	return args, true
+}
+
+func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, def *v1.ToolDefinition, info device.Info, deadline int64, claim *v1.ClaimResponse, directoryAware bool) *v1.Receipt {
 	req := t.boundRequest(p, f)
 	if !info.Online {
 		return deviceReceipt(req, f.Started, device.Result{Status: "offline"})
 	}
 	client := t.deviceClient()
 	req.CapabilitiesHash, req.ToolName, req.Identifier = info.CapabilitiesHash, def.ApiName, def.Namespace
-	req.Arguments, req.DeadlineMS = json.RawMessage(p.Call.ArgumentsJson), deadline
-	if isDeviceMCP(def) && !prepareDeviceMCP(&req, info, grant) {
+	args, ok := boundDeviceArgs(def, p.Call, claim, directoryAware)
+	if !ok {
+		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"The authorized device context is unavailable."}`)})
+	}
+	req.Arguments, req.DeadlineMS = args, deadline
+	if isDeviceMCP(def) && !prepareDeviceMCP(&req, info, claim.Grant) {
 		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"This device does not support bound MCP calls."}`)})
 	}
 	result, err := client.Dispatch(ctx, req)

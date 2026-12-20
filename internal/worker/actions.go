@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -337,6 +338,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 		}
 		p := a.Proposal
 		def := t.definition(p.Call.Name)
+		directoryAware := slices.Contains(t.input.GetPlan().GetFeatures(), deviceDirectoryFeature)
 		if !t.permittedDeviceOwner(def, p.DeviceOwnerId) || def.Version != p.DefinitionVersion || def.Target != p.Target {
 			return invalid("expired definition")
 		}
@@ -392,7 +394,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			defer cancel()
 			var receipt *v1.Receipt
 			if a.Executor == "device" {
-				receipt = t.deviceCall(child, p, binding, def, info, deadline, c.Grant)
+				receipt = t.deviceCall(child, p, binding, def, info, deadline, c, directoryAware)
 			} else {
 				receipt = t.adapterCall(child, input, updates)
 			}
