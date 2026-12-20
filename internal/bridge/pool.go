@@ -56,6 +56,7 @@ type Pool struct {
 type key struct{ target, scope string }
 
 type peer struct {
+	writers    sync.Map // original open request id -> context.CancelFunc
 	key        key
 	refs       int
 	idle       *time.Timer
@@ -81,6 +82,7 @@ type socket struct {
 }
 
 type Stream struct {
+	openID   string
 	life     context.Context
 	cancel   context.CancelFunc
 	pool     *Pool
@@ -230,6 +232,19 @@ func (p *Pool) endIdle(link *peer) {
 	}
 }
 
+// WatchPublisher lets an agent authority reject a previously acknowledged
+// open after another gateway takes over. Old peers can ignore the opt-in.
+// The cancellation affects only the matching upstream publishing operation.
+func (s *Stream) WatchPublisher(stop context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.seq != 0 || s.openID != "" || stop == nil || s.pool.cfg.Role != "agent" {
+		return
+	}
+	s.openID = rand.Text()
+	s.peer.writers.Store(s.openID, stop)
+}
+
 // Close never starts a background dial. Only the last stream arms the idle
 // timer. Reuse invalidates an old timer even after its callback has started.
 func (s *Stream) Close() {
@@ -240,6 +255,9 @@ func (s *Stream) Close() {
 		return
 	}
 	s.closed = true
+	if s.openID != "" {
+		s.peer.writers.Delete(s.openID)
+	}
 	p, link := s.pool, s.peer
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -306,6 +324,9 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 	u, _ := url.Parse(p.cfg.URL)
 	u.Path = strings.TrimRight(u.Path, "/") + path
 	u.RawQuery = url.Values{"target": {link.key.target}, "scope": {link.key.scope}, "routeVersion": {strconv.FormatUint(p.cfg.Version, 10)}, "protocol": {"1"}}.Encode()
+	if p.cfg.Role == "agent" {
+		u.RawQuery += "&retire=1"
+	}
 	dial, cancel := context.WithTimeout(ctx, handshakeLimit)
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
@@ -396,6 +417,11 @@ func (c *socket) read(ctx context.Context) {
 		}
 		c.pool.received.Add(1)
 		c.pool.readBytes.Add(uint64(len(raw)))
+		if ack.Type == "reject" && ack.Code == "stale_publisher" && ack.Seq == 1 {
+			if stop, ok := c.link.writers.LoadAndDelete(ack.ID); ok {
+				stop.(context.CancelFunc)()
+			}
+		}
 		c.mu.Lock()
 		if ch := c.pending[ack.ID]; ch != nil {
 			select {
@@ -485,6 +511,9 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 	defer stop()
 	defer cancel()
 	request := frame{kind, rand.Text(), s.id, s.instance, s.epoch, s.seq + 1, payload}
+	if kind == "open" && request.Seq == 1 && s.openID != "" {
+		request.ID = s.openID
+	}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return err
