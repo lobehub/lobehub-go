@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -23,6 +24,8 @@ const (
 )
 
 type sharedJournal struct {
+	drafts             chan draftUpdate
+	dropped            atomic.Uint64
 	db                 *redis.Client
 	deployment, prefix string
 	signingKey         []byte
@@ -63,7 +66,7 @@ func openShared(cfg Config) (*sharedJournal, error) {
 	}
 	mac := hmac.New(sha256.New, []byte(cfg.ServiceToken))
 	mac.Write([]byte("lobehub.loop.checkpoint.v1\x00" + cfg.DeploymentID))
-	return &sharedJournal{db: db, deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: mac.Sum(nil)}, nil
+	return &sharedJournal{db: db, drafts: make(chan draftUpdate, 128), deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: mac.Sum(nil)}, nil
 }
 func (s *Service) capabilities() []string {
 	flags := features()

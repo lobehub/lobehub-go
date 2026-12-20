@@ -25,6 +25,7 @@ type turn struct {
 	*Service
 	ctx          context.Context
 	roots        runRoots
+	partial      *v1.RunRecord
 	tracePool    map[string]bool
 	traceList    string
 	traceDigest  string
@@ -89,6 +90,9 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 	}
 	t.input = input
+	if j.Phase == dispatched {
+		t.restoreDraft(t.state, j.Epoch, j.RecordRevision, j.Attempt)
+	}
 	if j.Phase == claim {
 		if err := t.importOwner(); err != nil {
 			return err
@@ -104,6 +108,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	if err := t.restore(); err != nil {
 		return err
 	}
+	t.traceDraft()
 	if input.Plan.DelegatedCall != nil {
 		p := delegatedProposal(j.Turn, input.Plan)
 		for _, a := range input.Recovery.Actions {
@@ -387,6 +392,7 @@ func (t *turn) sync(ctx context.Context) error {
 		t.prefix = nil
 		t.prefixDigest = ""
 	}
+	t.retire(j.TransferEpoch)
 	j.TransferEpoch, j.TransferTrace = 0, 0
 	t.input.Plan.LeaseUntilMs = res.LeaseUntilMs
 	t.renewBy = renewBy
@@ -529,6 +535,7 @@ func (t *turn) boundary(ctx context.Context) error {
 		res, err = t.host.Park(ctx, request(msg, t.cfg.ServiceToken))
 		t.elapsed(mPark, started)
 		if err == nil && res.Msg.Parked {
+			t.retire(j.Epoch)
 			j.Phase = parked
 			t.view.status(ctx, t.pub, j, "waiting")
 			return nil
@@ -547,6 +554,7 @@ func (t *turn) boundary(ctx context.Context) error {
 			if ack.FinalEventId == "" || ack.CommittedRevision <= j.Revision {
 				return errors.New("invalid commit acknowledgement")
 			}
+			t.retire(j.Epoch)
 			j.FinalID, j.FinalRevision, j.Pending = ack.FinalEventId, ack.CommittedRevision, ack.PendingCount
 			j.EventTime = time.Now().UnixMilli()
 			j.Phase = notifying

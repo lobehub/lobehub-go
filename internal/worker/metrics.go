@@ -148,6 +148,10 @@ func (s *Service) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		ready = 1
 	}
 	scalar("ready", "gauge", ready)
+	if c := s.shared; c != nil {
+		scalar("draft_queue", "gauge", len(c.drafts))
+		scalar("draft_dropped_total", "counter", c.dropped.Load())
+	}
 	scalar("active", "gauge", s.active.Load())
 	scalar("concurrency", "gauge", s.cfg.Concurrency)
 	scalar("journal_jobs", "gauge", q.jobs)

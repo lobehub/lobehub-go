@@ -349,6 +349,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	defer cancel()
 	j := t.j
 	var content, reasoning strings.Builder
+	var draft draftProgress
 	var tokens compiler.TextCounter
 	var seq, chunk uint64
 	var evidence *v1.RequestEvidence
@@ -453,6 +454,9 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				}
 			}
 			content.WriteString(f.TextDelta)
+			if f.TextDelta != "" {
+				draft.stage(t, run, content.String())
+			}
 			reasoning.WriteString(f.ReasoningDelta)
 			if f.TextDelta != "" {
 				t.view.text(j.Attempt, content.String())

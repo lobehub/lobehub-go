@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -43,7 +42,7 @@ func (s *sharedJournal) keys(j *job, epoch uint64) []string {
 	return []string{k + "owner", k + strconv.FormatUint(epoch, 10)}
 }
 func fenceArgs(j *job, lease int64, mode string) []any {
-	return []any{fmt.Sprintf("%020d:%s", j.Epoch, j.ClaimID), lease, int64(checkpointTTL / time.Second), mode}
+	return []any{ownerID(j), lease, int64(checkpointTTL / time.Second), mode}
 }
 
 // Each signed root commits to every completed run in order. A later append
@@ -265,7 +264,10 @@ func (t *turn) importOwner() error {
 		d = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "interrupted"}
 	} else {
 		r.LastApplied, r.TraceSeq = h.Seen, h.Trace
-		r.NextRun = uint32(h.Runs + 1)
+		if h.Phase == dispatched && src.LastAttemptId == h.Attempt {
+			t.restoreDraft(d, src.PriorEpoch, h.Revision, h.Attempt)
+		}
+		r.NextRun = uint32(len(d.Runs) + 1)
 		j.Attempt, j.TraceIncomplete = h.Attempt, h.TraceIncomplete
 		t.devices = h.Devices
 	}
