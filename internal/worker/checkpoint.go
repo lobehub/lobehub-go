@@ -51,6 +51,15 @@ func fenceArgs(j *job, lease int64, mode string) []any {
 // that changing that tail does not hash the entire history again.
 type runRoots [][]byte
 
+// An optimization for the first mirror of a freshly verified takeover.
+// Only the exact prior run prefix is eligible. New records and mutable
+// cursors always come from the local transaction.
+type inheritedRuns struct {
+	hash, signedHead string
+	count            int
+	root             []byte
+}
+
 func (r *runRoots) add(key, value []byte) error {
 	if len(key) != 9 || len(value) < sha256.Size {
 		return errCorrupt
@@ -111,12 +120,21 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if head.Revision > 1 {
 		expected = len(t.roots) + 3
 	}
+	prior := t.inherited
+	t.inherited = nil
+	if prior != nil && !repair && head.Revision == 1 && prior.count > 0 && prior.count <= head.Runs {
+		mode = "adopt"
+		expected = prior.count + 3
+	}
 	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0, expected)
 	for _, p := range w.parts {
 		switch p.key[0] {
 		case 'r':
 			if err := t.roots.add(p.key, p.value); err != nil {
 				return err
+			}
+			if mode == "adopt" && len(t.roots) <= prior.count {
+				continue
 			}
 		case 'd':
 			if len(p.value) < sha256.Size {
@@ -144,6 +162,15 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if len(w.diagnostics) > 0 && j.Turn == j.Operation {
 		keys, args = c.backupArgs(keys, args, j.Operation, w.diagnostics)
 	}
+	if mode == "adopt" {
+		if !bytes.Equal(t.roots[prior.count-1], prior.root) {
+			// The restored records changed locally. Seed from the exact
+			// encoded parts going into the fresh owner instead.
+			return t.replicate(w, true)
+		}
+		keys = append(keys, prior.hash)
+		args = append(args, prior.signedHead)
+	}
 	result, err := advanceCheckpoint.Run(ctx, c.db, keys, args...).Int()
 	if result == 2 {
 		c.missedBackups.Add(1)
@@ -160,6 +187,9 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	}
 	if result < 0 {
 		return staleLease()
+	}
+	if mode == "adopt" && result > 0 {
+		c.adopted.Add(1)
 	}
 	return nil
 }
@@ -296,6 +326,9 @@ func (t *turn) importOwner() error {
 		r.NextRun = uint32(len(d.Runs) + 1)
 		j.Attempt, j.TraceIncomplete = h.Attempt, h.TraceIncomplete
 		t.devices = h.Devices
+		if h.Runs > 0 {
+			t.inherited = &inheritedRuns{hash: keys[1], signedHead: blob["head"], count: h.Runs, root: h.Root}
+		}
 	}
 	j.TransferTrace = r.TraceSeq
 	r.Checkpoint, err = wire.Marshal(d)

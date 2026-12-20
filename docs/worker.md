@@ -48,7 +48,12 @@ The gateway replay store and the worker journal can be configured independently.
 3. When a lease expires, the host moves the operation back to queued under
    lock. The next owner claims a new epoch and freezes the prior one. It
    loads a fresh authorized plan, graph history, actions and later commands.
-   Only the named previous checkpoint can supply completed runs. A Sync
+   Only the named previous checkpoint can supply completed runs. When the
+   verified run prefix is unchanged, the first write uses a same-slot Redis
+   `COPY`. This avoids re-uploading that prefix and retains the source
+   until acknowledgement. Plan for both copies in Redis during transfer.
+   A denied or unavailable `COPY` falls back to the verified journal
+   under the same fence. See `loop_worker_checkpoint_adopt_total`. A Sync
    receipt must be recorded before effects resume. If the destination dies
    before receipt, the next owner imports the original source.
 4. If a dispatched attempt has no confirmed result, the worker preserves

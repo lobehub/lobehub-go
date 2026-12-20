@@ -25,6 +25,7 @@ type turn struct {
 	*Service
 	ctx          context.Context
 	roots        runRoots
+	inherited    *inheritedRuns
 	partial      *v1.RunRecord
 	tracePool    map[string]bool
 	traceList    string
