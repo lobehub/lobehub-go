@@ -11,6 +11,9 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
+// Match the Host's TOOL_CALL_BURST_LIMIT before any approval or grant.
+const ToolCallBurstLimit = 50
+
 var ErrCalls = errors.New("invalid tool group")
 var ErrDependency = errors.New("dependency did not complete")
 
@@ -118,7 +121,7 @@ func ProgressKeys(actions []*v1.Action) ([]string, error) {
 // Dependencies are provider call IDs in the same attempt. Only earlier
 // calls are valid, giving a deterministic DAG and no ambiguous cycles.
 func Validate(calls []*v1.ToolCall, defs map[string]*v1.ToolDefinition) ([]string, error) {
-	if len(calls) == 0 || len(calls) > 256 {
+	if len(calls) == 0 || len(calls) > ToolCallBurstLimit {
 		return nil, ErrCalls
 	}
 	seen := map[string]bool{}
@@ -160,6 +163,7 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 	active := uint32(0)
 	devices := map[string]bool{}
 	byCall := map[[2]string]*v1.Action{}
+	unresolved := map[responseKey][]*v1.Action{}
 	exclusive := false
 	for _, a := range actions {
 		p := a.GetProposal()
@@ -171,6 +175,11 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 			return nil, ErrCalls
 		}
 		byCall[key] = a
+		switch a.Status {
+		case "pending", "approved", "claimed", "unknown":
+			k := response(a)
+			unresolved[k] = append(unresolved[k], a)
+		}
 		if a.Status != "claimed" || BackgroundChild(a) {
 			continue
 		}
@@ -196,7 +205,10 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 		if def == nil || def.Target != p.Target || def.Version != p.DefinitionVersion || def.Executor != a.Executor {
 			return nil, ErrCalls
 		}
-		ready := true
+		ready, err := inOrder(a, def, unresolved[response(a)], defs)
+		if err != nil {
+			return nil, err
+		}
 		for _, id := range p.Call.DependsOn {
 			parent := byCall[pair(a, id)]
 			if parent == nil || parent == a {
@@ -238,13 +250,26 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 // user instruction or an action receipt breaks an otherwise repeating cycle.
 func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, inputs []*v1.ModelMessage) bool {
 	h := sha256.New()
-	for _, key := range keys {
-		h.Write([]byte(key))
-	}
+	// Rephrasing an already exhausted tool is not progress. Give the
+	// model two chances to answer with existing evidence or switch tools.
+	allLimited := len(calls) > 0
 	for _, a := range calls {
-		h.Write([]byte(a.Status))
-		if receipt := a.Receipt; receipt != nil {
-			h.Write(receipt.ResultDigest)
+		if a.Status != "limited" {
+			allLimited = false
+			break
+		}
+	}
+	if allLimited {
+		h.Write([]byte("tool_call_budget_exceeded"))
+	} else {
+		for _, key := range keys {
+			h.Write([]byte(key))
+		}
+		for _, a := range calls {
+			h.Write([]byte(a.Status))
+			if receipt := a.Receipt; receipt != nil {
+				h.Write(receipt.ResultDigest)
+			}
 		}
 	}
 	for _, in := range inputs {

@@ -224,7 +224,11 @@ func (v *liveView) action(ctx context.Context, pub *gateway.Publisher, j *job, a
 		return
 	}
 	v.mu.Unlock()
-	data := map[string]any{"actionId": proposal.ActionId, "callId": call.Id, "name": call.Name, "arguments": call.ArgumentsJson, "version": a.Version, "argsDigest": hex.EncodeToString(proposal.ArgsDigest), "executor": a.Executor, "target": proposal.Target, "status": a.Status, "deadlineMs": proposal.DeadlineMs}
+	status := a.Status
+	if status == "limited" {
+		status = "rejected"
+	}
+	data := map[string]any{"actionId": proposal.ActionId, "callId": call.Id, "name": call.Name, "arguments": call.ArgumentsJson, "version": a.Version, "argsDigest": hex.EncodeToString(proposal.ArgsDigest), "executor": a.Executor, "target": proposal.Target, "status": status, "deadlineMs": proposal.DeadlineMs}
 	if result := a.GetReceipt().GetResultJson(); result != "" && json.Valid([]byte(result)) {
 		data["result"] = json.RawMessage(result)
 	}

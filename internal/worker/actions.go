@@ -61,7 +61,7 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 	}
 	grouped := false
 	for _, c := range calls {
-		if len(c.DependsOn) > 0 {
+		if def := defs[c.Name]; len(c.DependsOn) > 0 || def.Ordered || def.SerializeBy != "" {
 			grouped = true
 		}
 	}
@@ -135,6 +135,10 @@ func (t *turn) actionsStep(ctx context.Context) error {
 			// the run cap. No dispatch would be legal at this point.
 			if reason := loop.Limit(t.input.Plan.Budget, d, time.Now().UnixMilli()); reason != "" {
 				d.NextIntent = reason
+				return nil
+			}
+			if len(run.Response.ToolCalls) > loop.ToolCallBurstLimit {
+				d.NextIntent = "tool_call_repeat_limit"
 				return nil
 			}
 			if err := t.register(ctx, run); err != nil {
@@ -309,6 +313,10 @@ func actionContent(a *v1.Action) string {
 		return string(raw)
 	}
 	status := a.Status
+	if status == "limited" {
+		raw, _ := json.Marshal(map[string]any{"status": "rejected", "reason": "tool_call_budget_exceeded", "actionId": a.Proposal.ActionId, "executed": false, "content": "This tool reached its call limit. Use existing results or choose a different tool."})
+		return string(raw)
+	}
 	if status == "pending" {
 		status = "pending_approval"
 	}

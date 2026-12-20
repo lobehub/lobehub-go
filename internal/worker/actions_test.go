@@ -30,6 +30,9 @@ func (h *parallelHost) Register(_ context.Context, r *connect.Request[v1.Registe
 			h.t.Error("duplicate registration")
 		}
 		a := &v1.Action{Proposal: p, Version: 1, Executor: "adapter", Status: "approved", WaitInTurn: true}
+		if h.scenario == "capped" {
+			a.Status = "limited"
+		}
 		if h.scenario == "pending" || h.scenario == "midstream" {
 			a.Status = "pending"
 			a.WaitInTurn = false
@@ -126,7 +129,7 @@ func makeCalls(q *v1.StreamModelRequest, calls ...*v1.ToolCall) *v1.StreamModelR
 }
 
 func TestToolGroups(t *testing.T) {
-	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled", "limited", "persisted", "no-proof", "wrong-proof"} {
+	for _, scenario := range []string{"parallel", "invalid", "pending", "midstream", "same-id", "stalled", "limited", "capped", "burst", "persisted", "no-proof", "wrong-proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			group := &parallelHost{byID: map[string]*v1.Action{}, release: make(chan struct{})}
@@ -165,6 +168,20 @@ func TestToolGroups(t *testing.T) {
 				case "same-id":
 					if i <= 2 {
 						return makeCalls(q, fakeCall("same"))
+					}
+				case "capped":
+					c := fakeCall(fmt.Sprint(i))
+					c.ArgumentsJson = fmt.Sprintf(`{"q":"rephrase %d"}`, i)
+					return makeCalls(q, c)
+				case "burst":
+					if i == 1 {
+						var many []*v1.ToolCall
+						for j := range 51 {
+							c := fakeCall(fmt.Sprint(j))
+							c.Index = uint32(j)
+							many = append(many, c)
+						}
+						return makeCalls(q, many...)
 					}
 				case "stalled", "limited":
 					return makeCalls(q, fakeCall(fmt.Sprint(i)))
@@ -215,6 +232,14 @@ func TestToolGroups(t *testing.T) {
 			case "midstream":
 				if h.invoked != 1 || len(result.Runs) != 3 || h.submitted[0].SeenSeq != 3 || result.Runs[2].Inputs[0].Role != "user" {
 					t.Fatal("decision lost", h.invoked, len(result.Runs))
+				}
+			case "burst":
+				if h.invoked != 0 || len(group.byID) != 0 || result.FinishReason != "tool_call_repeat_limit" || len(result.Runs) != 1 {
+					t.Fatal("registered oversized group", h.invoked, len(group.byID), result.FinishReason)
+				}
+			case "capped":
+				if h.invoked != 0 || len(result.Runs) != 3 || result.FinishReason != "tool_call_repeat_limit" || len(result.Runs[1].Inputs) == 0 || !strings.Contains(result.Runs[1].Inputs[0].Content, "tool_call_budget_exceeded") {
+					t.Fatal("did not explain or stop exhausted calls", h.invoked, len(result.Runs), result.FinishReason)
 				}
 			case "persisted":
 				if h.invoked != 1 || len(group.finished) != 1 || len(result.Runs) != 2 || result.Runs[1].Inputs[0].ToolCallId != "one" {
