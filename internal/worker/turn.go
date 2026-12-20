@@ -42,6 +42,7 @@ type turn struct {
 	actionChange bool
 	privateFrom  int
 	speed        loop.Speed
+	usage        turnUsage
 	attemptPanel string
 	saved        progress
 	delivered    map[string]uint64
@@ -352,6 +353,7 @@ func (t *turn) sync(ctx context.Context) error {
 		// breaks signed continuity even if the provider label is unchanged.
 		if !proto.Equal(res.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(res.Plan.Route, t.input.Plan.Route) {
 			t.privateFrom = len(t.history())
+			t.usage = turnUsage{}
 		}
 		t.input.Plan = res.Plan
 		t.input.SystemRole = ""

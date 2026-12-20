@@ -31,6 +31,12 @@ func (t *turn) history() []*v1.ModelMessage {
 func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string) {
 	estimate := t.compiled.Estimate
 	panel := compiler.Panel(estimate, req.AttemptId, run.StartedAtMs, run.Usage, disposition)
+	if disposition == "sent" {
+		panel["usageSummary"] = t.usage.totals.panel()
+		if t.usage.prediction != nil {
+			panel["calibration"] = t.usage.prediction
+		}
+	}
 	if speed := t.speed.Panel(run.ErrorClass != ""); speed != nil {
 		panel["speed"] = speed
 	}
@@ -134,8 +140,16 @@ func (t *turn) model(ctx context.Context) error {
 		if run.ErrorClass == "provider_error" && evidence.GetErrorClass() != "" {
 			run.ErrorClass = evidence.ErrorClass
 		}
+		if disposition == "sent" {
+			t.usage.record(req, run, evidence, out.Estimate, &t.metrics.usage)
+		}
 		t.contextPanel(ctx, req, run, disposition)
 		t.traceModel(req, run, evidence)
+		replaced := !proto.Equal(out.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(out.Plan.Route, t.input.Plan.Route)
+		if replaced {
+			// A replacement can arrive while this old request is streaming.
+			t.usage = turnUsage{}
+		}
 		if j.Scope != "visitor" {
 			_ = t.pub.Publish(ctx, j.Attempt+"-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": j.Assistant, "finishReason": run.FinishReason}, run.FinishedAtMs))
 		}
@@ -143,7 +157,7 @@ func (t *turn) model(ctx context.Context) error {
 			d.Runs = append(d.Runs, run)
 			// A Sync can update the plan while this request is streaming.
 			// This response was absent from history at that earlier fence.
-			if policy.Portable || !proto.Equal(out.Plan.Versions, t.input.Plan.Versions) || !proto.Equal(out.Plan.Route, t.input.Plan.Route) {
+			if policy.Portable || replaced {
 				t.privateFrom = len(t.history())
 				t.prefix, t.prefixDigest = nil, ""
 			}

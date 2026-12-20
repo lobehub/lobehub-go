@@ -66,6 +66,7 @@ type durationMetric struct {
 }
 
 type workerMetrics struct {
+	usage                                                                                                                   usageMetrics
 	phases                                                                                                                  [mCount]durationMetric
 	retries, rejected, modelRetries, capturedBytes, acknowledgedSteps, uploadErrors, sealReady, sealPending, sealIncomplete atomic.Uint64
 }
@@ -165,6 +166,7 @@ func (s *Service) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	scalar("trace_seal_pending_total", "counter", s.metrics.sealPending.Load())
 	scalar("trace_seal_incomplete_total", "counter", s.metrics.sealIncomplete.Load())
 	s.metrics.writePhases(&b)
+	s.metrics.usage.write(&b)
 	writeRuntime(&b)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

@@ -27,8 +27,14 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	step := &v1.TraceStep{RunNo: run.RunNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
 	loop := map[string]any{"requestKey": run.RequestKey, "digest": run.Digest, "provider": run.Provider, "model": run.Model, "finishReason": run.FinishReason, "errorClass": run.ErrorClass, "route": req.Plan.Route.RouteRef}
 	fields := map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": run.Model, "provider": run.Provider}},
-		"content": run.Response.Content, "reasoning": run.Response.Reasoning, "messagesDelta": []*v1.ModelMessage{run.Response}, "inputTokens": run.Usage.GetInputTokens(), "outputTokens": run.Usage.GetOutputTokens(),
-		"totalCost": float64(run.Usage.GetCostMicros()) / 1e6, "totalTokens": run.Usage.GetTotalTokens(), "events": []any{map[string]any{"type": "stream_end", "finishReason": run.FinishReason}}}
+		"content": run.Response.Content, "reasoning": run.Response.Reasoning, "messagesDelta": []*v1.ModelMessage{run.Response}}
+	// The v1 archive validator and StepSnapshot require numeric totals.
+	// Only sparse loop.usage and llm_result indicate reported fields.
+	fields["totalCost"], fields["totalTokens"] = 0, 0
+	traceUsage(fields, run)
+	if t.usage.prediction != nil && (e.GetDisposition() == "sent" || run.Usage != nil || run.Response.GetContent() != "" || run.Response.GetReasoning() != "" || len(run.Response.GetToolCalls()) > 0) {
+		loop["calibration"] = t.usage.prediction
+	}
 	if t.j.TraceSeq == 0 {
 		fields["messagesBaseline"] = req.Messages
 		fields["toolsetBaseline"] = req.Plan.Tools

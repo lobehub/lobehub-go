@@ -83,6 +83,11 @@ func MergeUsage(prior, fresh *v1.TokenUsage) *v1.TokenUsage {
 	if prior.Source != "" && prior.Source != "estimated" && fresh.Source == "estimated" {
 		return prior
 	}
+	if prior.Source == "estimated" && fresh.Source != "" && fresh.Source != "estimated" {
+		// A frame has a single source. Do not label the old estimates as
+		// provider measurements when a late receipt reports only a subset.
+		return fresh
+	}
 	out := &v1.TokenUsage{
 		Source: fresh.Source, EvidenceVersion: fresh.EvidenceVersion, InputTokens: prior.InputTokens,
 		OutputTokens: prior.OutputTokens, TotalTokens: prior.TotalTokens, CacheRead: prior.CacheRead,
