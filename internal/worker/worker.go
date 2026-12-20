@@ -28,6 +28,7 @@ type Config struct {
 }
 
 type Service struct {
+	pools       rpcPools
 	streamStops sync.Map // active single-model stop event -> context.CancelCauseFunc
 	cfg         Config
 	store       *journal
@@ -73,14 +74,15 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	pools := newRPCPools(cfg.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
-		host:    rpc.NewTurnServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
-		adapter: rpc.NewAdapterServiceClient(client, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
-		actions: rpc.NewActionServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
-		traces:  rpc.NewTraceServiceClient(client, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
+		pools:   pools,
+		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
+		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
+		actions: rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
+		traces:  rpc.NewTraceServiceClient(pools.trace, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
 	}
 	s.ready.Store(true)
 	s.wg.Add(2)
@@ -131,6 +133,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	case <-done:
 		s.cancel()
 	}
+	s.pools.closeIdle()
 	return s.store.db.Close()
 }
 
