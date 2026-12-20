@@ -178,6 +178,19 @@ func actionContent(a *v1.Action) string {
 
 func (t *turn) invoke(ctx context.Context, a *v1.Action) error {
 	j, p := t.j, a.Proposal
+	var info device.Info
+	if a.Executor == "device" {
+		client := device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
+		target := device.Target{DeviceID: p.Target, UserID: j.User, WorkspaceID: j.Workspace}
+		var err error
+		info, err = client.Lookup(ctx, target)
+		if err != nil {
+			return err
+		}
+		if info.Target != target || !deviceRoute(t.input.Plan.Gateway, info.Authority, info.RouteVersion) {
+			return invalid("device gateway route changed")
+		}
+	}
 	claim, err := t.actions.Claim(ctx, request(&v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: a.Version, ClaimId: "claim-" + p.DispatchId, Executor: a.Executor, ArgsDigest: p.ArgsDigest, Target: p.Target}, t.cfg.ServiceToken))
 	if err != nil {
 		return err
@@ -207,7 +220,7 @@ func (t *turn) invoke(ctx context.Context, a *v1.Action) error {
 		if def == nil {
 			return invalid("device definition expired")
 		}
-		go func() { result <- t.deviceCall(child, input, def) }()
+		go func() { result <- t.deviceCall(child, input, def, info) }()
 	} else {
 		go func() { result <- t.adapterCall(child, input, updates) }()
 	}
@@ -279,17 +292,12 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 	return nil
 }
 
-func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def *v1.ToolDefinition) *v1.Receipt {
+func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def *v1.ToolDefinition, info device.Info) *v1.Receipt {
 	start := time.Now().UnixMilli()
 	client := device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
-	target := device.Target{DeviceID: input.Target, UserID: t.j.User, WorkspaceID: t.j.Workspace}
-	info, err := client.Lookup(ctx, target)
 	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
-	if err != nil {
-		return nil
-	}
 	if info.Online {
-		req := device.Request{Target: target, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: json.RawMessage(input.Call.ArgumentsJson), DeadlineMS: input.DeadlineMs}
+		req := device.Request{Target: info.Target, Authority: info.Authority, RouteVersion: info.RouteVersion, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: json.RawMessage(input.Call.ArgumentsJson), DeadlineMS: input.DeadlineMs}
 		res, err := client.Dispatch(ctx, req)
 		if err != nil && ctx.Err() == nil {
 			res, err = client.Probe(ctx, req)

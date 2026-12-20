@@ -124,6 +124,8 @@ func New(cfg Config) (*Pool, error) {
 	return &Pool{cfg: cfg, ctx: ctx, cancel: cancel, peers: map[key]*peer{}}, nil
 }
 
+func (p *Pool) Version() uint64 { return p.cfg.Version }
+
 func (p *Pool) Stats() (uint64, uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

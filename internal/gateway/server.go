@@ -118,6 +118,7 @@ func New(cfg Config) (*Server, error) {
 		s.mux.HandleFunc("GET "+browserPath, s.acceptBrowser)
 	}
 	s.mux.HandleFunc("GET "+publishPath, s.acceptPublisher)
+	s.mux.HandleFunc("GET /internal/v1/route", s.describeRoute)
 	s.mux.HandleFunc("POST /internal/v1/revoke", s.revoke)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {

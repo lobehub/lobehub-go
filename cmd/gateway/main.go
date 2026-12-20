@@ -52,6 +52,11 @@ func run(ctx context.Context) error {
 		}
 		*target = &bridge.Config{Role: role, URL: url, Token: token, Version: n}
 	}
+	mode := os.Getenv("LOOP_GATEWAY_MODE")
+	hybrid := cfg.AgentBridge != nil || cfg.DeviceBridge != nil
+	if mode != "" && (mode != "hybrid" && mode != "standalone" || (mode == "hybrid") != hybrid) {
+		return errors.New("go-v1 requires standalone Go or a hybrid gateway")
+	}
 	gw, err := gateway.New(cfg)
 	if err != nil {
 		return err

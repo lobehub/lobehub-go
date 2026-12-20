@@ -31,6 +31,8 @@ type Target struct {
 
 type Info struct {
 	Target
+	Authority        string          `json:"authority,omitempty"`
+	RouteVersion     uint64          `json:"routeVersion,omitempty"`
 	Online           bool            `json:"online"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
 	Platform         string          `json:"platform,omitempty"`
@@ -41,6 +43,8 @@ type Info struct {
 
 type Request struct {
 	Target
+	Authority        string          `json:"authority,omitempty"`
+	RouteVersion     uint64          `json:"routeVersion,omitempty"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
 	OperationID      string          `json:"operationId"`
 	ToolCallID       string          `json:"toolCallId"`

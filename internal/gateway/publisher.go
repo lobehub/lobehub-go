@@ -18,14 +18,15 @@ import (
 // Init binds one dedicated Worker socket to one operation and ownership epoch.
 // Keep StreamID unchanged when resuming a failed connection in the same epoch.
 type Init struct {
-	OperationID  string `json:"operationId"`
-	StreamID     string `json:"streamId"`
-	Epoch        uint64 `json:"epoch"`
-	UserID       string `json:"userId"`
-	AgentID      string `json:"agentId,omitempty"`
-	TopicID      string `json:"topicId,omitempty"`
-	Scope        string `json:"scope,omitempty"`
-	RouteVersion uint64 `json:"routeVersion,omitempty"`
+	AgentAuthority string `json:"agentAuthority,omitempty"`
+	OperationID    string `json:"operationId"`
+	StreamID       string `json:"streamId"`
+	Epoch          uint64 `json:"epoch"`
+	UserID         string `json:"userId"`
+	AgentID        string `json:"agentId,omitempty"`
+	TopicID        string `json:"topicId,omitempty"`
+	Scope          string `json:"scope,omitempty"`
+	RouteVersion   uint64 `json:"routeVersion,omitempty"`
 }
 
 type frame struct {
@@ -142,6 +143,10 @@ func (s *Server) runPublisher(ctx context.Context, ws *websocket.Conn) {
 		var code string
 		switch {
 		case init == nil && f.Type == "open" && f.Init != nil && f.EventID == "" && f.Event == nil:
+			if f.Init.RouteVersion > 1 || f.Init.AgentAuthority != "" && f.Init.AgentAuthority != "go" {
+				code = "stale_route"
+				break
+			}
 			code = s.open(ws, *f.Init)
 			if code == "" {
 				init = f.Init
