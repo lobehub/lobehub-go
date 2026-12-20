@@ -141,6 +141,14 @@ func (t *turn) model(ctx context.Context) error {
 		if !decision.Retry || d.NextIntent == "stopped" || ctx.Err() != nil {
 			d.Runs = append(d.Runs, run)
 			d.NextIntent = loop.NextIntent(d.NextIntent == "stopped", t.actionChange, run, len(d.Pending))
+			// With no known work pending, persist the response, diagnostic
+			// delta and exact Commit in one fsync. An input accepted after
+			// this read is still fenced by the host's inbox watermark.
+			if d.NextIntent == "finish" && ctx.Err() == nil && t.store.target(j) <= j.Seen && t.nextRenewal() > 0 {
+				if until := t.input.Plan.Budget.DeadlineMs; until <= 0 || time.Now().UnixMilli() < until {
+					return t.seal(ctx)
+				}
+			}
 			return t.checkpoint(running)
 		}
 		// Keep the original inputs ahead of steers accepted while streaming.

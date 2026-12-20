@@ -92,6 +92,13 @@ func retryNow(t *testing.T, tr *turn) {
 		t.Fatal(err)
 	}
 }
+
+// Exercise the deterministic due-time boundary without waiting through a
+// batch window in each test. Error retries retain their real due timestamps.
+func (s *Service) shipOne(ctx context.Context) bool {
+	return s.shipDue(ctx, time.Now().Add(traceGatherWindow))
+}
+
 func drainArchive(t *testing.T, tr *turn) {
 	t.Helper()
 	for i := 0; tr.shipOne(t.Context()); i++ {

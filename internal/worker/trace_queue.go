@@ -19,6 +19,9 @@ import (
 var (
 	traceReady   = []byte("diagnostic_schedule.v2")
 	tracePending = []byte("diagnostic_records.v2")
+	// The first due key of a fresh group, indexed by operation, permits
+	// a terminal or parked turn to wake a partial batch without scanning.
+	traceGathering = []byte("diagnostic_gathering.v2")
 )
 
 const (
@@ -26,6 +29,8 @@ const (
 	traceBatchSteps     = 64
 	traceBatchBytes     = 1 << 20
 	traceControlReserve = 1 << 20
+	traceGatherWindow   = 10 * time.Second
+	traceTerminalDelay  = 250 * time.Millisecond
 )
 
 type traceRecord struct {
@@ -56,7 +61,13 @@ func enqueueTrace(tx *bolt.Tx, id []byte, r traceRecord) error {
 		return nil
 	}
 	if !moreRecords(q, id) {
-		if err := tx.Bucket(traceReady).Put(dueKey(time.Now(), id), []byte{0, 0}); err != nil {
+		// Coalesce from first arrival, never extend the window for later
+		// steps. This does not defer ongoing drains or change retry backoff.
+		due := dueKey(time.Now().Add(traceGatherWindow), id)
+		if err := tx.Bucket(traceGathering).Put(id, due); err != nil {
+			return err
+		}
+		if err := tx.Bucket(traceReady).Put(due, []byte{0, 0}); err != nil {
 			return err
 		}
 	}
@@ -66,16 +77,37 @@ func enqueueTrace(tx *bolt.Tx, id []byte, r traceRecord) error {
 	return q.SetSequence(q.Sequence() + uint64(len(key)+len(r.data)))
 }
 
+func flushPartial(tx *bolt.Tx, id []byte) error {
+	groups := tx.Bucket(traceGathering)
+	old := groups.Get(id)
+	if old == nil {
+		return nil
+	}
+	soon := dueKey(time.Now().Add(traceTerminalDelay), id)
+	q := tx.Bucket(traceReady)
+	if bytes.Compare(old, soon) > 0 && q.Get(old) != nil {
+		if err := q.Delete(old); err != nil {
+			return err
+		}
+		if err := q.Put(soon, []byte{0, 0}); err != nil {
+			return err
+		}
+	}
+	return groups.Delete(id)
+}
+
 // Diagnostics share the business checkpoint transaction. No synchronous
 // upload, reconstruction of history or separate fsync is needed. Reserve
 // a bounded control budget for explicit loss markers and terminal records.
 func putDiagnostics(tx *bolt.Tx, j *job) error {
-	if len(j.traceRecords) == 0 {
+	flush := j.TraceSeq > 0 && (j.Phase == committing || j.Phase == notifying || j.Phase == parking)
+	if len(j.traceRecords) == 0 && !flush {
 		return nil
 	}
 	pending := tx.Bucket(tracePending)
 	id := sum([]byte(j.Operation))
 	for _, r := range j.traceRecords {
+		flush = flush || r.data[0] == 2
 		size := pending.Sequence() + tx.Bucket(traceDue).Sequence() + uint64(len(r.data)+2*sha256.Size+9)
 		if size > traceLimit && (r.data[0] == 1 || size > traceLimit+traceControlReserve) {
 			j.TraceIncomplete = true
@@ -94,6 +126,9 @@ func putDiagnostics(tx *bolt.Tx, j *job) error {
 		if err := enqueueTrace(tx, id, r); err != nil {
 			return err
 		}
+	}
+	if flush {
+		return flushPartial(tx, id)
 	}
 	return nil
 }

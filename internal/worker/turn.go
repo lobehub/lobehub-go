@@ -464,10 +464,14 @@ func (t *turn) seal(ctx context.Context) error {
 			result.ErrorMessage = "Turn ended: " + d.NextIntent
 		}
 	}
-	if err := t.checkpoint(running); err != nil {
+	return t.commitCheckpoint(result)
+}
+
+func (t *turn) commitCheckpoint(result *v1.ModelResult) error {
+	if err := stageCommit(t.j, result); err != nil {
 		return err
 	}
-	return t.prepareCommit(j, result)
+	return t.checkpoint(committing)
 }
 
 // On INBOX_AHEAD the host did not seal. Reconcile the accepted commands

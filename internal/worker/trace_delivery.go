@@ -120,6 +120,9 @@ func (d *traceDelivery) finish(tx *bolt.Tx, err error) error {
 	if schedule.Get(d.due) == nil {
 		return errSuperseded
 	}
+	if e := tx.Bucket(traceGathering).Delete(d.id); e != nil {
+		return e
+	}
 	if e := schedule.Delete(d.due); e != nil {
 		return e
 	}
@@ -185,7 +188,7 @@ func (s *Service) shipDiagnostics(ctx context.Context) {
 			return
 		default:
 		}
-		if s.shipOne(ctx) {
+		if s.shipDue(ctx, time.Now()) {
 			continue
 		}
 		select {
@@ -198,7 +201,7 @@ func (s *Service) shipDiagnostics(ctx context.Context) {
 	}
 }
 
-func (s *Service) shipOne(ctx context.Context) bool {
+func (s *Service) shipDue(ctx context.Context, cutoff time.Time) bool {
 	var d traceDelivery
 	var legacy bool
 	// Serialize only selection. No bolt transaction, cursor or admission
@@ -210,7 +213,7 @@ func (s *Service) shipOne(ctx context.Context) bool {
 			return nil
 		}
 		c := tx.Bucket(traceReady).Cursor()
-		now := uint64(time.Now().UnixMilli())
+		now := uint64(cutoff.UnixMilli())
 		for k, v := c.First(); k != nil; k, v = c.Next() {
 			if len(k) != 8+sha256.Size || len(v) != 2 {
 				return errCorrupt

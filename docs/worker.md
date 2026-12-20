@@ -1,5 +1,20 @@
 # Worker monitoring and trace delivery
 
+## Checkpoints and delivery timing
+
+When a model response can finish its turn, the Worker saves the response,
+trace delta and exact Commit request in one journal transaction. A crash
+before the host acknowledges that request resumes the same Commit. A newly
+accepted command still causes the host to return `INBOX_AHEAD`.
+
+An empty diagnostic queue starts a ten-second gathering window with the first
+new record for an operation. Later steps cannot extend that deadline. Park,
+Commit and the terminal record shorten a partial window to 250 ms, leaving
+room for the foreground acknowledgement. Once a batch is due, the sender
+drains the backlog without a new window between batches. Retry delays are
+preserved and a restart reuses the durable due key. Neither settlement nor
+history reads wait for this queue.
+
 ## Private scrape
 
 Set `LOOP_WORKER_METRICS_TOKEN` to its own random value of at least 32 bytes

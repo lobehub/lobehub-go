@@ -167,6 +167,15 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 }
 
 func (s *Service) prepareCommit(j *job, result *v1.ModelResult) error {
+	if err := stageCommit(j, result); err != nil {
+		return err
+	}
+	return s.store.update(j, 0)
+}
+
+// Construct the immutable Commit without a database write. A multi-step
+// turn includes this request and its recovery delta in the same transaction.
+func stageCommit(j *job, result *v1.ModelResult) error {
 	j.Reason = "done"
 	if result.ErrorMessage != "" {
 		j.Reason = "error"
@@ -193,7 +202,7 @@ func (s *Service) prepareCommit(j *job, result *v1.ModelResult) error {
 	}
 	j.Phase = committing
 	j.Retries = 0
-	return s.store.update(j, 0)
+	return nil
 }
 
 func (s *Service) stream(ctx context.Context, j *job, turn *v1.AcquireResponse, pub *gateway.Publisher) *v1.ModelResult {

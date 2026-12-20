@@ -156,8 +156,5 @@ func (t *turn) finishDelegation(a *v1.Action, reason string, sourceSeq uint64) e
 	if reason == "error" {
 		result.ErrorMessage = "External agent execution failed"
 	}
-	if err := t.checkpoint(running); err != nil {
-		return err
-	}
-	return t.prepareCommit(j, result)
+	return t.commitCheckpoint(result)
 }
