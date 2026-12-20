@@ -172,6 +172,34 @@ func TestTargetAuthorizationAndTakeover(t *testing.T) {
 	f.read(t, b, "heartbeat_ack")
 }
 
+func TestCompletionReceiptIdentity(t *testing.T) {
+	for _, raw := range []string{
+		`{"Success":true,"Content":"invalid aliases"}`,
+		`{"success":true,"content":null}`,
+		`{"success":true,"content":"","state":{"completionWatch":"true"}}`,
+		`{"success":true,"content":"","executionTimeMs":-1}`,
+		`{"success":true,"content":"","executionTimeMs":null}`,
+	} {
+		if _, ok := validateResult(json.RawMessage(raw)); ok {
+			t.Fatalf("unexpectedly accepted %s", raw)
+		}
+	}
+	raw := json.RawMessage(`{"success":false,"content":"x","error":{"code":"bad","items":[1,2]},"state":null}`)
+	same := json.RawMessage(`{"error":{"items":[1,2],"code":"bad"},"content":"x","success":false,"executionTimeMs":3}`)
+	if !sameReceipt(raw, same) {
+		t.Fatal("equivalent error result rejected")
+	}
+	for _, source := range []string{
+		strings.Replace(string(same), "[1,2]", "[2,1]", 1),
+		strings.Replace(string(same), "false", "true", 1),
+		strings.Replace(string(same), "bad", "other", 1),
+	} {
+		if sameReceipt(raw, json.RawMessage(source)) {
+			t.Fatal("different receipt treated as a retry")
+		}
+	}
+}
+
 func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
 	var callbacks atomic.Int32
 	var cfg Config
@@ -222,22 +250,28 @@ func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
 	if newReq.SessionEpoch <= r.SessionEpoch {
 		t.Fatal("reused epoch after restart")
 	}
-	completion := envelope{Type: "tool_call_completion", OperationID: r.OperationID, ToolCallID: r.ToolCallID, Result: json.RawMessage(`{"success":true,"content":"done<&>"}`)}
-	for _, want := range []string{"retry", "delivered", "delivered", "rejected"} {
-		if want == "rejected" {
-			completion.Result = json.RawMessage(`{"success":true,"content":"changed"}`)
-		}
+	original := json.RawMessage(`{"success":true,"content":"done<&>","executionTimeMs":10,"state":{"parts":[{"a":1,"b":2}]}}`)
+	completion := envelope{Type: "tool_call_completion", OperationID: r.OperationID, ToolCallID: r.ToolCallID}
+	for _, check := range []struct{ want, raw string }{
+		{"retry", string(original)},
+		{"delivered", `{"content":"done<&>","success":true,"state":{"parts":[{"b":2,"a":1}]},"executionTimeMs":21}`},
+		{"delivered", string(original)},
+		{"rejected", `{"content":"done<&>","success":true,"state":{"parts":[{"b":3,"a":1}]}}`},
+		{"rejected", `{"content":"changed","success":true}`},
+	} {
+		completion.Result = json.RawMessage(check.raw)
 		if err := send(resumed.ctx, current, completion); err != nil {
 			t.Fatal(err)
 		}
-		if ack := resumed.read(t, current, "tool_call_completion_ack"); ack["status"] != want {
+		if ack := resumed.read(t, current, "tool_call_completion_ack"); ack["status"] != check.want {
 			t.Fatal(ack)
 		}
 	}
 	if callbacks.Load() != 2 || resumed.Stats().Receipts != 1 {
 		t.Fatal("receipt ACK not bound to host persistence")
 	}
-	if res, err := resumed.Probe(resumed.ctx, r); err != nil || res.Status != "completed" {
+	stored, _ := json.Marshal(original)
+	if res, err := resumed.Probe(resumed.ctx, r); err != nil || res.Status != "completed" || string(res.Result) != string(stored) {
 		t.Fatal(res, err)
 	}
 	if err := resumed.prune(time.Now().Add(25 * time.Hour)); err != nil {
