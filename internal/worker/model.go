@@ -365,6 +365,20 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	return out
 }
 
+// The adapter emits a definitive refusal in a single terminal frame. A
+// reference to an earlier frame or a response with dispatch metadata cannot
+// prove that a request never left the host. A provider's actual rejection
+// can, however, carry its request ID and dispatch time.
+func boundRejection(req *v1.StreamModelRequest, f *v1.StreamModelResponse) bool {
+	e := f.Evidence
+	if e == nil || req.PlanDigest == "" || e.Digest != req.PlanDigest || e.ErrorClass == "" ||
+		f.Seq != 1 || !f.Complete || f.FinishReason != "" && f.FinishReason != "error" ||
+		f.Usage != nil || f.TextDelta != "" || f.ReasoningDelta != "" {
+		return false
+	}
+	return e.Disposition == "rejected" || (e.Disposition == "not_sent" && e.DispatchedAtMs == 0 && e.UpstreamId == "")
+}
+
 func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest, run *v1.RunRecord) *v1.RequestEvidence {
 	ctx, cancel := context.WithCancel(parent)
 	if limit := req.Plan.Budget.DeadlineMs; limit > 0 {
@@ -377,7 +391,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	var draft draftProgress
 	var tokens compiler.TextCounter
 	var seq, chunk uint64
-	var evidence *v1.RequestEvidence
+	var evidence, rejection *v1.RequestEvidence
 	timer := time.NewTimer(t.nextRenewal())
 	defer timer.Stop()
 	last := time.Time{}
@@ -426,6 +440,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			timer.Reset(t.nextRenewal())
 		case frame, ok := <-frames:
 			if !ok {
+				if rejection != nil {
+					if run.Usage != nil {
+						return nil
+					}
+					// The stream ended cleanly without contradicting the refusal.
+					run.ErrorClass = "provider_error"
+					return rejection
+				}
 				if miss {
 					if ctx.Err() != nil || authorized != t.input.Plan {
 						return nil
@@ -454,16 +476,23 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
-			if miss || f.Evidence.GetErrorClass() == "cache_miss" {
-				if miss || !cacheMissProof(candidate, f) {
-					run.ErrorClass = "cache_miss_conflict"
-					if f.Usage != nil && proto.Size(f) <= maxOutputBytes && (f.Evidence == nil || f.Evidence.Digest == req.PlanDigest) {
-						run.Usage = loop.MergeUsage(run.Usage, f.Usage)
-					}
-					return nil
+			if rejection != nil || miss || f.Evidence.GetErrorClass() == "cache_miss" {
+				if rejection == nil && !miss && cacheMissProof(candidate, f) {
+					miss = true
+					continue
 				}
-				miss = true
-				continue
+				if rejection == nil {
+					run.ErrorClass = "cache_miss_conflict"
+				}
+				// Even a zero report after a rejection invalidates the retry.
+				// Merge subsequent usage-only updates for this same attempt.
+				if f.Usage != nil && proto.Size(f) <= maxOutputBytes && (f.Evidence == nil || f.Evidence.Digest == req.PlanDigest) {
+					run.Usage = loop.MergeUsage(run.Usage, f.Usage)
+					if rejection != nil && proto.Equal(f, &v1.StreamModelResponse{AttemptId: req.AttemptId, Seq: seq, Usage: f.Usage}) {
+						continue
+					}
+				}
+				return nil
 			}
 			if f.Evidence != nil {
 				if f.Evidence.Digest != "" && f.Evidence.Digest != req.PlanDigest {
@@ -508,11 +537,18 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				}
 			}
 			if f.ErrorMessage != "" {
+				run.ErrorClass, run.FinishReason = "provider_stream_unconfirmed", "error"
 				if len(f.ToolCalls) > 0 || f.ReasoningSignature != "" {
-					run.ErrorClass = "provider_stream_unconfirmed"
-					return evidence
+					return nil
 				}
-				run.ErrorClass, run.FinishReason = "provider_error", "error"
+				if evidence.GetDisposition() == "rejected" || evidence.GetDisposition() == "not_sent" {
+					if !boundRejection(req, f) {
+						return nil
+					}
+					rejection, evidence = f.Evidence, nil
+					continue
+				}
+				run.ErrorClass = "provider_error"
 				return evidence
 			}
 			if f.Complete {
