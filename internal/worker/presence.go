@@ -54,7 +54,7 @@ func (s *Service) ListDevices(parent context.Context, req *connect.Request[v1.Li
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("device route changed"))
 		}
 		if info.Online {
-			response.Msg.Items = append(response.Msg.Items, &v1.DevicePresence{DeviceId: info.DeviceID, CapabilitiesJson: string(device.PublicCapabilities(info.Capabilities)), Platform: device.PublicPlatform(info.Platform), SessionEpoch: info.SessionEpoch, Authority: info.Authority, RouteVersion: info.RouteVersion})
+			response.Msg.Items = append(response.Msg.Items, &v1.DevicePresence{DeviceId: info.DeviceID, CapabilitiesJson: string(device.PublicCapabilities(info.Capabilities, info.Channel)), Platform: device.PublicPlatform(info.Platform), SessionEpoch: info.SessionEpoch, Authority: info.Authority, RouteVersion: info.RouteVersion})
 		}
 	}
 	return response, nil

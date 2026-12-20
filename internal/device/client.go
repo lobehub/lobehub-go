@@ -36,6 +36,7 @@ type Info struct {
 	Online           bool            `json:"online"`
 	SessionEpoch     uint64          `json:"sessionEpoch"`
 	Platform         string          `json:"platform,omitempty"`
+	Channel          string          `json:"channel,omitempty"`
 	ConnectedAt      int64           `json:"connectedAt"`
 	CapabilitiesHash string          `json:"capabilitiesHash"`
 	Capabilities     json.RawMessage `json:"capabilities,omitempty"`

@@ -52,7 +52,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		_ = send(h.ctx, ws, map[string]string{"type": "auth_failed", "reason": "invalid device ticket"})
 		return
 	}
-	s, err := h.register(t, ws, q.Get("platform"), msg.Capabilities)
+	s, err := h.register(t, ws, q.Get("platform"), msg.Capabilities, q.Get("channel"))
 	if err != nil {
 		return
 	}
@@ -79,6 +79,8 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 			}
 		case "tool_call_response":
 			h.receive(s, m)
+		case "rpc_response":
+			s.pty.receive(m)
 		case "tool_call_completion":
 			status := h.complete(s, m)
 			if send(s.ctx, ws, map[string]any{"type": "tool_call_completion_ack", "operationId": m.OperationID, "toolCallId": m.ToolCallID, "status": status}) != nil {

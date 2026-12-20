@@ -238,9 +238,16 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 	ctx, stop := context.WithTimeout(r.Context(), routeTimeout)
 	defer stop()
 	switch {
-	case r.URL.Path == "/api/exec/open":
-		claims, ok := h.terminalClaims(ctx, bearer(r))
-		if !ok || claims.Access != "write" {
+	case r.URL.Path == "/api/exec/open" || r.URL.Path == ptyPath:
+		var claims claims
+		var ok bool
+		if r.URL.Path == ptyPath {
+			claims, ok = h.ptyClaims(bearer(r))
+		} else {
+			claims, ok = h.terminalClaims(ctx, bearer(r))
+			ok = ok && claims.Access == "write"
+		}
+		if !ok {
 			http.Error(w, "denied", 401)
 			return true
 		}

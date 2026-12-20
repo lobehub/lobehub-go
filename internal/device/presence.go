@@ -71,7 +71,8 @@ func lookupMany(parent context.Context, r Request, call func(context.Context, pa
 			}
 			info := detail.Info
 			info.Platform = PublicPlatform(info.Platform)
-			info.Capabilities = PublicCapabilities(info.Capabilities)
+			info.Channel = ptyChannel(info.Channel)
+			info.Capabilities = PublicCapabilities(info.Capabilities, info.Channel)
 			info.CapabilitiesHash = ""
 			items[i] = info
 		})
@@ -91,16 +92,32 @@ func PublicPlatform(platform string) string {
 	return ""
 }
 
-func PublicCapabilities(raw json.RawMessage) json.RawMessage {
+func ptyChannel(channel string) string {
+	switch channel {
+	case "cli", "cli-dev", "desktop", "desktop-dev":
+		return channel
+	}
+	return ""
+}
+
+func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage {
 	var caps struct {
-		MCP       bool `json:"loopMcpV1,omitempty"`
+		Directory bool   `json:"loopDirectoryV1,omitempty"`
+		MCP       bool   `json:"loopMcpV1,omitempty"`
+		PTY       string `json:"loopPtyV1,omitempty"`
 		Streaming *struct {
 			Desktop   bool `json:"desktop"`
 			Simulator bool `json:"simulator"`
 		} `json:"streaming,omitempty"`
 	}
-	if len(raw) > 32<<10 || json.Unmarshal(raw, &caps) != nil {
+	if len(raw) > 32<<10 || len(raw) > 0 && json.Unmarshal(raw, &caps) != nil {
 		return json.RawMessage("{}")
+	}
+	// The gateway connection chooses the PTY host. Ignore any attempt to
+	// self-advertise this server capability in an arbitrary device payload.
+	caps.PTY = ""
+	if len(channel) == 1 {
+		caps.PTY = ptyChannel(channel[0])
 	}
 	out, _ := json.Marshal(caps)
 	return out

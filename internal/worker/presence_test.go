@@ -50,7 +50,7 @@ func TestListDevicesOnlyChecksBoundTargets(t *testing.T) {
 		for _, id := range body.Request.CandidateIDs {
 			target := body.Request.Target
 			target.DeviceID = id
-			i := device.Info{Target: target, Online: id != "offline", Authority: "edge", RouteVersion: 4, SessionEpoch: 47, Platform: "linux", Capabilities: json.RawMessage(`{"loopMcpV1":true,"token":"omitted","paths":["omitted"]}`)}
+			i := device.Info{Target: target, Online: id != "offline", Authority: "edge", RouteVersion: 4, SessionEpoch: 47, Platform: "linux", Channel: "cli", Capabilities: json.RawMessage(`{"loopMcpV1":true,"loopPtyV1":"desktop","token":"omitted","paths":["omitted"]}`)}
 			switch id {
 			case "wrong":
 				i.UserID = "other"
@@ -99,7 +99,7 @@ func TestListDevicesOnlyChecksBoundTargets(t *testing.T) {
 		t.Fatal("expected one route query and one WS for the complete page")
 	}
 	i := res.Items[0]
-	if i.DeviceId != "active" || i.CapabilitiesJson != `{"loopMcpV1":true}` || i.SessionEpoch != 47 || i.Platform != "linux" || i.Authority != "edge" || i.RouteVersion != 4 {
+	if i.DeviceId != "active" || i.CapabilitiesJson != `{"loopMcpV1":true,"loopPtyV1":"cli"}` || i.SessionEpoch != 47 || i.Platform != "linux" || i.Authority != "edge" || i.RouteVersion != 4 {
 		t.Fatal(i)
 	}
 	for _, id := range []string{"wrong", "stale", "empty"} {

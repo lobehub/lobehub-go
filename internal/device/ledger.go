@@ -25,6 +25,8 @@ func (h *Hub) ledger(msg peerRequest) (peerReply, error) {
 	var out peerReply
 	req := msg.Packet.Request
 	switch msg.Method {
+	case "pty":
+		return out, h.reservePTY(req)
 	case "epoch":
 		// A reconnect wave shares group commits. No epoch leaves this
 		// method until the corresponding transaction is durable.

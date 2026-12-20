@@ -47,7 +47,7 @@ func open(path string) (*bolt.DB, error) {
 	}
 	db.MaxBatchDelay = time.Millisecond
 	if err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled, lateReceipts} {
+		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled, lateReceipts, ptyNonces} {
 			if _, e := tx.CreateBucketIfNotExists(name); e != nil {
 				return e
 			}

@@ -67,6 +67,7 @@ type pendingDispatch struct {
 
 type session struct {
 	Info
+	pty       ptySessions
 	id        string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -85,6 +86,8 @@ type claims struct {
 	TerminalID          string `json:"terminalId"`
 	Access              string `json:"access"`
 	DeviceGrantRevision string `json:"deviceGrantRevision,omitempty"`
+	DeviceOwnerID       string `json:"deviceOwnerId,omitempty"`
+	BodyDigest          string `json:"bodyDigest,omitempty"`
 	deviceOwner         string
 }
 
@@ -103,7 +106,10 @@ func (h *Hub) verify(token, aud string) (claims, bool) {
 	}
 	_, err := jwt.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) { return []byte(h.cfg.JWTSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(issuer), jwt.WithAudience(aud), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-	if c.DeviceGrantRevision != "" && (aud != terminalAudience || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 || h.cfg.GrantToken == "") {
+	if aud != ptyAudience && (c.DeviceOwnerID != "" || c.BodyDigest != "") {
+		return c, false
+	}
+	if c.DeviceGrantRevision != "" && ((aud != terminalAudience && aud != ptyAudience) || c.WorkspaceID == "" || len(c.DeviceGrantRevision) != 64 || h.cfg.GrantToken == "") {
 		return c, false
 	}
 	return c, err == nil && len(c.Audience) == 1 && c.IssuedAt != nil && c.ExpiresAt.After(c.IssuedAt.Time) && c.ExpiresAt.Sub(c.IssuedAt.Time) <= 5*time.Minute && c.target().valid()
@@ -158,6 +164,7 @@ func (h *Hub) Register(m *http.ServeMux) {
 		"POST /loop/v1/devices/{id}/progress":  h.nativeProgress,
 		"POST /loop/v1/devices/{id}/receipt":   h.nativeReceipt,
 		"POST /api/exec/open":                  h.openTerminal,
+		"POST " + ptyPath:                      h.terminalRPC,
 		"GET /loop/v1/terminals/{id}":          h.attachTerminal,
 	}
 	if h.replicas != nil {
@@ -227,7 +234,7 @@ func (h *Hub) Devices() []Info {
 	return all
 }
 
-func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage) (*session, error) {
+func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage, client ...string) (*session, error) {
 	if len(capabilities) > 16384 || len(platform) > 64 {
 		return nil, errors.New("oversize capabilities")
 	}
@@ -245,6 +252,14 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{Info: Info{Target: t, Online: true, RouteVersion: h.cfg.RouteVersion, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
+	if ws != nil && len(client) == 1 {
+		var advertised struct {
+			Terminal bool `json:"terminalRpc"`
+		}
+		if json.Unmarshal(capabilities, &advertised) == nil && advertised.Terminal {
+			s.Channel = ptyChannel(client[0])
+		}
+	}
 	if h.replicas != nil {
 		if err := h.replicas.take(s); err != nil {
 			cancel()
