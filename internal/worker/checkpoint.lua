@@ -18,16 +18,23 @@ if ARGV[4] == 'freeze' then
 end
 local revision = tonumber(ARGV[5])
 local previous = tonumber(redis.call('HGET', KEYS[2], 'revision') or '0')
-if previous == revision then
-  if redis.call('HGET', KEYS[2], 'head') ~= ARGV[6] then return -1 end
+if not previous or previous > revision then return -1 end
+if previous == revision and redis.call('HGET', KEYS[2], 'head') ~= ARGV[6] then return -1 end
+if ARGV[4] == 'restore' then
+  -- A healthy owner with a verified local snapshot may replace a missing
+  -- or older copy. Expiry, owner and revision checks above still apply.
+  redis.call('UNLINK', KEYS[2])
+elseif previous == revision then
   return 0
+elseif previous + 1 ~= revision or redis.call('HLEN', KEYS[2]) ~= tonumber(ARGV[8]) then
+  -- Never append a suffix to a lost or truncated prefix.
+  return -2
 end
-if previous > revision or (previous + 1 ~= revision and ARGV[4] ~= 'restore') then return -1 end
 redis.call('SET', KEYS[1], candidate, 'EX', ttl)
 -- All reads see either the previous revision or the complete new one.
 -- Only the delta and changed run(s) cross the network on normal writes.
 local businessEnd = tonumber(ARGV[7])
-for i = 8, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
+for i = 9, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
 redis.call('HSET', KEYS[2], 'revision', ARGV[5], 'head', ARGV[6])
 redis.call('EXPIRE', KEYS[2], ttl)
 -- The diagnostic fallback has its own keys, budget and acknowledgements.

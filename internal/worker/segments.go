@@ -171,16 +171,20 @@ func putSegments(tx *bolt.Tx, j *job) error {
 	return nil
 }
 
-func readPart(b *bolt.Bucket, k byte, i int, m proto.Message) error {
-	key := partID(k, i)
-	raw := b.Get(key)
+func validPart(key, raw []byte) bool {
 	if len(raw) < sha256.Size {
-		return errCorrupt
+		return false
 	}
 	h := sha256.New()
 	h.Write(key)
 	h.Write(raw[sha256.Size:])
-	if !bytes.Equal(h.Sum(nil), raw[:sha256.Size]) || proto.Unmarshal(raw[sha256.Size:], m) != nil {
+	return bytes.Equal(h.Sum(nil), raw[:sha256.Size])
+}
+
+func readPart(b *bolt.Bucket, k byte, i int, m proto.Message) error {
+	key := partID(k, i)
+	raw := b.Get(key)
+	if !validPart(key, raw) || proto.Unmarshal(raw[sha256.Size:], m) != nil {
 		return errCorrupt
 	}
 	return nil

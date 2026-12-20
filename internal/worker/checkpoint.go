@@ -105,7 +105,13 @@ func (t *turn) replicate(w *changes, repair bool) error {
 		Epoch: j.Epoch, History: j.Revision, Phase: j.Phase, TraceIncomplete: j.TraceIncomplete,
 		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Devices: w.head.Devices,
 	}
-	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0)
+	// Existing hashes contain a revision, a signed head, a cursor and one
+	// field per run. Pass the previous count before advancing the chain.
+	expected := 0
+	if head.Revision > 1 {
+		expected = len(t.roots) + 3
+	}
+	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0, expected)
 	for _, p := range w.parts {
 		switch p.key[0] {
 		case 'r':
@@ -145,15 +151,25 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if err != nil {
 		return unavailable()
 	}
+	if result == -2 && !repair {
+		if err := t.restoreMirror(w.diagnostics); err != nil {
+			return err
+		}
+		c.repaired.Add(1)
+		return nil
+	}
 	if result < 0 {
 		return staleLease()
 	}
 	return nil
 }
 
-// A restarted process can be at most one unconfirmed checkpoint ahead
-// of the mirror. Read only bounded business segments, never trace records.
-func (t *turn) repairMirror() error {
+func (t *turn) repairMirror() error { return t.restoreMirror(nil) }
+
+// Both an ambiguous ACK and a store rollback can leave the mirror behind.
+// Validate only the durable business segments. The current writer may
+// still have new step records in hand. Never read the historical trace.
+func (t *turn) restoreMirror(current []traceRecord) error {
 	j := t.j
 	if j.SharedID == "" {
 		return nil
@@ -161,17 +177,23 @@ func (t *turn) repairMirror() error {
 	if j.SharedID != t.storeID() {
 		return staleLease()
 	}
-	var w changes
+	w := changes{diagnostics: current}
 	err := t.store.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(segments).Bucket(j.key())
 		if b == nil || json.Unmarshal(b.Get(manifestKey), &w.head) != nil || w.head.Claim != j.ClaimID || w.head.Revision != j.RecordRevision || w.head.Runs != len(t.state.Runs) {
 			return errCorrupt
 		}
-		add := func(key []byte) { w.parts = append(w.parts, part{key, bytes.Clone(b.Get(key))}) }
-		for i := 0; i < w.head.Runs; i++ {
-			add(partID('r', i))
+		for i := 0; i <= w.head.Runs; i++ {
+			key := partID('r', i)
+			if i == w.head.Runs {
+				key = partID('d', 0)
+			}
+			raw := b.Get(key)
+			if !validPart(key, raw) {
+				return errCorrupt
+			}
+			w.parts = append(w.parts, part{key, bytes.Clone(raw)})
 		}
-		add(partID('d', 0))
 		return nil
 	})
 	if err != nil {
@@ -183,13 +205,7 @@ func (t *turn) repairMirror() error {
 func decodeSharedPart(blob map[string]string, kind byte, n int, out proto.Message) (part, error) {
 	k := partID(kind, n)
 	p := part{k, []byte(blob[string(k)])}
-	if len(p.value) < sha256.Size {
-		return part{}, errCorrupt
-	}
-	h := sha256.New()
-	h.Write(k)
-	h.Write(p.value[sha256.Size:])
-	if !bytes.Equal(h.Sum(nil), p.value[:sha256.Size]) || proto.Unmarshal(p.value[sha256.Size:], out) != nil {
+	if !validPart(k, p.value) || proto.Unmarshal(p.value[sha256.Size:], out) != nil {
 		return part{}, errCorrupt
 	}
 	return p, nil
@@ -233,6 +249,7 @@ func (t *turn) decodePrevious(blob map[string]string) (*checkpointHead, *v1.Reco
 	// cannot be retried, even after a Redis failover to a stale replica.
 	if h.Phase == dispatched || src.LastAttemptId != "" && src.LastAttemptId != h.Attempt {
 		d.NextIntent = "interrupted"
+		h.TraceIncomplete = true
 	}
 	return &h, d, nil
 }

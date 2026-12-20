@@ -92,6 +92,8 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	}
 	t.input = input
 	if j.Phase == dispatched {
+		// A prior complete prefix cannot cover the lost current attempt.
+		j.TraceIncomplete = true
 		t.restoreDraft(t.state, j.Epoch, j.RecordRevision, j.Attempt)
 	}
 	if j.Phase == claim {

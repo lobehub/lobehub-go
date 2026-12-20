@@ -38,6 +38,10 @@ The gateway replay store and the worker journal can be configured independently.
    the changed runs and cursor under a revision check before issuing the
    next effect. The signed head commits to the ordered run hashes, the
    inbox cursor, subject, history revision, claim and prior dispatch.
+   A live, unexpired owner can rebuild a missing, rolled-back or truncated
+   mirror from verified local segments. Check
+   `loop_worker_checkpoint_repair_total` for this slow path. If the owner
+   is already gone, an invalid checkpoint can only produce an interruption.
    Host authorization and accounting remain mandatory. Redis hints carry
    only a job key and accepted sequence. One process subscription covers
    all active turns, and a missed hint is resolved by Sync or seal conflict.
