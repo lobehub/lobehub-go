@@ -27,10 +27,6 @@ func run() error {
 	if addr == "" {
 		addr = ":8080"
 	}
-	path := os.Getenv("LOOP_JOURNAL")
-	if path == "" {
-		path = "data/dispatch.db"
-	}
 	adapter := os.Getenv("LOOP_ADAPTER_URL")
 	if adapter == "" {
 		adapter = os.Getenv("LOOP_HOST_URL")
@@ -44,9 +40,18 @@ func run() error {
 		concurrency = n
 	}
 	svc, err := worker.New(worker.Config{
+		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"),
+		TraceS3: worker.TraceS3Config{
+			Endpoint:        os.Getenv("LOOP_TRACE_S3_ENDPOINT"),
+			Region:          os.Getenv("LOOP_TRACE_S3_REGION"),
+			Bucket:          os.Getenv("LOOP_TRACE_S3_BUCKET"),
+			AccessKeyID:     os.Getenv("LOOP_TRACE_S3_ACCESS_KEY_ID"),
+			SecretAccessKey: os.Getenv("LOOP_TRACE_S3_SECRET_ACCESS_KEY"),
+			EnablePathStyle: os.Getenv("LOOP_TRACE_S3_ENABLE_PATH_STYLE"),
+		},
 		CheckpointRedisURL: os.Getenv("LOOP_CHECKPOINT_REDIS_URL"), DeploymentID: os.Getenv("LOOP_DEPLOYMENT_ID"),
 		HostURL: os.Getenv("LOOP_HOST_URL"), AdapterURL: adapter, GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"),
-		ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"), Concurrency: concurrency, Path: path,
+		ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"), Concurrency: concurrency,
 	})
 	if err != nil {
 		return err

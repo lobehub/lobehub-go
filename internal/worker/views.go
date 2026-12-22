@@ -12,7 +12,6 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"github.com/lobehub/lobehub-go/internal/control"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 	"google.golang.org/protobuf/proto"
 )
@@ -24,15 +23,11 @@ func features() []string {
 }
 
 func (s *Service) advertised(ctx context.Context) []string {
-	available := features()
-	if s.control.Available(ctx) {
-		available = append(available, control.Feature)
-	}
-	return available
+	return s.capabilities()
 }
 
 func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
-	if !s.ready.Load() {
+	if !s.ready.Load() || s.store.db.Ping(ctx).Err() != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
 	}
 	if r.Msg.Protocol != protocol || len(r.Msg.Required) > 128 {
@@ -64,22 +59,36 @@ type liveView struct {
 	data            *v1.SnapshotResponse
 }
 
-func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
+func (s *Service) GetSnapshot(ctx context.Context, r *connect.Request[v1.SnapshotRequest]) (*connect.Response[v1.SnapshotResponse], error) {
 	q := r.Msg
 	if q.OperationId == "" || q.UserId == "" || q.Scope == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("missing scope"))
 	}
-	invalid := connect.NewResponse(&v1.SnapshotResponse{OperationId: q.OperationId, Scope: q.Scope, Invalidated: true})
+	if q.WorkerId != "" && (s.store == nil || q.WorkerId != s.store.workerID) {
+		if v := s.requestPeerView(ctx, q); v != nil {
+			return connect.NewResponse(v), nil
+		}
+		return connect.NewResponse(unavailableView(q)), nil
+	}
+	return connect.NewResponse(s.localView(q, 0)), nil
+}
+
+func unavailableView(q *v1.SnapshotRequest) *v1.SnapshotResponse {
+	return &v1.SnapshotResponse{OperationId: q.OperationId, Scope: q.Scope, Invalidated: true}
+}
+
+func (s *Service) localView(q *v1.SnapshotRequest, maxBytes int) *v1.SnapshotResponse {
+	invalid := unavailableView(q)
 	raw, ok := s.views.Load(q.OperationId)
 	if !ok {
-		return invalid, nil
+		return invalid
 	}
 	v := raw.(*liveView)
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	d := v.data
 	if v.workspace != q.WorkspaceId || q.Generation != d.Generation || q.HistoryRev != d.HistoryRev || q.Epoch != d.Epoch {
-		return invalid, nil
+		return invalid
 	}
 	if v.visitor != "" || q.Scope == "workspace" {
 		// The host has already verified current membership or share access.
@@ -87,15 +96,19 @@ func (s *Service) GetSnapshot(_ context.Context, r *connect.Request[v1.SnapshotR
 		allowed := v.visitor != "" && q.Scope == "visitor" && v.visitor == q.UserId ||
 			v.visitor == "" && q.Scope == "workspace" && q.WorkspaceId != ""
 		if !allowed || q.ViewSeq > v.publicSeq {
-			return invalid, nil
+			return invalid
 		}
-		return connect.NewResponse(&v1.SnapshotResponse{OperationId: d.OperationId, Scope: q.Scope, Epoch: d.Epoch, Generation: d.Generation,
-			HistoryRev: d.HistoryRev, ViewSeq: v.publicSeq, Status: d.Status}), nil
+		return &v1.SnapshotResponse{OperationId: d.OperationId, Scope: q.Scope, Epoch: d.Epoch, Generation: d.Generation,
+			HistoryRev: d.HistoryRev, ViewSeq: v.publicSeq, Status: d.Status}
 	}
 	if v.user != q.UserId || d.Scope != q.Scope || q.ViewSeq > d.ViewSeq {
-		return invalid, nil
+		return invalid
 	}
-	return connect.NewResponse(proto.CloneOf(d)), nil
+	// Avoid allocating an oversized copy on behalf of a peer.
+	if maxBytes > 0 && proto.Size(d) > maxBytes {
+		return invalid
+	}
+	return proto.CloneOf(d)
 }
 
 func (s *Service) newView(j *job) *liveView {
@@ -115,7 +128,7 @@ func (v *liveView) text(attempt, text string) {
 	v.data.Text = text
 }
 
-func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) {
+func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) error {
 	scope := ""
 	if j.Scope == "visitor" {
 		scope = "visitor"
@@ -137,22 +150,24 @@ func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kin
 			j.PublicSeq++
 			v.publicSeq = j.PublicSeq
 			v.mu.Unlock()
-			emitScope(ctx, pub, j, scope, j.PublicSeq, kind, j.Turn, j.PublicSeq, restricted)
+			if err := emitScope(ctx, pub, j, scope, j.PublicSeq, kind, j.Turn, j.PublicSeq, restricted); err != nil {
+				return err
+			}
 		}
 	}
 	if scope == "visitor" {
-		return
+		return nil
 	}
 	v.mu.Lock()
 	j.ViewSeq++
 	v.data.ViewSeq = j.ViewSeq
 	v.mu.Unlock()
-	emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
+	return emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
 }
 
-func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) {
+func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) error {
 	if pub == nil {
-		return
+		return nil
 	}
 	key := fmt.Sprintf("v-%s-%s-%d-%d", scope, j.ClaimID, j.Epoch, seq)
 	body := map[string]any{"scope": scope, "turn": j.Turn, "generation": j.Generation, "epoch": j.Epoch, "viewSeq": seq, "eventId": key, "baseRev": j.Revision, "entity": entity, "entityVersion": version, "kind": kind, "payload": payload}
@@ -160,7 +175,7 @@ func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string
 	if j.Phase == notifying {
 		at = j.EventTime
 	}
-	_ = pub.Publish(ctx, key, event(j, "loop_view", body, at))
+	return pub.Publish(ctx, key, event(j, "loop_view", body, at))
 }
 
 func (v *liveView) status(ctx context.Context, pub *gateway.Publisher, j *job, status string) {

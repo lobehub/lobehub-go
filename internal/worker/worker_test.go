@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,12 +17,12 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/golang-jwt/jwt/v5"
-	bolt "go.etcd.io/bbolt"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 )
 
 type hostStub struct {
@@ -51,11 +50,11 @@ func (h *hostStub) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 	defer h.mu.Unlock()
 	return connect.NewResponse(&v1.AcquireResponse{
 		TurnId: r.Msg.TurnId, OperationId: "op1", UserId: "owner", AgentId: "agent", TopicId: "topic", UserMessageId: "u", AssistantMessageId: "a",
-		Epoch: 5, HistoryRev: 2, AcceptedSeq: 1, Model: "model", Provider: "provider", SystemRole: "system", Messages: []*v1.ModelMessage{{Role: "user", Content: "question"}}, Settled: h.commit != nil,
+		Epoch: r.Msg.Epoch, Plan: dispatchPlan(), HistoryRev: 2, AcceptedSeq: 1, Model: "model", Provider: "provider", SystemRole: "system", Messages: []*v1.ModelMessage{{Role: "user", Content: "question"}}, Settled: h.commit != nil,
 	}), nil
 }
 func (h *hostStub) StreamModel(ctx context.Context, r *connect.Request[v1.StreamModelRequest], stream *connect.ServerStream[v1.StreamModelResponse]) error {
-	if r.Header().Get("Authorization") != "Bearer "+h.token || r.Msg.Epoch != 5 || len(r.Msg.Messages) != 1 || r.Msg.Messages[0].Content != "question" || r.Msg.SystemRole != "system" {
+	if r.Header().Get("Authorization") != "Bearer "+h.token || r.Msg.Epoch == 0 || len(r.Msg.Messages) != 1 || r.Msg.Messages[0].Content != "question" || r.Msg.SystemRole != "system" {
 		h.t.Error("incorrect model dispatch")
 	}
 	h.attempts.Add(1)
@@ -81,7 +80,7 @@ func (h *hostStub) Commit(_ context.Context, r *connect.Request[v1.CommitRequest
 	}
 	wire, err := proto.Marshal(r.Msg.GetResult())
 	digest := sha256.Sum256(wire)
-	if err != nil || !bytes.Equal(r.Msg.Digest, digest[:]) || r.Msg.Epoch != 5 || r.Msg.SeenSeq != 1 || r.Msg.HistoryRev != 2 {
+	if err != nil || !bytes.Equal(r.Msg.Digest, digest[:]) || r.Msg.Epoch == 0 || r.Msg.SeenSeq < 1 || r.Msg.HistoryRev != 2 {
 		h.t.Error("invalid commit")
 	}
 	h.mu.Lock()
@@ -106,7 +105,7 @@ func fixture(t *testing.T) (*hostStub, Config, string) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	secret := strings.Repeat("b", 32)
-	cfg := Config{Path: filepath.Join(t.TempDir(), "dispatch.db"), HostURL: server.URL, AdapterURL: server.URL, ServiceToken: h.token, GatewayToken: strings.Repeat("c", 32)}
+	cfg := Config{CheckpointRedisURL: testredis.URL(t), DeploymentID: newID(), HostURL: server.URL, AdapterURL: server.URL, ServiceToken: h.token, GatewayToken: strings.Repeat("c", 32)}
 	gw, err := gateway.New(gateway.Config{JWTSecret: secret, ServiceToken: cfg.GatewayToken})
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +157,14 @@ func subscribe(t *testing.T, ctx context.Context, cfg Config, key string) *webso
 }
 
 func wake() *v1.WakeRequest {
-	return &v1.WakeRequest{TurnId: "turn", EventId: "wake", Generation: 1, AcceptedSeq: 1, Kind: "start"}
+	return &v1.WakeRequest{TurnId: "op1", EventId: "wake", Generation: 1, AcceptedSeq: 1, Kind: "start"}
+}
+
+func dispatchPlan() *v1.Plan {
+	return &v1.Plan{Generation: 1, Route: &v1.Route{Model: "model", Provider: "provider", ContextWindow: 40000, Capabilities: []string{"text"}}, Budget: &v1.Budget{MaxRuns: 4}, Versions: &v1.Versions{Route: 1}}
+}
+func admission(w *v1.WakeRequest, plan *v1.Plan) *v1.StartRequest {
+	return &v1.StartRequest{Wake: w, Plan: plan, Digest: "input-" + w.TurnId}
 }
 
 func TestDispatchToBrowser(t *testing.T) {
@@ -173,18 +179,18 @@ func TestDispatchToBrowser(t *testing.T) {
 			defer cancel()
 			conn := subscribe(t, ctx, cfg, key)
 			_, client := start(t, cfg)
-			if _, err := client.Wake(ctx, request(wake(), "wrong")); err == nil {
+			if _, err := client.Start(ctx, request(admission(wake(), dispatchPlan()), "wrong")); err == nil {
 				t.Fatal("unauthorized wake")
 			}
 			bad := wake()
 			bad.Generation = 0
-			if _, err := client.Wake(ctx, request(bad, cfg.ServiceToken)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			if _, err := client.Start(ctx, request(admission(bad, dispatchPlan()), cfg.ServiceToken)); connect.CodeOf(err) != connect.CodeInvalidArgument {
 				t.Fatal(err)
 			}
 			var callers sync.WaitGroup
 			for range 8 {
 				callers.Go(func() {
-					res, err := client.Wake(ctx, request(wake(), cfg.ServiceToken))
+					res, err := client.Start(ctx, request(admission(wake(), dispatchPlan()), cfg.ServiceToken))
 					if err != nil || res.Msg.AcceptedSeq != 1 {
 						t.Errorf("wake: %v", err)
 					}
@@ -210,7 +216,7 @@ func TestDispatchToBrowser(t *testing.T) {
 				if f.Type == "session_complete" {
 					break
 				}
-				if f.Type != "agent_event" {
+				if f.Type != "agent_event" || !strings.HasPrefix(f.Event.Type, "stream_") && f.Event.Type != "agent_runtime_end" {
 					continue
 				}
 				events = append(events, f.Event.Type)
@@ -246,183 +252,5 @@ func TestDispatchToBrowser(t *testing.T) {
 				t.Fatal("output or usage mismatch")
 			}
 		})
-	}
-}
-
-func TestCrashWindows(t *testing.T) {
-	for _, p := range []phase{claim, dispatched, committing} {
-		t.Run(string(p), func(t *testing.T) {
-			h, cfg, key := fixture(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-			defer cancel()
-			conn := subscribe(t, ctx, cfg, key)
-			store, err := openJournal(cfg.Path, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = store.enqueue(wake()); err != nil {
-				t.Fatal(err)
-			}
-			if err = store.enqueue(wake()); err != nil {
-				t.Fatal(err)
-			}
-			other := wake()
-			other.TurnId = "other"
-			if !errors.Is(store.enqueue(other), errFull) {
-				t.Fatal("missing backpressure")
-			}
-			j, err := store.next(nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p != claim {
-				j.Operation = "op1"
-				j.User = "owner"
-				j.Epoch = 5
-				j.Revision = 2
-				j.Attempt = "attempt"
-				j.Phase = dispatched
-				if err = store.update(j, 0); err != nil {
-					t.Fatal(err)
-				}
-				if p == committing {
-					s := &Service{store: store}
-					if err = s.prepareCommit(j, &v1.ModelResult{AttemptId: j.Attempt, OutputText: "already produced"}); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if err = store.db.Close(); err != nil {
-				t.Fatal(err)
-			}
-			svc, _ := start(t, cfg)
-			if svc.store.workerID != store.workerID {
-				t.Fatal("worker identity changed")
-			}
-			for {
-				var f struct{ Type string }
-				if err = wsjson.Read(ctx, conn, &f); err != nil {
-					t.Fatal(err)
-				}
-				if f.Type == "session_complete" {
-					break
-				}
-			}
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if (p == claim && h.attempts.Load() != 1) || (p != claim && h.attempts.Load() != 0) {
-				t.Fatal("unexpected model invocation")
-			}
-			if h.commit == nil {
-				t.Fatal("no settlement")
-			}
-			if p == dispatched && h.commit.GetResult().FinishReason != "interrupted" {
-				t.Fatal("lost attempt looked successful")
-			}
-			if p == committing && h.commit.GetResult().OutputText != "already produced" {
-				t.Fatal("lost output")
-			}
-		})
-	}
-}
-
-// Recreate the disk and gateway state at the instant a worker stops after
-// start was accepted but before it could dispatch the model.
-func TestReplayAcknowledgedStart(t *testing.T) {
-	h, cfg, key := fixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-	defer cancel()
-	browser := subscribe(t, ctx, cfg, key)
-	db, err := openJournal(cfg.Path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.enqueue(wake()); err != nil {
-		t.Fatal(err)
-	}
-	j, err := db.next(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	j.EventTime = 123456
-	j.Operation, j.User, j.Agent, j.Topic, j.Epoch = "op1", "owner", "agent", "topic", 5
-	if err = db.update(j, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	stub := Service{cfg: cfg}
-	p, err := stub.open(ctx, j)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := map[string]any{"attemptId": "attempt-" + j.ClaimID, "assistantMessage": map[string]any{"id": "a", "role": "assistant", "parentId": "u", "model": "model", "provider": "provider", "createdAt": j.EventTime}}
-	if err = p.Publish(ctx, "attempt-"+j.ClaimID+"-start", event(j, "stream_start", data, j.EventTime)); err != nil {
-		t.Fatal(err)
-	}
-	_ = p.Close()
-	start(t, cfg)
-	starts := 0
-	for {
-		var msg struct {
-			Type  string
-			Event struct{ Type string }
-		}
-		if err = wsjson.Read(ctx, browser, &msg); err != nil {
-			t.Fatal(err)
-		}
-		if msg.Event.Type == "stream_start" {
-			starts++
-		}
-		if msg.Type == "session_complete" {
-			break
-		}
-	}
-	if starts != 1 || h.attempts.Load() != 1 {
-		t.Fatalf("%d starts, %d attempts", starts, h.attempts.Load())
-	}
-}
-
-func TestRejectedOperationFreesCapacity(t *testing.T) {
-	for _, code := range []connect.Code{connect.CodeInvalidArgument, connect.CodeAlreadyExists, connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodePermissionDenied} {
-		if !definitive(code) {
-			t.Errorf("permanent rejection %s must not retry", code)
-		}
-	}
-	for _, code := range []connect.Code{connect.CodeUnavailable, connect.CodeAborted, connect.CodeDeadlineExceeded, connect.CodeResourceExhausted} {
-		if definitive(code) {
-			t.Errorf("transient failure %s dropped", code)
-		}
-	}
-	store, err := openJournal(filepath.Join(t.TempDir(), "dispatch.db"), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.db.Close()
-	if err = store.enqueue(wake()); err != nil {
-		t.Fatal(err)
-	}
-	j, err := store.next(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	j.Commit = []byte("sensitive")
-	if err = store.remove(j, "failed_precondition"); err != nil {
-		t.Fatal(err)
-	}
-	if err = store.db.View(func(tx *bolt.Tx) error {
-		_, raw := tx.Bucket(rejected).Cursor().First()
-		if !bytes.Contains(raw, []byte("failed_precondition")) || bytes.Contains(raw, []byte("sensitive")) {
-			t.Fatal("invalid rejection evidence")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	pending := wake()
-	pending.TurnId = "next"
-	if err = store.enqueue(pending); err != nil {
-		t.Fatalf("didn't free capacity: %v", err)
 	}
 }

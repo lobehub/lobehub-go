@@ -163,12 +163,15 @@ type Action struct {
 	// failed, unknown or limited. Limited means the host rejected this
 	// proposal at registration against the per-operation call cap. Only
 	// a successful claim allows execution.
-	Status        string   `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	Receipt       *Receipt `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
-	Executor      string   `protobuf:"bytes,5,opt,name=executor,proto3" json:"executor,omitempty"`
-	WaitInTurn    bool     `protobuf:"varint,6,opt,name=wait_in_turn,json=waitInTurn,proto3" json:"wait_in_turn,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Status     string   `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	Receipt    *Receipt `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	Executor   string   `protobuf:"bytes,5,opt,name=executor,proto3" json:"executor,omitempty"`
+	WaitInTurn bool     `protobuf:"varint,6,opt,name=wait_in_turn,json=waitInTurn,proto3" json:"wait_in_turn,omitempty"`
+	// Model-facing content when policy or the reviewer blocked execution.
+	// This is not an executor receipt.
+	DecisionContent string `protobuf:"bytes,7,opt,name=decision_content,json=decisionContent,proto3" json:"decision_content,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Action) Reset() {
@@ -241,6 +244,13 @@ func (x *Action) GetWaitInTurn() bool {
 		return x.WaitInTurn
 	}
 	return false
+}
+
+func (x *Action) GetDecisionContent() string {
+	if x != nil {
+		return x.DecisionContent
+	}
+	return ""
 }
 
 type RegisterRequest struct {
@@ -373,6 +383,7 @@ type ClaimRequest struct {
 	Executor      string                 `protobuf:"bytes,6,opt,name=executor,proto3" json:"executor,omitempty"`
 	ArgsDigest    []byte                 `protobuf:"bytes,7,opt,name=args_digest,json=argsDigest,proto3" json:"args_digest,omitempty"`
 	Target        string                 `protobuf:"bytes,8,opt,name=target,proto3" json:"target,omitempty"`
+	DispatchId    string                 `protobuf:"bytes,9,opt,name=dispatch_id,json=dispatchId,proto3" json:"dispatch_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -459,6 +470,13 @@ func (x *ClaimRequest) GetArgsDigest() []byte {
 func (x *ClaimRequest) GetTarget() string {
 	if x != nil {
 		return x.Target
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetDispatchId() string {
+	if x != nil {
+		return x.DispatchId
 	}
 	return ""
 }
@@ -912,20 +930,16 @@ func (x *InvokeToolRequest) GetDeadlineMs() int64 {
 }
 
 type InvokeToolResponse struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Seq        uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	DispatchId string                 `protobuf:"bytes,2,opt,name=dispatch_id,json=dispatchId,proto3" json:"dispatch_id,omitempty"`
-	Progress   string                 `protobuf:"bytes,3,opt,name=progress,proto3" json:"progress,omitempty"`
-	Receipt    *Receipt               `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
-	Accepted   bool                   `protobuf:"varint,5,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	Complete   bool                   `protobuf:"varint,6,opt,name=complete,proto3" json:"complete,omitempty"`
-	ErrorClass string                 `protobuf:"bytes,7,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
-	// The adapter committed this exact receipt in the authoritative action
-	// store before replying. The worker still verifies it at Sync. If false
-	// or absent the worker must submit RecordReceipt as before.
-	ReceiptPersisted bool `protobuf:"varint,8,opt,name=receipt_persisted,json=receiptPersisted,proto3" json:"receipt_persisted,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	DispatchId    string                 `protobuf:"bytes,2,opt,name=dispatch_id,json=dispatchId,proto3" json:"dispatch_id,omitempty"`
+	Progress      string                 `protobuf:"bytes,3,opt,name=progress,proto3" json:"progress,omitempty"`
+	Receipt       *Receipt               `protobuf:"bytes,4,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	Accepted      bool                   `protobuf:"varint,5,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	Complete      bool                   `protobuf:"varint,6,opt,name=complete,proto3" json:"complete,omitempty"`
+	ErrorClass    string                 `protobuf:"bytes,7,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InvokeToolResponse) Reset() {
@@ -1007,13 +1021,6 @@ func (x *InvokeToolResponse) GetErrorClass() string {
 	return ""
 }
 
-func (x *InvokeToolResponse) GetReceiptPersisted() bool {
-	if x != nil {
-		return x.ReceiptPersisted
-	}
-	return false
-}
-
 var File_lobehub_loop_v1_action_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_action_proto_rawDesc = "" +
@@ -1038,7 +1045,7 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	" \x01(\rR\viterationNo\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\v \x01(\tR\tattemptId\x12&\n" +
-	"\x0fdevice_owner_id\x18\f \x01(\tR\rdeviceOwnerId\"\xe3\x01\n" +
+	"\x0fdevice_owner_id\x18\f \x01(\tR\rdeviceOwnerId\"\x8e\x02\n" +
 	"\x06Action\x125\n" +
 	"\bproposal\x18\x01 \x01(\v2\x19.lobehub.loop.v1.ProposalR\bproposal\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x16\n" +
@@ -1046,7 +1053,8 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\areceipt\x18\x04 \x01(\v2\x18.lobehub.loop.v1.ReceiptR\areceipt\x12\x1a\n" +
 	"\bexecutor\x18\x05 \x01(\tR\bexecutor\x12 \n" +
 	"\fwait_in_turn\x18\x06 \x01(\bR\n" +
-	"waitInTurn\"\xd9\x01\n" +
+	"waitInTurn\x12)\n" +
+	"\x10decision_content\x18\a \x01(\tR\x0fdecisionContent\"\xd9\x01\n" +
 	"\x0fRegisterRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12'\n" +
@@ -1054,7 +1062,7 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\tproposals\x18\x04 \x03(\v2\x19.lobehub.loop.v1.ProposalR\tproposals\x125\n" +
 	"\bversions\x18\x05 \x01(\v2\x19.lobehub.loop.v1.VersionsR\bversions\"E\n" +
 	"\x10RegisterResponse\x121\n" +
-	"\aactions\x18\x01 \x03(\v2\x17.lobehub.loop.v1.ActionR\aactions\"\xe4\x01\n" +
+	"\aactions\x18\x01 \x03(\v2\x17.lobehub.loop.v1.ActionR\aactions\"\x85\x02\n" +
 	"\fClaimRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1b\n" +
@@ -1064,7 +1072,9 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\bexecutor\x18\x06 \x01(\tR\bexecutor\x12\x1f\n" +
 	"\vargs_digest\x18\a \x01(\fR\n" +
 	"argsDigest\x12\x16\n" +
-	"\x06target\x18\b \x01(\tR\x06target\"\x9d\x02\n" +
+	"\x06target\x18\b \x01(\tR\x06target\x12\x1f\n" +
+	"\vdispatch_id\x18\t \x01(\tR\n" +
+	"dispatchId\"\x9d\x02\n" +
 	"\rClaimResponse\x12/\n" +
 	"\x06action\x18\x01 \x01(\v2\x17.lobehub.loop.v1.ActionR\x06action\x12\x1f\n" +
 	"\vdispatch_id\x18\x02 \x01(\tR\n" +
@@ -1110,7 +1120,7 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\x12definition_version\x18\a \x01(\x04R\x11definitionVersion\x12\x16\n" +
 	"\x06target\x18\b \x01(\tR\x06target\x12\x1f\n" +
 	"\vdeadline_ms\x18\t \x01(\x03R\n" +
-	"deadlineMs\"\x9d\x02\n" +
+	"deadlineMs\"\xf6\x01\n" +
 	"\x12InvokeToolResponse\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1f\n" +
 	"\vdispatch_id\x18\x02 \x01(\tR\n" +
@@ -1120,10 +1130,9 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\baccepted\x18\x05 \x01(\bR\baccepted\x12\x1a\n" +
 	"\bcomplete\x18\x06 \x01(\bR\bcomplete\x12\x1f\n" +
 	"\verror_class\x18\a \x01(\tR\n" +
-	"errorClass\x12+\n" +
-	"\x11receipt_persisted\x18\b \x01(\bR\x10receiptPersisted2\x88\x02\n" +
-	"\rActionService\x12O\n" +
-	"\bRegister\x12 .lobehub.loop.v1.RegisterRequest\x1a!.lobehub.loop.v1.RegisterResponse\x12F\n" +
+	"errorClassJ\x04\b\b\x10\t2\x8f\x02\n" +
+	"\rActionService\x12V\n" +
+	"\x0fRequestApproval\x12 .lobehub.loop.v1.RegisterRequest\x1a!.lobehub.loop.v1.RegisterResponse\x12F\n" +
 	"\x05Claim\x12\x1d.lobehub.loop.v1.ClaimRequest\x1a\x1e.lobehub.loop.v1.ClaimResponse\x12^\n" +
 	"\rRecordReceipt\x12%.lobehub.loop.v1.RecordReceiptRequest\x1a&.lobehub.loop.v1.RecordReceiptResponseB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
@@ -1166,10 +1175,10 @@ var file_lobehub_loop_v1_action_proto_depIdxs = []int32{
 	6,  // 7: lobehub.loop.v1.RecordReceiptRequest.receipt:type_name -> lobehub.loop.v1.Receipt
 	11, // 8: lobehub.loop.v1.InvokeToolRequest.call:type_name -> lobehub.loop.v1.ToolCall
 	6,  // 9: lobehub.loop.v1.InvokeToolResponse.receipt:type_name -> lobehub.loop.v1.Receipt
-	2,  // 10: lobehub.loop.v1.ActionService.Register:input_type -> lobehub.loop.v1.RegisterRequest
+	2,  // 10: lobehub.loop.v1.ActionService.RequestApproval:input_type -> lobehub.loop.v1.RegisterRequest
 	4,  // 11: lobehub.loop.v1.ActionService.Claim:input_type -> lobehub.loop.v1.ClaimRequest
 	7,  // 12: lobehub.loop.v1.ActionService.RecordReceipt:input_type -> lobehub.loop.v1.RecordReceiptRequest
-	3,  // 13: lobehub.loop.v1.ActionService.Register:output_type -> lobehub.loop.v1.RegisterResponse
+	3,  // 13: lobehub.loop.v1.ActionService.RequestApproval:output_type -> lobehub.loop.v1.RegisterResponse
 	5,  // 14: lobehub.loop.v1.ActionService.Claim:output_type -> lobehub.loop.v1.ClaimResponse
 	8,  // 15: lobehub.loop.v1.ActionService.RecordReceipt:output_type -> lobehub.loop.v1.RecordReceiptResponse
 	13, // [13:16] is the sub-list for method output_type

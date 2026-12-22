@@ -6,25 +6,54 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 )
 
 // A synchronous reply can request a completion watch. That intermediate
 // observation must never overwrite a faster final callback.
 func validateResult(raw json.RawMessage) (bool, bool) {
-	var body struct {
-		Success *bool           `json:"success"`
-		Content *string         `json:"content"`
-		State   json.RawMessage `json:"state"`
-	}
-	if len(raw) > maxWire-8192 || json.Unmarshal(raw, &body) != nil || body.Success == nil || body.Content == nil {
+	var body map[string]json.RawMessage
+	if len(raw) > maxWire-8192 || json.Unmarshal(raw, &body) != nil {
 		return false, false
 	}
-	var state struct {
-		CompletionWatch bool `json:"completionWatch"`
+	if success := string(body["success"]); success != "true" && success != "false" {
+		return false, false
 	}
-	_ = json.Unmarshal(body.State, &state)
-	return state.CompletionWatch, true
+	if content := body["content"]; len(content) == 0 || content[0] != '"' {
+		return false, false
+	}
+	if elapsed := body["executionTimeMs"]; elapsed != nil {
+		var ms *float64
+		if json.Unmarshal(elapsed, &ms) != nil || ms == nil || *ms < 0 {
+			return false, false
+		}
+	}
+	var state map[string]json.RawMessage
+	if json.Unmarshal(body["state"], &state) == nil && state["completionWatch"] != nil {
+		flag := string(state["completionWatch"])
+		return flag == "true", flag == "true" || flag == "false"
+	}
+	return false, true
+}
+
+// Match the host receipt identity. Only a duplicate needs decoding. The
+// original evidence remains immutable even if the device measured a different
+// duration on retry, or serialized nested objects in another order.
+func sameReceipt(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var left, right map[string]any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
+		return false
+	}
+	for _, key := range []string{"success", "content", "error", "state"} {
+		if !reflect.DeepEqual(left[key], right[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Hub) receive(s *session, m envelope) {
@@ -33,12 +62,13 @@ func (h *Hub) receive(s *session, m envelope) {
 		return
 	}
 	var result Result
-	err := h.update(m.RequestID, func(r *record) error {
+	err := h.update(s.Target, m.RequestID, func(r *record) error {
 		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch {
 			return errConflict
 		}
 		if r.Outcome.Status == "unknown" {
 			r.Outcome = Result{Status: "completed", Result: m.Result}
+			r.Direct = !watch
 			if watch {
 				r.Outcome.Status = "pending"
 			}
@@ -49,12 +79,13 @@ func (h *Hub) receive(s *session, m envelope) {
 	if err != nil {
 		return
 	}
+	h.resolve(pendingDispatch{s.Target, s.SessionEpoch, m.RequestID}, result)
+}
+
+func (h *Hub) resolve(key pendingDispatch, result Result) {
 	h.mu.Lock()
-	if ch := h.pending[m.RequestID]; ch != nil {
-		select {
-		case ch <- result:
-		default:
-		}
+	if wait := h.pending[key]; wait != nil {
+		wait.finish(result)
 	}
 	h.mu.Unlock()
 }
@@ -63,8 +94,8 @@ func (h *Hub) receive(s *session, m envelope) {
 // its current session no longer owns execution. The original registration,
 // never fields chosen by the device, determines the host dispatch identity.
 func (h *Hub) complete(s *session, m envelope) string {
-	_, ok := validateResult(m.Result)
-	if !ok || !validID(m.OperationID) || !validID(m.ToolCallID) {
+	watch, ok := validateResult(m.Result)
+	if !ok || watch || !validID(m.OperationID) || !validID(m.ToolCallID) {
 		return "rejected"
 	}
 	// Compare the same escaped, compact wire form retained by the journal.
@@ -84,18 +115,28 @@ func (h *Hub) complete(s *session, m envelope) string {
 		return "rejected"
 	}
 	if r.Outcome.Status == "completed" {
-		if !bytes.Equal(m.Result, r.Outcome.Result) {
+		if !sameReceipt(m.Result, r.Outcome.Result) {
 			return "rejected"
 		}
 		if r.Receipt == "delivered" {
 			return "delivered"
 		}
+		if r.Direct && !r.Detached {
+			if err := h.detach(r); err != nil {
+				return "retry"
+			}
+		}
+		return h.deliverNow(r)
 	}
 	// Keep the original evidence before external I/O. A retry of the
 	// callback after an uncertain response uses the exact same dispatch ID.
-	err = h.update(r.DispatchID, func(rec *record) error {
-		if rec.Outcome.Status == "completed" && !bytes.Equal(rec.Outcome.Result, m.Result) {
-			return errConflict
+	err = h.update(s.Target, r.DispatchID, func(rec *record) error {
+		if rec.Outcome.Status == "completed" {
+			if !sameReceipt(rec.Outcome.Result, m.Result) {
+				return errConflict
+			}
+			m.Result = rec.Outcome.Result
+			return nil
 		}
 		rec.Outcome = Result{Status: "completed", Result: m.Result}
 		return nil
@@ -106,6 +147,14 @@ func (h *Hub) complete(s *session, m envelope) string {
 	if err != nil {
 		return "retry"
 	}
+	// The completion may precede (or replace) the synchronous reply.
+	// Release any waiting call once the journal owns the evidence. The host
+	// independently deduplicates the callback against a direct response.
+	h.resolve(pendingDispatch{r.Target, r.SessionEpoch, r.DispatchID}, Result{Status: "completed", Result: m.Result})
+	return h.deliverNow(r)
+}
+
+func (h *Hub) deliver(r record, body json.RawMessage) string {
 	payload, err := json.Marshal(struct {
 		Target
 		Engine      string          `json:"engine"`
@@ -114,7 +163,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 		ActionID    string          `json:"actionId"`
 		DispatchID  string          `json:"dispatchId"`
 		Result      json.RawMessage `json:"result"`
-	}{r.Target, "go-v1", r.OperationID, r.ToolCallID, r.ActionID, r.DispatchID, m.Result})
+	}{r.Target, "go-v1", r.OperationID, r.ToolCallID, r.ActionID, r.DispatchID, body})
 	if err != nil {
 		return "rejected"
 	}
@@ -141,7 +190,10 @@ func (h *Hub) complete(s *session, m envelope) string {
 		}
 	}
 	first := false
-	if h.update(r.DispatchID, func(rec *record) error {
+	err = h.update(r.Target, r.DispatchID, func(rec *record) error {
+		if rec.Digest != r.Digest || rec.SessionEpoch != r.SessionEpoch {
+			return errConflict
+		}
 		first = rec.Receipt == ""
 		if first {
 			rec.Receipt = state
@@ -149,7 +201,8 @@ func (h *Hub) complete(s *session, m envelope) string {
 			state = rec.Receipt
 		}
 		return nil
-	}) != nil {
+	})
+	if err != nil && !errors.Is(err, errMissing) {
 		return "retry"
 	}
 	if first && state == "delivered" {

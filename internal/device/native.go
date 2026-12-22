@@ -1,13 +1,10 @@
 package device
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 // Offers carry no authority and no executable arguments. A native device must
@@ -57,21 +54,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session unavailable", 503)
 		return
 	}
-	var unresolved []Request
-	err = h.db.View(func(tx *bolt.Tx) error {
-		cursor := tx.Bucket(unsettled).Cursor()
-		prefix := indexKey(s.Target, "")
-		for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix) && len(unresolved) < 128; k, v = cursor.Next() {
-			rec, err := load(tx, v)
-			if err != nil {
-				return err
-			}
-			if rec.SessionEpoch != s.SessionEpoch {
-				unresolved = append(unresolved, rec.Request)
-			}
-		}
-		return nil
-	})
+	unresolved, err := h.unresolved(s)
 	if err != nil {
 		h.mu.Lock()
 		h.remove(s)
@@ -201,7 +184,7 @@ func (h *Hub) nativeProgress(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid progress", 400)
 		return
 	}
-	if h.update(msg.DispatchID, func(rec *record) error {
+	if h.update(s.Target, msg.DispatchID, func(rec *record) error {
 		if rec.Target != s.Target || rec.SessionEpoch != s.SessionEpoch || rec.ActionID != msg.ActionID || rec.Outcome.Status == "completed" || s.ctx.Err() != nil {
 			return errConflict
 		}

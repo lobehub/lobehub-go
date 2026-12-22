@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,33 +8,51 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/gateway"
-	"github.com/lobehub/lobehub-go/internal/plan"
+	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
 // A turn has exactly one writer. Provider and tool streams deliver frames to
 // this owner so an inbox transition cannot race with a terminal decision.
 type turn struct {
 	*Service
-	tracePool    map[string]bool
-	traceRefs    []string
-	traceList    string
-	j            *job
-	input        *v1.AcquireResponse
-	state        *v1.RecoveryDelta
-	signal       chan struct{}
-	pub          *gateway.Publisher
-	view         *liveView
-	contextJSON  string
-	prefix       []*v1.ModelMessage
-	prefixDigest string
-	projection   plan.HistoryProjection
-	renewBy      time.Time
+	ctx            context.Context
+	partial        *v1.RunRecord
+	tracePool      map[string]bool
+	traceRefs      []string
+	projection     compiler.HistoryProjection
+	traceList      string
+	traceDigest    string
+	traceCount     int
+	j              *job
+	accounting     compiler.Accounting
+	inflightInputs []*v1.ModelMessage
+	input          *v1.AcquireResponse
+	state          *v1.RecoveryDelta
+	signal         chan struct{}
+	pub            *gateway.Publisher
+	view           *liveView
+	contextJSON    string
+	prefix         []*v1.ModelMessage
+	prefixDigest   string
+	renewBy        time.Time
+	actionChange   bool
+	accessLost     error
+	privateFrom    int
+	omitSampler    string
+	attemptPanel   string
+	saved          progress
+	delivered      map[string]uint64
+	grants         map[string]string
+	early          *earlyTools
+	actionIndex    map[string]int
+	devices        map[string]deviceBinding
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -47,10 +64,11 @@ func invalid(reason string) error {
 }
 
 func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResponse) error {
-	t := &turn{Service: s, j: j, signal: make(chan struct{}, 1)}
+	t := &turn{Service: s, j: j, ctx: ctx, signal: make(chan struct{}, 1)}
 	key := string(j.key())
 	s.signals.Store(key, t.signal)
 	defer s.signals.Delete(key)
+	defer t.stopTools()
 	defer func() {
 		if t.pub != nil {
 			_ = t.pub.Close()
@@ -59,37 +77,75 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	if j.Phase == notifying {
 		return t.notifyEnd(ctx)
 	}
-	if input == nil {
-		input = &v1.AcquireResponse{}
-		if err := proto.Unmarshal(j.Resume, input); err != nil {
+	var authorized *v1.AcquireResponse
+	if j.RecordRevision != 0 {
+		if err := t.reload(); err != nil {
 			return err
 		}
+		authorized = input
+		input = t.input
+	} else {
+		if input == nil {
+			return errCorrupt
+		}
+		t.input = input
 	}
-	t.input = input
-	t.renewBy = time.Now()
-	if j.Phase == claim {
-		t.renewBy = t.renewBy.Add(renewInterval)
+	if j.Phase == dispatched {
+		j.TraceIncomplete = true
+		t.restoreDraft(t.state, j.priorEpoch, j.RecordRevision, j.Attempt)
+	}
+	t.renewBy = time.Now().Add(renewInterval)
+	if input.Plan.GetDelegatedCall() != nil {
+		return invalid("unsupported delegation")
 	}
 	if err := t.restore(); err != nil {
 		return err
 	}
+	if authorized != nil {
+		if err := t.replacePlan(authorized.Plan); err != nil {
+			return err
+		}
+		t.input.SystemRole = authorized.SystemRole
+		// A claim already recorded by the host can be newer than the last
+		// Redis checkpoint. It is evidence of possible execution, never
+		// permission to re-send the same side effect.
+		for _, a := range authorized.Recovery.GetActions() {
+			if a.GetProposal().GetCall() == nil || a.Proposal.OwnerTurn != j.Turn {
+				return invalid("invalid recovered action")
+			}
+			if idx, ok := t.actionIndex[a.Proposal.ActionId]; ok {
+				saved := t.input.Recovery.Actions[idx]
+				if a.Version < saved.Version || !proto.Equal(saved.Proposal, a.Proposal) {
+					return invalid("stale action recovery")
+				}
+				if a.Version == saved.Version {
+					continue
+				}
+			}
+			t.action(a)
+			t.markAction(a)
+		}
+	}
+	t.traceDraft()
 	t.view = s.newView(j)
 	t.view.mu.Lock()
 	t.view.data.ContextJson = t.contextJSON
 	t.view.mu.Unlock()
 	defer s.views.CompareAndDelete(j.Operation, t.view)
-	if j.Phase == claim {
+	if j.acquire {
+		if j.Phase == dispatched {
+			// A dispatch with no durable response is uncertain. Do not resend it.
+			t.state.NextIntent = "interrupted"
+		}
 		j.Extended = true
 		if err := t.checkpoint(running); err != nil {
 			return err
 		}
-	}
-	if j.Phase == dispatched {
-		// A dispatch with no locally durable response is uncertain. Never replay it.
-		j.TraceIncomplete = true
-		t.state.NextIntent = "interrupted"
-		if err := t.checkpoint(running); err != nil {
-			return err
+		t.retire(j.priorEpoch)
+		if t.j.Reconcile || t.store.target(j) > j.Seen {
+			if err := t.sync(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if j.Phase == parking || j.Phase == committing {
@@ -110,29 +166,49 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if s.store.target(j) > j.Seen || t.nextRenewal() <= 0 {
+		if j.Reconcile || s.store.target(j) > j.Seen || t.nextRenewal() <= 0 {
 			if err = t.sync(ctx); err != nil {
 				return err
 			}
 		}
 		b := input.Plan.Budget
-		if b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
+		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
 		}
-		if (t.state.NextIntent == "model" || t.state.NextIntent == "actions") && t.control != nil && !t.control.Available(ctx) {
-			return connect.NewError(connect.CodeUnavailable, errors.New("control store is not ready for dispatch"))
-		}
-		switch t.state.NextIntent {
-		case "model":
+		switch {
+		case t.state.NextIntent == "interrupted":
+			err = t.seal(ctx)
+		case t.state.NextIntent == "model":
+			if t.actionChange {
+				t.state.NextIntent = "actions"
+				continue
+			}
 			if (b.MaxRuns > 0 && uint32(len(t.state.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && t.state.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
 				t.state.NextIntent = "budget"
 				continue
 			}
+			if j.FollowUps || j.AdoptIteration != 0 {
+				if err = t.adopt(ctx); err != nil {
+					return err
+				}
+				continue
+			}
+			if err = t.savePrevious(ctx); err != nil {
+				return err
+			}
 			err = t.model(ctx)
-		case "actions":
+		case t.state.NextIntent == "actions":
 			err = t.actionsStep(ctx)
+		case t.shouldAdopt():
+			err = t.adopt(ctx)
 		default:
 			err = t.seal(ctx)
+		}
+		if errors.Is(err, errInboxAhead) {
+			if err = t.inboxAhead(ctx, false); err != nil {
+				return err
+			}
+			continue
 		}
 		if err != nil {
 			return err
@@ -147,6 +223,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 }
 
 func (t *turn) restore() error {
+	defer t.elapsed(mRestore, time.Now())
 	j, in := t.j, t.input
 	plan := in.Plan
 	if err := j.bindGateway(plan.GetGateway()); err != nil {
@@ -156,157 +233,158 @@ func (t *turn) restore() error {
 		return invalid("invalid plan")
 	}
 	for _, feature := range plan.Features {
-		if !slices.Contains(features(), feature) {
+		if !slices.Contains(t.capabilities(), feature) {
 			return invalid("unsupported plan capability")
 		}
 	}
 	j.Workspace, j.Assistant, j.Source = in.GetWorkspaceId(), in.AssistantMessageId, in.UserMessageId
 	j.Viewer, j.Scope = in.GetViewerUserId(), in.ViewScope
+	t.bindTrace(j, plan)
 	if (j.Scope == "visitor") != slices.Contains(plan.Features, "visitor.v1") {
 		return invalid("visitor requires negotiated restricted delivery")
 	}
 	switch j.Scope {
 	case "visitor":
+		j.OriginActionID = ""
 		if j.Viewer == "" {
 			return invalid("visitor requires a current subject")
 		}
 	case "", "owner":
+		j.OriginActionID = in.GetOriginActionId()
 		if j.Viewer != "" && j.Viewer != j.User {
 			return invalid("owner identity changed")
 		}
 	default:
 		return invalid("unknown view scope")
 	}
-	t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+	local := t.state != nil
+	if local && j.priorEpoch != j.Epoch {
+		t.privateFrom = len(t.history())
+	}
+	if !local {
+		t.state = &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: "model"}
+		// Acquisition history predates this generation. In particular an
+		// older host might still include a previous turn's private fields.
+		t.privateFrom = len(in.Messages)
+	}
 	if in.Recovery == nil {
 		in.Recovery = &v1.Recovery{LastApplied: 1}
 	}
 	r := in.Recovery
-	if len(r.Checkpoint) > 0 {
-		if !bytes.Equal(sum(r.Checkpoint), r.Digest) || proto.Unmarshal(r.Checkpoint, t.state) != nil || t.state.HistoryRev != j.Revision {
-			return invalid("invalid continuation")
-		}
-	} else if len(r.Actions) > 0 {
+	if !local && len(r.Actions) > 0 {
 		t.state.NextIntent = "actions"
 	}
-	j.Seen, j.TraceSeq, j.ViewSeq = r.LastApplied, r.TraceSeq, t.state.ViewSeq
-	j.PublicSeq = t.state.PublicViewSeq
+	// The host may observe more accepted commands while Acquire is in
+	// flight. Only a successfully applied Redis command advances Seen.
+	r.LastApplied, r.TraceSeq = j.Seen, j.TraceSeq
+	// A failed host request can follow a successful view publication. Retry
+	// scheduling saves the job without rewriting the business checkpoint.
+	j.ViewSeq = max(j.ViewSeq, t.state.ViewSeq)
+	j.PublicSeq = max(j.PublicSeq, t.state.PublicViewSeq)
 	t.contextJSON = t.state.ContextJson
-	if err := t.apply(r.Commands, in.AcceptedSeq); err != nil {
-		return err
+	t.actionIndex = map[string]int{}
+	for i, a := range r.Actions {
+		if a.GetProposal().GetCall() == nil || a.Proposal.ActionId == "" {
+			return invalid("invalid restored action")
+		}
+		if _, ok := t.actionIndex[a.Proposal.ActionId]; ok {
+			return invalid("duplicate restored action")
+		}
+		t.actionIndex[a.Proposal.ActionId] = i
 	}
+	for _, run := range t.state.Runs {
+		t.observeMessages(run.Inputs)
+	}
+	t.observeMessages(t.state.Pending)
+	// A crash can separate durable command consumption from the next
+	// action boundary. Rebuild unreported work from action versions.
+	if local && (t.state.NextIntent == "model" || t.state.NextIntent == "finish") {
+		for _, a := range r.Actions {
+			t.markAction(a)
+		}
+	}
+	r.Checkpoint, r.Digest = nil, nil
+	t.state.DispatchSeq = max(t.state.DispatchSeq, uint64(len(t.state.Runs)))
 	r.Commands = nil
 	return nil
 }
 
-func (t *turn) recovery() (*v1.Recovery, error) {
-	j := t.j
-	t.state.ViewSeq = j.ViewSeq
-	t.state.PublicViewSeq = j.PublicSeq
-	t.state.ContextJson = t.contextJSON
-	checkpoint, err := wire.Marshal(t.state)
-	if err != nil {
-		return nil, err
-	}
-	return &v1.Recovery{NextRun: uint32(len(t.state.Runs) + 1), LastApplied: j.Seen, TraceSeq: j.TraceSeq, Checkpoint: checkpoint, Digest: sum(checkpoint), CauseId: t.input.Plan.CauseId}, nil
-}
-
 func (t *turn) checkpoint(next phase) error {
-	j := t.j
-	r, err := t.recovery()
-	if err != nil {
-		return err
+	if t.accessLost != nil {
+		return t.accessLost
 	}
-	r.Actions = t.input.Recovery.Actions
-	t.input.Recovery = r
+	defer t.elapsed(mCheckpoint, time.Now())
+	j := t.j
+	t.state.ViewSeq, t.state.PublicViewSeq, t.state.ContextJson = j.ViewSeq, j.PublicSeq, t.contextJSON
 	t.input.AcceptedSeq = j.Seen
-	j.Resume, err = wire.Marshal(t.input)
+	pending := t.state.Pending
+	if next == dispatched && len(t.inflightInputs) > 0 {
+		t.state.Pending = append(slices.Clone(t.inflightInputs), pending...)
+	}
+	writes, err := t.changes()
+	t.state.Pending = pending
 	if err != nil {
 		return err
 	}
+	j.writes = writes
 	j.Retries, j.Phase = 0, next
-	return t.store.update(j, 0)
-}
-
-// An admission can expire before the underlying owner lease. Anchor the
-// heartbeat to the previous Sync, not the start of each model or action.
-// Parked jobs do not hold a worker or run this timer.
-const renewInterval = 90 * time.Second
-
-func (t *turn) nextRenewal() time.Duration {
-	wait := time.Until(t.renewBy)
-	if lease := t.input.Plan.LeaseUntilMs; lease > 0 {
-		wait = min(wait, time.Until(time.UnixMilli(lease).Add(-30*time.Second)))
-	}
-	return wait
-}
-
-func (t *turn) sync(ctx context.Context) error {
-	j := t.j
-	renewBy := time.Now().Add(renewInterval)
-	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	syncReq := &v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}
-	var cached []*v1.Command
-	if t.control != nil && t.store.target(j) > j.Seen {
-		cached = t.cachedCommands(call, syncReq)
-	}
-	response, err := t.host.Sync(call, request(syncReq, t.cfg.ServiceToken))
-	if err != nil {
+	if err = t.store.update(j, 0); err != nil {
 		return err
 	}
-	res := response.Msg
-	if res.Revoked {
-		t.state.NextIntent = "stopped"
-		return nil
-	}
-	if res.UseCachedCommands {
-		if len(cached) == 0 || res.AcceptedSeq != syncReq.CachedThrough || len(res.Commands) != 0 {
-			return invalid("invalid control acknowledgement")
-		}
-		res.Commands = cached
-	}
-	if res.HistoryRev != j.Revision {
-		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
-	}
-	if res.Plan != nil {
-		if !proto.Equal(t.input.Plan.Gateway, res.Plan.Gateway) {
-			return invalid("gateway route cannot change during execution")
-		}
-		if (j.Scope == "visitor") != slices.Contains(res.Plan.Features, "visitor.v1") {
-			return invalid("view scope cannot change during execution")
-		}
-		if res.Plan.Generation != j.Generation || res.Plan.Route == nil || res.Plan.Versions == nil || res.Plan.Budget == nil {
-			return invalid("invalid replacement plan")
-		}
-		t.input.Plan = res.Plan
-		t.prefix = nil
-		t.prefixDigest = ""
-	}
-	t.input.Plan.LeaseUntilMs = res.LeaseUntilMs
-	t.renewBy = renewBy
-	if err = t.apply(res.Commands, res.AcceptedSeq); err != nil {
-		return err
-	}
-	for _, cmd := range res.Commands {
-		if cmd.Action != nil {
-			t.view.action(ctx, t.pub, j, cmd.Action)
-		}
-		t.view.emit(ctx, t.pub, j, "command.applied", cmd.CommandId, cmd.Seq, map[string]any{"commandId": cmd.CommandId, "kind": cmd.Kind, "seq": cmd.Seq})
-	}
+	t.saved.track(t)
 	return nil
 }
 
-func (t *turn) action(a *v1.Action) {
-	actions := t.input.Recovery.Actions
-	for i, prior := range actions {
-		if prior.Proposal.ActionId == a.Proposal.ActionId {
-			if a.Version > prior.Version {
-				actions[i] = a
-			}
-			return
+// Redis leases are renewed independently by keepLease. This interval
+// limits the cost of refreshing host authorization for a long-lived call.
+const renewInterval = 90 * time.Second
+
+func (t *turn) nextRenewal() time.Duration { return time.Until(t.renewBy) }
+
+func (t *turn) replacePlan(plan *v1.Plan) error {
+	if !proto.Equal(t.input.Plan.Gateway, plan.GetGateway()) || plan.GetGeneration() != t.j.Generation || plan.Route == nil || plan.Budget == nil || plan.Versions == nil ||
+		(t.j.Scope == "visitor") != slices.Contains(plan.Features, "visitor.v1") {
+		return invalid("invalid replacement plan")
+	}
+	for _, feature := range plan.Features {
+		if !slices.Contains(t.capabilities(), feature) {
+			return invalid("unsupported replacement capability")
 		}
 	}
+	if !proto.Equal(t.input.Plan.Route, plan.Route) || !proto.Equal(t.input.Plan.Versions, plan.Versions) {
+		t.privateFrom = len(t.history())
+	}
+	if plan.DelegatedCall != nil {
+		return invalid("unsupported delegation")
+	}
+	t.bindTrace(t.j, plan)
+	t.input.Plan = plan
+	t.input.SystemRole = ""
+	t.prefix, t.prefixDigest = nil, ""
+	return nil
+}
+func (t *turn) action(a *v1.Action) {
+	actions := t.input.Recovery.Actions
+	if i, ok := t.actionIndex[a.Proposal.ActionId]; ok {
+		if a.Version == actions[i].Version && a.Status == "rejected" && actions[i].Status == a.Status &&
+			actions[i].DecisionContent == "" && a.DecisionContent != "" {
+			actions[i].DecisionContent = a.DecisionContent
+			t.saved.changed(i)
+		}
+		if a.Version > actions[i].Version {
+			actions[i] = a
+			if a.Status != "claimed" {
+				delete(t.devices, a.Proposal.ActionId)
+			}
+			t.saved.changed(i)
+		}
+		return
+	}
+	if t.actionIndex == nil {
+		t.actionIndex = map[string]int{}
+	}
+	t.actionIndex[a.Proposal.ActionId] = len(actions)
+	t.saved.changed(len(actions))
 	t.input.Recovery.Actions = append(actions, a)
 }
 
@@ -322,23 +400,31 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 			if cmd.Action.GetProposal().GetCall() == nil {
 				return invalid("empty action")
 			}
+			if cmd.Kind == "decision" && cmd.Action.Status == "rejected" && cmd.Action.DecisionContent == "" {
+				cmd.Action.DecisionContent = cmd.Text
+			}
 			t.action(cmd.Action)
 		}
 		if t.state.NextIntent != "stopped" {
 			switch cmd.Kind {
 			case "stop":
 				t.state.NextIntent = "stopped"
-			case "steer":
+			case "parent", "instruction":
 				t.state.Pending = append(t.state.Pending, &v1.ModelMessage{Id: cmd.MessageId, Role: "user", Content: cmd.Text})
 				if t.state.NextIntent == "finish" {
 					t.state.NextIntent = "model"
 				}
+			case "followUps":
+				t.j.FollowUps = true
+				t.j.FollowUpSeq = cmd.Seq
 			case "decision", "receipt", "expire":
-				if t.state.NextIntent == "finish" {
-					t.state.NextIntent = "actions"
+				t.markAction(cmd.Action)
+				if cmd.Action == nil {
+					t.j.Reconcile = true
 				}
-			case "switch", "followUp", "start":
-				// The host owns switched routes and the successor for a follow-up.
+			case "switch", "invalidate":
+				t.j.Reconcile = true
+			case "start":
 			default:
 				return invalid("unsupported inbox command")
 			}
@@ -353,10 +439,33 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 
 func (t *turn) park(wait []string, until int64) error {
 	j := t.j
-	r, err := t.recovery()
+	// Park exposes only a bounded reconnect projection to the host. The
+	// complete, signed checkpoint remains in Redis under this exact epoch.
+	view := &v1.RecoveryDelta{HistoryRev: j.Revision, NextIntent: t.state.NextIntent, ViewSeq: j.ViewSeq, PublicViewSeq: j.PublicSeq, ContextJson: t.contextJSON}
+	if n := len(t.state.Runs); n > 0 {
+		last := t.state.Runs[n-1]
+		text := last.Response.GetContent()
+		if len(text) > 8192 {
+			end := 8192
+			for !utf8.RuneStart(text[end]) {
+				end--
+			}
+			text = text[:end]
+		}
+		view.Runs = []*v1.RunRecord{{AttemptId: last.AttemptId, Response: &v1.ModelMessage{Content: text}}}
+	}
+	body, err := wire.Marshal(view)
 	if err != nil {
 		return err
 	}
+	r := &v1.Recovery{LastApplied: j.Seen, NextRun: uint32(len(t.state.Runs) + 1), TraceSeq: j.TraceSeq, CauseId: t.input.Plan.CauseId, Checkpoint: body, Digest: sum(body)}
+	if until <= 0 {
+		until = t.input.Plan.Budget.DeadlineMs
+	}
+	if until <= 0 {
+		return invalid("missing action deadline")
+	}
+	j.DeadlineMS = until
 	req := &v1.ParkRequest{TurnId: j.Turn, ParkId: fmt.Sprintf("park-%s-%d", j.ClaimID, j.Seen), Epoch: j.Epoch, SeenSeq: j.Seen, HistoryRev: j.Revision, Recovery: r, WaitFor: wait, DeadlineMs: until, Reason: "action"}
 	j.Park, err = wire.Marshal(req)
 	if err != nil {
@@ -367,7 +476,13 @@ func (t *turn) park(wait []string, until int64) error {
 
 func (t *turn) seal(ctx context.Context) error {
 	j, d := t.j, t.state
-	result := &v1.ModelResult{AttemptId: j.Attempt, Runs: d.Runs, Actions: t.input.Recovery.Actions, CauseId: t.input.Plan.CauseId, TraceSeq: j.TraceSeq, ContextJson: t.contextJSON}
+
+	// SaveProgress already owns the acknowledged prefix. Keep the last
+	// attempt (including partial output) and any still-unacknowledged
+	// records. This bounds the commit independently of total history.
+	first := min(int(j.ProgressThrough), max(0, len(d.Runs)-1))
+	latest := d.Runs[first:]
+	result := &v1.ModelResult{AttemptId: j.Attempt, Runs: latest, Actions: t.referencedActions(latest, d.Pending), CauseId: t.input.Plan.CauseId, ToolUsageJson: toolUsage(t.input.Recovery.Actions), ContextJson: t.contextJSON}
 	if len(d.Runs) > 0 {
 		last := d.Runs[len(d.Runs)-1]
 		result.AttemptId = last.AttemptId
@@ -376,14 +491,22 @@ func (t *turn) seal(ctx context.Context) error {
 	}
 	if d.NextIntent != "finish" {
 		result.FinishReason = d.NextIntent
-		if d.NextIntent != "stopped" {
+		switch d.NextIntent {
+		case "stopped", "max_steps", "tool_call_repeat_limit", "queued_message_interrupt":
+			// Normal policy stops preserve the successful provider attempts
+			// and committed actions. The host projects the terminal notice.
+		default:
 			result.ErrorMessage = "Turn ended: " + d.NextIntent
 		}
 	}
-	if err := t.checkpoint(running); err != nil {
+	return t.commitCheckpoint(result)
+}
+
+func (t *turn) commitCheckpoint(result *v1.ModelResult) error {
+	if err := stageCommit(t.j, result); err != nil {
 		return err
 	}
-	return t.prepareCommit(j, result)
+	return t.checkpoint(committing)
 }
 
 // On INBOX_AHEAD the host did not seal. Reconcile the accepted commands
@@ -398,8 +521,14 @@ func (t *turn) boundary(ctx context.Context) error {
 			return err
 		}
 		var res *connect.Response[v1.ParkResponse]
+		started := time.Now()
 		res, err = t.host.Park(ctx, request(msg, t.cfg.ServiceToken))
+		t.elapsed(mPark, started)
 		if err == nil && res.Msg.Parked {
+			t.retire(j.Epoch)
+			if j.TracePrefix != "" && len(res.Msg.SummaryJson) <= 65536 && traceSafe([]byte(res.Msg.SummaryJson)) {
+				j.parkSummary = res.Msg.SummaryJson
+			}
 			j.Phase = parked
 			t.view.status(ctx, t.pub, j, "waiting")
 			return nil
@@ -410,16 +539,19 @@ func (t *turn) boundary(ctx context.Context) error {
 			return err
 		}
 		var res *connect.Response[v1.CommitResponse]
+		started := time.Now()
 		res, err = t.host.Commit(ctx, request(msg, t.cfg.ServiceToken))
+		t.elapsed(mCommit, started)
 		if err == nil {
 			ack := res.Msg
 			if ack.FinalEventId == "" || ack.CommittedRevision <= j.Revision {
 				return errors.New("invalid commit acknowledgement")
 			}
+			t.retire(j.Epoch)
 			j.FinalID, j.FinalRevision, j.Pending = ack.FinalEventId, ack.CommittedRevision, ack.PendingCount
 			j.EventTime = time.Now().UnixMilli()
 			j.Phase = notifying
-			j.Commit, j.Resume = nil, nil
+			j.Commit, j.SummaryJSON = nil, ack.SummaryJson
 			if err = t.finalize(); err != nil {
 				return err
 			}
@@ -435,15 +567,28 @@ func (t *turn) boundary(ctx context.Context) error {
 			return connect.NewError(connect.CodeFailedPrecondition, errors.New("host revision changed"))
 		}
 	}
-	if err = t.sync(ctx); err != nil {
+	return t.inboxAhead(ctx, true)
+}
+
+// Unseal first so the host can restore a missed decision. A crash after
+// this checkpoint must still perform that reconciliation before dispatch.
+func (t *turn) inboxAhead(ctx context.Context, host bool) error {
+	j := t.j
+	j.Commit, j.Park, j.CommitID, j.Reason, j.DeadlineMS = nil, nil, "", "", 0
+	j.Reconcile = j.Reconcile || host
+	if err := t.checkpoint(running); err != nil {
 		return err
 	}
-	j.Park, j.Commit = nil, nil
-	return t.checkpoint(running)
+	return t.sync(ctx)
 }
 
 func (t *turn) notifyEnd(ctx context.Context) error {
-	j := t.j
+	defer t.elapsed(mNotify, time.Now())
+	// The committed job holds the exact base for both final projections.
+	// On a lost ACK replay their original IDs, timestamps and bytes, even
+	// when the publisher has already accepted one or both of them.
+	terminalJob := *t.j
+	j := &terminalJob
 	if t.pub == nil {
 		pub, err := t.open(ctx, j)
 		if err != nil {
@@ -454,8 +599,16 @@ func (t *turn) notifyEnd(ctx context.Context) error {
 	if t.view == nil {
 		t.view = &liveView{data: &v1.SnapshotResponse{}}
 	}
-	t.view.emit(ctx, t.pub, j, "history.committed", j.Topic, j.FinalRevision, map[string]any{"historyRev": j.FinalRevision, "pendingCount": j.Pending, "turnId": j.Turn})
-	t.view.emit(ctx, t.pub, j, "result.available", j.Turn, j.FinalRevision, map[string]any{"operationId": j.Operation, "status": j.Reason})
+	historyEntity := j.Topic
+	if historyEntity == "" {
+		historyEntity = j.Turn
+	}
+	if err := t.view.emit(ctx, t.pub, j, "history.committed", historyEntity, j.FinalRevision, map[string]any{"historyRev": j.FinalRevision, "pendingCount": j.Pending, "turnId": j.Turn}); err != nil {
+		return err
+	}
+	if err := t.view.emit(ctx, t.pub, j, "result.available", j.Turn, j.FinalRevision, map[string]any{"operationId": j.Operation, "status": j.Reason}); err != nil {
+		return err
+	}
 	terminal := map[string]any{"reason": j.Reason, "historyRev": j.FinalRevision}
 	if j.Scope != "visitor" {
 		terminal["pendingCount"] = j.Pending

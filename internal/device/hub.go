@@ -6,7 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"log/slog"
+
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,7 +17,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
-	bolt "go.etcd.io/bbolt"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -30,15 +31,16 @@ const (
 )
 
 type Config struct {
-	Journal, HostURL, JWTSecret, ServiceToken, ReceiptToken string
-	AllowedOrigins                                          []string
+	RouteVersion                                                                     uint64
+	CheckpointRedisURL, DeploymentID, HostURL, JWTSecret, ServiceToken, ReceiptToken string
+	AllowedOrigins                                                                   []string
 }
 
 type Stats struct{ Devices, Terminals, Dispatches, Receipts uint64 }
 
 type Hub struct {
 	cfg                  Config
-	db                   *bolt.DB
+	db                   *redis.Client
 	http                 *http.Client
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -46,9 +48,50 @@ type Hub struct {
 	mu                   sync.Mutex
 	online               map[Target]*session
 	native               map[string]*session
-	pending              map[string]chan Result
+	pending              map[pendingDispatch]*dispatchWait
+	late                 chan struct{}
 	terminals            map[string]*terminal
 	dispatches, receipts atomic.Uint64
+}
+
+// Different devices may legitimately contain equal dispatch IDs.
+// Route synchronous results with the authenticated socket's full identity.
+type pendingDispatch struct {
+	Target
+	Epoch uint64
+	ID    string
+}
+
+// A cancel can race the first socket write after the journal reservation.
+// Serialize just that write against stop, without holding the hub lock.
+type dispatchWait struct {
+	sendMu  sync.Mutex
+	stopped bool
+	result  chan Result
+}
+
+func (w *dispatchWait) deliver(send func() bool) bool {
+	w.sendMu.Lock()
+	defer w.sendMu.Unlock()
+	return !w.stopped && send()
+}
+
+func (w *dispatchWait) finish(result Result) {
+	select {
+	case w.result <- result:
+	default:
+	}
+}
+
+func (w *dispatchWait) stop(result Result) {
+	w.sendMu.Lock()
+	w.stopped = true
+	w.sendMu.Unlock()
+	w.finish(result)
+}
+
+func (h *Hub) current(s *session, _ bool) bool {
+	return s != nil && s.ctx.Err() == nil && h.sessionCurrent(s)
 }
 
 type session struct {
@@ -87,9 +130,10 @@ func (h *Hub) verify(token, aud string) (claims, bool) {
 }
 
 func New(cfg Config) (*Hub, error) {
+	cfg.RouteVersion = 1
 	u, err := url.Parse(cfg.HostURL)
-	if cfg.Journal == "" || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, errors.New("device journal and host base URL required")
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("device host base URL required")
 	}
 	keys := []string{cfg.ServiceToken, cfg.ReceiptToken, cfg.JWTSecret}
 	for i, key := range keys {
@@ -97,13 +141,15 @@ func New(cfg Config) (*Hub, error) {
 			return nil, errors.New("configure distinct gateway, device receipt and JWT secrets of at least 32 bytes")
 		}
 	}
-	db, err := open(cfg.Journal)
+	db, err := durable.Open(cfg.CheckpointRedisURL, cfg.DeploymentID, 32)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
-		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[string]chan Result), terminals: make(map[string]*terminal)}
+		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
+	h.late = make(chan struct{}, 1)
+	h.wg.Go(h.deliverLate)
 	h.wg.Go(h.reap)
 	return h, nil
 }
@@ -154,6 +200,14 @@ func (h *Hub) Close() error {
 	return h.db.Close()
 }
 
+func (h *Hub) RedisConnections() (total, idle uint64) {
+	if h.db == nil {
+		return 0, 0
+	}
+	p := h.db.PoolStats()
+	return uint64(p.TotalConns + p.PubSubStats.Active), uint64(p.IdleConns)
+}
+
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -182,16 +236,12 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	if h.ctx.Err() != nil || old == nil && len(h.online) >= maxSessions {
 		return nil, errors.New("session limit")
 	}
-	var epoch uint64
-	if err := h.db.Update(func(tx *bolt.Tx) error {
-		n, err := tx.Bucket(sessions).NextSequence()
-		epoch = n
-		return err
-	}); err != nil {
+	epoch, err := h.sessionEpoch(t)
+	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
-	s := &session{Info: Info{Target: t, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
+	s := &session{Info: Info{Target: t, RouteVersion: h.cfg.RouteVersion, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
 	if old != nil {
 		h.remove(old)
@@ -242,9 +292,7 @@ func (h *Hub) reap() {
 				}
 			}
 			h.mu.Unlock()
-			if err := h.prune(now); err != nil {
-				slog.Warn("device journal cleanup failed")
-			}
+
 		}
 	}
 }

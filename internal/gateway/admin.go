@@ -42,7 +42,7 @@ func (s *Server) wireAdmin() {
 	})
 	admin.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		values := s.stats()
-		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded"} {
+		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "device_redis_connections", "device_redis_idle_connections", "bridges", "forwarded"} {
 			typ, suffix := "gauge", ""
 			if k == "dispatches" || k == "receipts" || k == "forwarded" {
 				typ, suffix = "counter", "_total"
@@ -142,6 +142,7 @@ func (s *Server) stats() map[string]uint64 {
 	s.mu.Unlock()
 	if s.devices != nil {
 		stats := s.devices.Stats()
+		n["device_redis_connections"], n["device_redis_idle_connections"] = s.devices.RedisConnections()
 		n["devices"], n["terminals"], n["dispatches"], n["receipts"] = stats.Devices, stats.Terminals, stats.Dispatches, stats.Receipts
 	}
 	if s.agentPeer != nil {

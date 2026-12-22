@@ -21,30 +21,33 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type ControlKey struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	DeploymentId string                 `protobuf:"bytes,1,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
-	// Hash of the authenticated user or workspace scope, never a route hint.
-	Partition     string `protobuf:"bytes,2,opt,name=partition,proto3" json:"partition,omitempty"`
-	TurnId        string `protobuf:"bytes,3,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+type ExecutionRecord struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Collection string                 `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
+	Id         string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Private, serialized business-adapter data. Never returned to clients.
+	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Version       uint64 `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
+	Remove        bool   `protobuf:"varint,5,opt,name=remove,proto3" json:"remove,omitempty"`
+	WrittenAtMs   int64  `protobuf:"varint,6,opt,name=written_at_ms,json=writtenAtMs,proto3" json:"written_at_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ControlKey) Reset() {
-	*x = ControlKey{}
+func (x *ExecutionRecord) Reset() {
+	*x = ExecutionRecord{}
 	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ControlKey) String() string {
+func (x *ExecutionRecord) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ControlKey) ProtoMessage() {}
+func (*ExecutionRecord) ProtoMessage() {}
 
-func (x *ControlKey) ProtoReflect() protoreflect.Message {
+func (x *ExecutionRecord) ProtoReflect() protoreflect.Message {
 	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -56,136 +59,151 @@ func (x *ControlKey) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ControlKey.ProtoReflect.Descriptor instead.
-func (*ControlKey) Descriptor() ([]byte, []int) {
+// Deprecated: Use ExecutionRecord.ProtoReflect.Descriptor instead.
+func (*ExecutionRecord) Descriptor() ([]byte, []int) {
 	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *ControlKey) GetDeploymentId() string {
+func (x *ExecutionRecord) GetCollection() string {
 	if x != nil {
-		return x.DeploymentId
+		return x.Collection
 	}
 	return ""
 }
 
-func (x *ControlKey) GetPartition() string {
+func (x *ExecutionRecord) GetId() string {
 	if x != nil {
-		return x.Partition
+		return x.Id
 	}
 	return ""
 }
 
-func (x *ControlKey) GetTurnId() string {
+func (x *ExecutionRecord) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ExecutionRecord) GetVersion() uint64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *ExecutionRecord) GetRemove() bool {
+	if x != nil {
+		return x.Remove
+	}
+	return false
+}
+
+func (x *ExecutionRecord) GetWrittenAtMs() int64 {
+	if x != nil {
+		return x.WrittenAtMs
+	}
+	return 0
+}
+
+type ExecutionRead struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Collection    string                 `protobuf:"bytes,2,opt,name=collection,proto3" json:"collection,omitempty"`
+	Ids           []string               `protobuf:"bytes,3,rep,name=ids,proto3" json:"ids,omitempty"`
+	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         uint32                 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecutionRead) Reset() {
+	*x = ExecutionRead{}
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecutionRead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecutionRead) ProtoMessage() {}
+
+func (x *ExecutionRead) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecutionRead.ProtoReflect.Descriptor instead.
+func (*ExecutionRead) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ExecutionRead) GetTurnId() string {
 	if x != nil {
 		return x.TurnId
 	}
 	return ""
 }
 
-type ControlHead struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Revision      uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
-	Ref           string                 `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
-	AcceptedSeq   uint64                 `protobuf:"varint,5,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ControlHead) Reset() {
-	*x = ControlHead{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ControlHead) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ControlHead) ProtoMessage() {}
-
-func (x *ControlHead) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[1]
+func (x *ExecutionRead) GetCollection() string {
 	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ControlHead.ProtoReflect.Descriptor instead.
-func (*ControlHead) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ControlHead) GetRevision() uint64 {
-	if x != nil {
-		return x.Revision
-	}
-	return 0
-}
-
-func (x *ControlHead) GetRef() string {
-	if x != nil {
-		return x.Ref
+		return x.Collection
 	}
 	return ""
 }
 
-func (x *ControlHead) GetEpoch() uint64 {
+func (x *ExecutionRead) GetIds() []string {
 	if x != nil {
-		return x.Epoch
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *ExecutionRead) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ExecutionRead) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
 	}
 	return 0
 }
 
-func (x *ControlHead) GetGeneration() uint64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *ControlHead) GetAcceptedSeq() uint64 {
-	if x != nil {
-		return x.AcceptedSeq
-	}
-	return 0
-}
-
-type ControlIntent struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Key      *ControlKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Previous *ControlHead           `protobuf:"bytes,2,opt,name=previous,proto3" json:"previous,omitempty"`
-	Kind     string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Stable command or effect identity and request digest, both SHA-256 hex.
-	RequestKey string `protobuf:"bytes,4,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
-	Digest     string `protobuf:"bytes,5,opt,name=digest,proto3" json:"digest,omitempty"`
-	// Hash of the immutable prepared identity including the predecessor.
-	Ref           string `protobuf:"bytes,6,opt,name=ref,proto3" json:"ref,omitempty"`
+type ExecutionPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*ExecutionRecord     `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ControlIntent) Reset() {
-	*x = ControlIntent{}
+func (x *ExecutionPage) Reset() {
+	*x = ExecutionPage{}
 	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ControlIntent) String() string {
+func (x *ExecutionPage) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ControlIntent) ProtoMessage() {}
+func (*ExecutionPage) ProtoMessage() {}
 
-func (x *ControlIntent) ProtoReflect() protoreflect.Message {
+func (x *ExecutionPage) ProtoReflect() protoreflect.Message {
 	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -197,458 +215,50 @@ func (x *ControlIntent) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ControlIntent.ProtoReflect.Descriptor instead.
-func (*ControlIntent) Descriptor() ([]byte, []int) {
+// Deprecated: Use ExecutionPage.ProtoReflect.Descriptor instead.
+func (*ExecutionPage) Descriptor() ([]byte, []int) {
 	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *ControlIntent) GetKey() *ControlKey {
-	if x != nil {
-		return x.Key
-	}
-	return nil
-}
-
-func (x *ControlIntent) GetPrevious() *ControlHead {
-	if x != nil {
-		return x.Previous
-	}
-	return nil
-}
-
-func (x *ControlIntent) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
-func (x *ControlIntent) GetRequestKey() string {
-	if x != nil {
-		return x.RequestKey
-	}
-	return ""
-}
-
-func (x *ControlIntent) GetDigest() string {
-	if x != nil {
-		return x.Digest
-	}
-	return ""
-}
-
-func (x *ControlIntent) GetRef() string {
-	if x != nil {
-		return x.Ref
-	}
-	return ""
-}
-
-type PreparedControl struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Duplicate     bool                   `protobuf:"varint,2,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	ExpiresAtMs   int64                  `protobuf:"varint,3,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PreparedControl) Reset() {
-	*x = PreparedControl{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PreparedControl) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PreparedControl) ProtoMessage() {}
-
-func (x *PreparedControl) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PreparedControl.ProtoReflect.Descriptor instead.
-func (*PreparedControl) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *PreparedControl) GetRef() string {
-	if x != nil {
-		return x.Ref
-	}
-	return ""
-}
-
-func (x *PreparedControl) GetDuplicate() bool {
-	if x != nil {
-		return x.Duplicate
-	}
-	return false
-}
-
-func (x *PreparedControl) GetExpiresAtMs() int64 {
-	if x != nil {
-		return x.ExpiresAtMs
-	}
-	return 0
-}
-
-type ControlReceipt struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Repeated here so an expired preparation can be reconstructed from the
-	// host's durable delivery. Only the host may publish an accepted receipt.
-	Intent *ControlIntent `protobuf:"bytes,1,opt,name=intent,proto3" json:"intent,omitempty"`
-	Head   *ControlHead   `protobuf:"bytes,2,opt,name=head,proto3" json:"head,omitempty"`
-	Phase  string         `protobuf:"bytes,3,opt,name=phase,proto3" json:"phase,omitempty"`
-	// Optional bounded Command projection. Never contains tool credentials.
-	Command []byte `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
-	// Replace an obsolete cache with the current PG-confirmed head on a miss.
-	Restore       bool `protobuf:"varint,5,opt,name=restore,proto3" json:"restore,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ControlReceipt) Reset() {
-	*x = ControlReceipt{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ControlReceipt) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ControlReceipt) ProtoMessage() {}
-
-func (x *ControlReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ControlReceipt.ProtoReflect.Descriptor instead.
-func (*ControlReceipt) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ControlReceipt) GetIntent() *ControlIntent {
-	if x != nil {
-		return x.Intent
-	}
-	return nil
-}
-
-func (x *ControlReceipt) GetHead() *ControlHead {
-	if x != nil {
-		return x.Head
-	}
-	return nil
-}
-
-func (x *ControlReceipt) GetPhase() string {
-	if x != nil {
-		return x.Phase
-	}
-	return ""
-}
-
-func (x *ControlReceipt) GetCommand() []byte {
-	if x != nil {
-		return x.Command
-	}
-	return nil
-}
-
-func (x *ControlReceipt) GetRestore() bool {
-	if x != nil {
-		return x.Restore
-	}
-	return false
-}
-
-type ControlLookup struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           *ControlKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	AfterSeq      uint64                 `protobuf:"varint,2,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
-	Limit         uint32                 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
-	RequestKey    string                 `protobuf:"bytes,4,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ControlLookup) Reset() {
-	*x = ControlLookup{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ControlLookup) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ControlLookup) ProtoMessage() {}
-
-func (x *ControlLookup) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ControlLookup.ProtoReflect.Descriptor instead.
-func (*ControlLookup) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ControlLookup) GetKey() *ControlKey {
-	if x != nil {
-		return x.Key
-	}
-	return nil
-}
-
-func (x *ControlLookup) GetAfterSeq() uint64 {
-	if x != nil {
-		return x.AfterSeq
-	}
-	return 0
-}
-
-func (x *ControlLookup) GetLimit() uint32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
-}
-
-func (x *ControlLookup) GetRequestKey() string {
-	if x != nil {
-		return x.RequestKey
-	}
-	return ""
-}
-
-type ControlPage struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Head           *ControlHead           `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`
-	Commands       [][]byte               `protobuf:"bytes,2,rep,name=commands,proto3" json:"commands,omitempty"`
-	MissingPrefix  bool                   `protobuf:"varint,3,opt,name=missing_prefix,json=missingPrefix,proto3" json:"missing_prefix,omitempty"`
-	AcceptedDigest string                 `protobuf:"bytes,4,opt,name=accepted_digest,json=acceptedDigest,proto3" json:"accepted_digest,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *ControlPage) Reset() {
-	*x = ControlPage{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ControlPage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ControlPage) ProtoMessage() {}
-
-func (x *ControlPage) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ControlPage.ProtoReflect.Descriptor instead.
-func (*ControlPage) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *ControlPage) GetHead() *ControlHead {
-	if x != nil {
-		return x.Head
-	}
-	return nil
-}
-
-func (x *ControlPage) GetCommands() [][]byte {
-	if x != nil {
-		return x.Commands
-	}
-	return nil
-}
-
-func (x *ControlPage) GetMissingPrefix() bool {
-	if x != nil {
-		return x.MissingPrefix
-	}
-	return false
-}
-
-func (x *ControlPage) GetAcceptedDigest() string {
-	if x != nil {
-		return x.AcceptedDigest
-	}
-	return ""
-}
-
-type PendingRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	DeploymentId string                 `protobuf:"bytes,1,opt,name=deployment_id,json=deploymentId,proto3" json:"deployment_id,omitempty"`
-	// A bounded, deployment-local scheduling shard, never a query by tenant.
-	Shard         uint32 `protobuf:"varint,2,opt,name=shard,proto3" json:"shard,omitempty"`
-	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PendingRequest) Reset() {
-	*x = PendingRequest{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PendingRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PendingRequest) ProtoMessage() {}
-
-func (x *PendingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PendingRequest.ProtoReflect.Descriptor instead.
-func (*PendingRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *PendingRequest) GetDeploymentId() string {
-	if x != nil {
-		return x.DeploymentId
-	}
-	return ""
-}
-
-func (x *PendingRequest) GetShard() uint32 {
-	if x != nil {
-		return x.Shard
-	}
-	return 0
-}
-
-func (x *PendingRequest) GetLimit() uint32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
-}
-
-type PendingControls struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Items         []*ControlIntent       `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PendingControls) Reset() {
-	*x = PendingControls{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PendingControls) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PendingControls) ProtoMessage() {}
-
-func (x *PendingControls) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PendingControls.ProtoReflect.Descriptor instead.
-func (*PendingControls) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *PendingControls) GetItems() []*ControlIntent {
+func (x *ExecutionPage) GetItems() []*ExecutionRecord {
 	if x != nil {
 		return x.Items
 	}
 	return nil
 }
 
-type ControlRelease struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   *ControlKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// Exact head fences cleanup racing a new owner or generation.
-	Through       *ControlHead `protobuf:"bytes,2,opt,name=through,proto3" json:"through,omitempty"`
+func (x *ExecutionPage) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type ExecutionMutation struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TurnId string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Epoch  uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Each version must match. Zero creates a previously absent field.
+	Records       []*ExecutionRecord `protobuf:"bytes,3,rep,name=records,proto3" json:"records,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ControlRelease) Reset() {
-	*x = ControlRelease{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[9]
+func (x *ExecutionMutation) Reset() {
+	*x = ExecutionMutation{}
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ControlRelease) String() string {
+func (x *ExecutionMutation) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ControlRelease) ProtoMessage() {}
+func (*ExecutionMutation) ProtoMessage() {}
 
-func (x *ControlRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[9]
+func (x *ExecutionMutation) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -659,184 +269,59 @@ func (x *ControlRelease) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ControlRelease.ProtoReflect.Descriptor instead.
-func (*ControlRelease) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{9}
+// Deprecated: Use ExecutionMutation.ProtoReflect.Descriptor instead.
+func (*ExecutionMutation) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *ControlRelease) GetKey() *ControlKey {
-	if x != nil {
-		return x.Key
-	}
-	return nil
-}
-
-func (x *ControlRelease) GetThrough() *ControlHead {
-	if x != nil {
-		return x.Through
-	}
-	return nil
-}
-
-type ControlReleased struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Removed       bool                   `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ControlReleased) Reset() {
-	*x = ControlReleased{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[10]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ControlReleased) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ControlReleased) ProtoMessage() {}
-
-func (x *ControlReleased) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[10]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ControlReleased.ProtoReflect.Descriptor instead.
-func (*ControlReleased) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{10}
-}
-
-func (x *ControlReleased) GetRemoved() bool {
-	if x != nil {
-		return x.Removed
-	}
-	return false
-}
-
-type RecoveryObjectRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	WorkerId      string                 `protobuf:"bytes,4,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	ClaimId       string                 `protobuf:"bytes,5,opt,name=claim_id,json=claimId,proto3" json:"claim_id,omitempty"`
-	Revision      uint64                 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
-	Digest        string                 `protobuf:"bytes,7,opt,name=digest,proto3" json:"digest,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RecoveryObjectRef) Reset() {
-	*x = RecoveryObjectRef{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RecoveryObjectRef) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RecoveryObjectRef) ProtoMessage() {}
-
-func (x *RecoveryObjectRef) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RecoveryObjectRef.ProtoReflect.Descriptor instead.
-func (*RecoveryObjectRef) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *RecoveryObjectRef) GetTurnId() string {
+func (x *ExecutionMutation) GetTurnId() string {
 	if x != nil {
 		return x.TurnId
 	}
 	return ""
 }
 
-func (x *RecoveryObjectRef) GetGeneration() uint64 {
-	if x != nil {
-		return x.Generation
-	}
-	return 0
-}
-
-func (x *RecoveryObjectRef) GetEpoch() uint64 {
+func (x *ExecutionMutation) GetEpoch() uint64 {
 	if x != nil {
 		return x.Epoch
 	}
 	return 0
 }
 
-func (x *RecoveryObjectRef) GetWorkerId() string {
+func (x *ExecutionMutation) GetRecords() []*ExecutionRecord {
 	if x != nil {
-		return x.WorkerId
+		return x.Records
 	}
-	return ""
+	return nil
 }
 
-func (x *RecoveryObjectRef) GetClaimId() string {
-	if x != nil {
-		return x.ClaimId
-	}
-	return ""
-}
-
-func (x *RecoveryObjectRef) GetRevision() uint64 {
-	if x != nil {
-		return x.Revision
-	}
-	return 0
-}
-
-func (x *RecoveryObjectRef) GetDigest() string {
-	if x != nil {
-		return x.Digest
-	}
-	return ""
-}
-
-type RecoveryObject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           *RecoveryObjectRef     `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Body          []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+type RetireExecution struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TurnId       string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	ThroughEpoch uint64                 `protobuf:"varint,2,opt,name=through_epoch,json=throughEpoch,proto3" json:"through_epoch,omitempty"`
+	Deleted      bool                   `protobuf:"varint,3,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// The primary confirmed an error and released billing after an
+	// unrecoverable loss or rejection. Never overrides a live owner.
+	Abandoned     bool `protobuf:"varint,4,opt,name=abandoned,proto3" json:"abandoned,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RecoveryObject) Reset() {
-	*x = RecoveryObject{}
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[12]
+func (x *RetireExecution) Reset() {
+	*x = RetireExecution{}
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RecoveryObject) String() string {
+func (x *RetireExecution) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RecoveryObject) ProtoMessage() {}
+func (*RetireExecution) ProtoMessage() {}
 
-func (x *RecoveryObject) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[12]
+func (x *RetireExecution) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_recovery_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -847,105 +332,77 @@ func (x *RecoveryObject) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RecoveryObject.ProtoReflect.Descriptor instead.
-func (*RecoveryObject) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{12}
+// Deprecated: Use RetireExecution.ProtoReflect.Descriptor instead.
+func (*RetireExecution) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_recovery_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *RecoveryObject) GetRef() *RecoveryObjectRef {
+func (x *RetireExecution) GetTurnId() string {
 	if x != nil {
-		return x.Ref
+		return x.TurnId
 	}
-	return nil
+	return ""
 }
 
-func (x *RecoveryObject) GetBody() []byte {
+func (x *RetireExecution) GetThroughEpoch() uint64 {
 	if x != nil {
-		return x.Body
+		return x.ThroughEpoch
 	}
-	return nil
+	return 0
+}
+
+func (x *RetireExecution) GetDeleted() bool {
+	if x != nil {
+		return x.Deleted
+	}
+	return false
+}
+
+func (x *RetireExecution) GetAbandoned() bool {
+	if x != nil {
+		return x.Abandoned
+	}
+	return false
 }
 
 var File_lobehub_loop_v1_recovery_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_recovery_proto_rawDesc = "" +
 	"\n" +
-	"\x1elobehub/loop/v1/recovery.proto\x12\x0flobehub.loop.v1\"h\n" +
+	"\x1elobehub/loop/v1/recovery.proto\x12\x0flobehub.loop.v1\"\xab\x01\n" +
+	"\x0fExecutionRecord\x12\x1e\n" +
 	"\n" +
-	"ControlKey\x12#\n" +
-	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x1c\n" +
-	"\tpartition\x18\x02 \x01(\tR\tpartition\x12\x17\n" +
-	"\aturn_id\x18\x03 \x01(\tR\x06turnId\"\x94\x01\n" +
-	"\vControlHead\x12\x1a\n" +
-	"\brevision\x18\x01 \x01(\x04R\brevision\x12\x10\n" +
-	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x14\n" +
-	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x1e\n" +
-	"\n" +
-	"generation\x18\x04 \x01(\x04R\n" +
-	"generation\x12!\n" +
-	"\faccepted_seq\x18\x05 \x01(\x04R\vacceptedSeq\"\xd7\x01\n" +
-	"\rControlIntent\x12-\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.lobehub.loop.v1.ControlKeyR\x03key\x128\n" +
-	"\bprevious\x18\x02 \x01(\v2\x1c.lobehub.loop.v1.ControlHeadR\bprevious\x12\x12\n" +
-	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1f\n" +
-	"\vrequest_key\x18\x04 \x01(\tR\n" +
-	"requestKey\x12\x16\n" +
-	"\x06digest\x18\x05 \x01(\tR\x06digest\x12\x10\n" +
-	"\x03ref\x18\x06 \x01(\tR\x03ref\"e\n" +
-	"\x0fPreparedControl\x12\x10\n" +
-	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x1c\n" +
-	"\tduplicate\x18\x02 \x01(\bR\tduplicate\x12\"\n" +
-	"\rexpires_at_ms\x18\x03 \x01(\x03R\vexpiresAtMs\"\xc4\x01\n" +
-	"\x0eControlReceipt\x126\n" +
-	"\x06intent\x18\x01 \x01(\v2\x1e.lobehub.loop.v1.ControlIntentR\x06intent\x120\n" +
-	"\x04head\x18\x02 \x01(\v2\x1c.lobehub.loop.v1.ControlHeadR\x04head\x12\x14\n" +
-	"\x05phase\x18\x03 \x01(\tR\x05phase\x12\x18\n" +
-	"\acommand\x18\x04 \x01(\fR\acommand\x12\x18\n" +
-	"\arestore\x18\x05 \x01(\bR\arestore\"\x92\x01\n" +
-	"\rControlLookup\x12-\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.lobehub.loop.v1.ControlKeyR\x03key\x12\x1b\n" +
-	"\tafter_seq\x18\x02 \x01(\x04R\bafterSeq\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x1f\n" +
-	"\vrequest_key\x18\x04 \x01(\tR\n" +
-	"requestKey\"\xab\x01\n" +
-	"\vControlPage\x120\n" +
-	"\x04head\x18\x01 \x01(\v2\x1c.lobehub.loop.v1.ControlHeadR\x04head\x12\x1a\n" +
-	"\bcommands\x18\x02 \x03(\fR\bcommands\x12%\n" +
-	"\x0emissing_prefix\x18\x03 \x01(\bR\rmissingPrefix\x12'\n" +
-	"\x0faccepted_digest\x18\x04 \x01(\tR\x0eacceptedDigest\"a\n" +
-	"\x0ePendingRequest\x12#\n" +
-	"\rdeployment_id\x18\x01 \x01(\tR\fdeploymentId\x12\x14\n" +
-	"\x05shard\x18\x02 \x01(\rR\x05shard\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\rR\x05limit\"G\n" +
-	"\x0fPendingControls\x124\n" +
-	"\x05items\x18\x01 \x03(\v2\x1e.lobehub.loop.v1.ControlIntentR\x05items\"w\n" +
-	"\x0eControlRelease\x12-\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.lobehub.loop.v1.ControlKeyR\x03key\x126\n" +
-	"\athrough\x18\x02 \x01(\v2\x1c.lobehub.loop.v1.ControlHeadR\athrough\"+\n" +
-	"\x0fControlReleased\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\bR\aremoved\"\xce\x01\n" +
-	"\x11RecoveryObjectRef\x12\x17\n" +
+	"collection\x18\x01 \x01(\tR\n" +
+	"collection\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\x04R\aversion\x12\x16\n" +
+	"\x06remove\x18\x05 \x01(\bR\x06remove\x12\"\n" +
+	"\rwritten_at_ms\x18\x06 \x01(\x03R\vwrittenAtMs\"\x88\x01\n" +
+	"\rExecutionRead\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x1e\n" +
 	"\n" +
-	"generation\x18\x02 \x01(\x04R\n" +
-	"generation\x12\x14\n" +
-	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x1b\n" +
-	"\tworker_id\x18\x04 \x01(\tR\bworkerId\x12\x19\n" +
-	"\bclaim_id\x18\x05 \x01(\tR\aclaimId\x12\x1a\n" +
-	"\brevision\x18\x06 \x01(\x04R\brevision\x12\x16\n" +
-	"\x06digest\x18\a \x01(\tR\x06digest\"Z\n" +
-	"\x0eRecoveryObject\x124\n" +
-	"\x03ref\x18\x01 \x01(\v2\".lobehub.loop.v1.RecoveryObjectRefR\x03ref\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body2\x91\x03\n" +
-	"\x0eControlService\x12K\n" +
-	"\aPrepare\x12\x1e.lobehub.loop.v1.ControlIntent\x1a .lobehub.loop.v1.PreparedControl\x12H\n" +
-	"\aPublish\x12\x1f.lobehub.loop.v1.ControlReceipt\x1a\x1c.lobehub.loop.v1.ControlHead\x12G\n" +
-	"\aInspect\x12\x1e.lobehub.loop.v1.ControlLookup\x1a\x1c.lobehub.loop.v1.ControlPage\x12Q\n" +
-	"\fClaimPending\x12\x1f.lobehub.loop.v1.PendingRequest\x1a .lobehub.loop.v1.PendingControls\x12L\n" +
-	"\aRelease\x12\x1f.lobehub.loop.v1.ControlRelease\x1a .lobehub.loop.v1.ControlReleased2\xb3\x01\n" +
-	"\x15RecoveryObjectService\x12L\n" +
-	"\x05Store\x12\x1f.lobehub.loop.v1.RecoveryObject\x1a\".lobehub.loop.v1.RecoveryObjectRef\x12L\n" +
-	"\x05Fetch\x12\".lobehub.loop.v1.RecoveryObjectRef\x1a\x1f.lobehub.loop.v1.RecoveryObjectB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"collection\x18\x02 \x01(\tR\n" +
+	"collection\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\tR\x03ids\x12\x16\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\rR\x05limit\"_\n" +
+	"\rExecutionPage\x126\n" +
+	"\x05items\x18\x01 \x03(\v2 .lobehub.loop.v1.ExecutionRecordR\x05items\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"~\n" +
+	"\x11ExecutionMutation\x12\x17\n" +
+	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12:\n" +
+	"\arecords\x18\x03 \x03(\v2 .lobehub.loop.v1.ExecutionRecordR\arecords\"\x87\x01\n" +
+	"\x0fRetireExecution\x12\x17\n" +
+	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12#\n" +
+	"\rthrough_epoch\x18\x02 \x01(\x04R\fthroughEpoch\x12\x18\n" +
+	"\adeleted\x18\x03 \x01(\bR\adeleted\x12\x1c\n" +
+	"\tabandoned\x18\x04 \x01(\bR\tabandoned2\xf4\x01\n" +
+	"\x10ExecutionService\x12F\n" +
+	"\x04Read\x12\x1e.lobehub.loop.v1.ExecutionRead\x1a\x1e.lobehub.loop.v1.ExecutionPage\x12L\n" +
+	"\x06Mutate\x12\".lobehub.loop.v1.ExecutionMutation\x1a\x1e.lobehub.loop.v1.ExecutionPage\x12J\n" +
+	"\x06Retire\x12 .lobehub.loop.v1.RetireExecution\x1a\x1e.lobehub.loop.v1.ExecutionPageB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_recovery_proto_rawDescOnce sync.Once
@@ -959,52 +416,28 @@ func file_lobehub_loop_v1_recovery_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_recovery_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_recovery_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_lobehub_loop_v1_recovery_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_lobehub_loop_v1_recovery_proto_goTypes = []any{
-	(*ControlKey)(nil),        // 0: lobehub.loop.v1.ControlKey
-	(*ControlHead)(nil),       // 1: lobehub.loop.v1.ControlHead
-	(*ControlIntent)(nil),     // 2: lobehub.loop.v1.ControlIntent
-	(*PreparedControl)(nil),   // 3: lobehub.loop.v1.PreparedControl
-	(*ControlReceipt)(nil),    // 4: lobehub.loop.v1.ControlReceipt
-	(*ControlLookup)(nil),     // 5: lobehub.loop.v1.ControlLookup
-	(*ControlPage)(nil),       // 6: lobehub.loop.v1.ControlPage
-	(*PendingRequest)(nil),    // 7: lobehub.loop.v1.PendingRequest
-	(*PendingControls)(nil),   // 8: lobehub.loop.v1.PendingControls
-	(*ControlRelease)(nil),    // 9: lobehub.loop.v1.ControlRelease
-	(*ControlReleased)(nil),   // 10: lobehub.loop.v1.ControlReleased
-	(*RecoveryObjectRef)(nil), // 11: lobehub.loop.v1.RecoveryObjectRef
-	(*RecoveryObject)(nil),    // 12: lobehub.loop.v1.RecoveryObject
+	(*ExecutionRecord)(nil),   // 0: lobehub.loop.v1.ExecutionRecord
+	(*ExecutionRead)(nil),     // 1: lobehub.loop.v1.ExecutionRead
+	(*ExecutionPage)(nil),     // 2: lobehub.loop.v1.ExecutionPage
+	(*ExecutionMutation)(nil), // 3: lobehub.loop.v1.ExecutionMutation
+	(*RetireExecution)(nil),   // 4: lobehub.loop.v1.RetireExecution
 }
 var file_lobehub_loop_v1_recovery_proto_depIdxs = []int32{
-	0,  // 0: lobehub.loop.v1.ControlIntent.key:type_name -> lobehub.loop.v1.ControlKey
-	1,  // 1: lobehub.loop.v1.ControlIntent.previous:type_name -> lobehub.loop.v1.ControlHead
-	2,  // 2: lobehub.loop.v1.ControlReceipt.intent:type_name -> lobehub.loop.v1.ControlIntent
-	1,  // 3: lobehub.loop.v1.ControlReceipt.head:type_name -> lobehub.loop.v1.ControlHead
-	0,  // 4: lobehub.loop.v1.ControlLookup.key:type_name -> lobehub.loop.v1.ControlKey
-	1,  // 5: lobehub.loop.v1.ControlPage.head:type_name -> lobehub.loop.v1.ControlHead
-	2,  // 6: lobehub.loop.v1.PendingControls.items:type_name -> lobehub.loop.v1.ControlIntent
-	0,  // 7: lobehub.loop.v1.ControlRelease.key:type_name -> lobehub.loop.v1.ControlKey
-	1,  // 8: lobehub.loop.v1.ControlRelease.through:type_name -> lobehub.loop.v1.ControlHead
-	11, // 9: lobehub.loop.v1.RecoveryObject.ref:type_name -> lobehub.loop.v1.RecoveryObjectRef
-	2,  // 10: lobehub.loop.v1.ControlService.Prepare:input_type -> lobehub.loop.v1.ControlIntent
-	4,  // 11: lobehub.loop.v1.ControlService.Publish:input_type -> lobehub.loop.v1.ControlReceipt
-	5,  // 12: lobehub.loop.v1.ControlService.Inspect:input_type -> lobehub.loop.v1.ControlLookup
-	7,  // 13: lobehub.loop.v1.ControlService.ClaimPending:input_type -> lobehub.loop.v1.PendingRequest
-	9,  // 14: lobehub.loop.v1.ControlService.Release:input_type -> lobehub.loop.v1.ControlRelease
-	12, // 15: lobehub.loop.v1.RecoveryObjectService.Store:input_type -> lobehub.loop.v1.RecoveryObject
-	11, // 16: lobehub.loop.v1.RecoveryObjectService.Fetch:input_type -> lobehub.loop.v1.RecoveryObjectRef
-	3,  // 17: lobehub.loop.v1.ControlService.Prepare:output_type -> lobehub.loop.v1.PreparedControl
-	1,  // 18: lobehub.loop.v1.ControlService.Publish:output_type -> lobehub.loop.v1.ControlHead
-	6,  // 19: lobehub.loop.v1.ControlService.Inspect:output_type -> lobehub.loop.v1.ControlPage
-	8,  // 20: lobehub.loop.v1.ControlService.ClaimPending:output_type -> lobehub.loop.v1.PendingControls
-	10, // 21: lobehub.loop.v1.ControlService.Release:output_type -> lobehub.loop.v1.ControlReleased
-	11, // 22: lobehub.loop.v1.RecoveryObjectService.Store:output_type -> lobehub.loop.v1.RecoveryObjectRef
-	12, // 23: lobehub.loop.v1.RecoveryObjectService.Fetch:output_type -> lobehub.loop.v1.RecoveryObject
-	17, // [17:24] is the sub-list for method output_type
-	10, // [10:17] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	0, // 0: lobehub.loop.v1.ExecutionPage.items:type_name -> lobehub.loop.v1.ExecutionRecord
+	0, // 1: lobehub.loop.v1.ExecutionMutation.records:type_name -> lobehub.loop.v1.ExecutionRecord
+	1, // 2: lobehub.loop.v1.ExecutionService.Read:input_type -> lobehub.loop.v1.ExecutionRead
+	3, // 3: lobehub.loop.v1.ExecutionService.Mutate:input_type -> lobehub.loop.v1.ExecutionMutation
+	4, // 4: lobehub.loop.v1.ExecutionService.Retire:input_type -> lobehub.loop.v1.RetireExecution
+	2, // 5: lobehub.loop.v1.ExecutionService.Read:output_type -> lobehub.loop.v1.ExecutionPage
+	2, // 6: lobehub.loop.v1.ExecutionService.Mutate:output_type -> lobehub.loop.v1.ExecutionPage
+	2, // 7: lobehub.loop.v1.ExecutionService.Retire:output_type -> lobehub.loop.v1.ExecutionPage
+	5, // [5:8] is the sub-list for method output_type
+	2, // [2:5] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_recovery_proto_init() }
@@ -1018,9 +451,9 @@ func file_lobehub_loop_v1_recovery_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_recovery_proto_rawDesc), len(file_lobehub_loop_v1_recovery_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   5,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   1,
 		},
 		GoTypes:           file_lobehub_loop_v1_recovery_proto_goTypes,
 		DependencyIndexes: file_lobehub_loop_v1_recovery_proto_depIdxs,

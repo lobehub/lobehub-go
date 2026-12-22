@@ -71,6 +71,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		switch m.Type {
 		case "heartbeat":
+			if !h.current(s, true) {
+				return
+			}
 			if send(s.ctx, ws, map[string]string{"type": "heartbeat_ack"}) != nil {
 				return
 			}
@@ -90,7 +93,13 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
-	workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle)
+	if lost := workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle); lost != nil {
+		rec, err := h.find(lost.Target, lost.DispatchID, lost.OperationID, lost.ToolCallID)
+		if err == nil && rec.ActionID == lost.ActionID && rec.SessionEpoch == lost.SessionEpoch &&
+			max(1, rec.RouteVersion) == max(1, lost.RouteVersion) {
+			_ = h.detach(rec)
+		}
+	}
 }
 
 // RegisterRemote exposes only the Worker task stream. A deployment using a
@@ -106,7 +115,9 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 				return response{Error: "stale_route"}
 			}
 			switch p.Type {
-			case "lookup", "dispatch", "cancel", "probe":
+			case "lookup", "dispatch":
+			case "cancel", "probe":
+				req = req.binding()
 			default:
 				return response{Error: "unsupported"}
 			}
@@ -127,21 +138,24 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 				if out.Info.Target != req.Target {
 					return response{Error: "invalid_device_target"}
 				}
-				out.Info.Authority, out.Info.RouteVersion = "edge", pool.Version()
+				out.Info.RouteVersion = pool.Version()
+				out.Info.Authority = "edge"
 			}
 			return out
 		})
 	})
 }
 
-func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, token string, call func(context.Context, packet) response) {
+// Return the dispatch whose completed result could not be written. A
+// disconnect can race the last frame even after dispatch returned.
+func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, token string, call func(context.Context, packet) response) *Request {
 	if r.Header.Get("Origin") != "" || !authenticated(r, token) {
 		http.Error(w, "unauthorized", 401)
-		return
+		return nil
 	}
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		return
+		return nil
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(maxWire)
@@ -150,14 +164,18 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 	err = wsjson.Read(wait, ws, &p)
 	stop()
 	if err != nil {
-		return
+		return nil
 	}
 	ctx := ws.CloseRead(parent)
 	if p.Type == "lookup_many" {
 		_ = send(ctx, ws, lookupMany(ctx, p.Request, call))
-		return
+		return nil
 	}
-	_ = send(ctx, ws, call(ctx, p))
+	out := call(ctx, p)
+	if send(ctx, ws, out) != nil && p.Type == "dispatch" && out.Result.Status == "completed" {
+		return &p.Request
+	}
+	return nil
 }
 
 func (h *Hub) handle(ctx context.Context, p packet) response {
@@ -169,17 +187,17 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 	current := h.online[r.Target]
 	h.mu.Unlock()
 	if p.Type == "lookup" {
-		if current == nil {
-			return response{Info: Info{Target: r.Target, Authority: "go", RouteVersion: 1}}
+		if current == nil || !h.current(current, false) {
+			return response{Info: Info{Target: r.Target, Authority: "go", RouteVersion: h.cfg.RouteVersion}}
 		}
 		info := current.Info
-		info.Authority, info.RouteVersion = "go", 1
+		info.Authority = "go"
 		return response{Info: info}
 	}
 	if !r.valid() {
 		return response{Error: "invalid_dispatch"}
 	}
-	if r.RouteVersion > 1 || r.Authority != "" && r.Authority != "go" {
+	if r.Authority != "" && r.Authority != "go" || p.Type != "probe" && max(1, r.RouteVersion) != h.cfg.RouteVersion {
 		return response{Error: "stale_route"}
 	}
 	switch p.Type {
@@ -187,10 +205,26 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		return h.dispatch(ctx, current, r)
 	case "probe", "cancel":
 		rec, err := h.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
-		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch {
+		// A read-only probe can inspect the original journal after cutover.
+		// Changing the route on the request never retargets an earlier action.
+		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch ||
+			max(1, rec.RouteVersion) != max(1, r.RouteVersion) {
 			return response{Error: "unknown_dispatch"}
 		}
-		if p.Type == "cancel" && current != nil && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
+		if p.Type == "cancel" {
+			if h.detach(rec) != nil {
+				return response{Error: "journal_unavailable"}
+			}
+			// Leave the original journal in charge of late receipts. There
+			// may be no reply after an executor aborts a pending request.
+			h.mu.Lock()
+			wait := h.pending[pendingDispatch{rec.Target, rec.SessionEpoch, rec.DispatchID}]
+			h.mu.Unlock()
+			if wait != nil {
+				wait.stop(rec.Outcome)
+			}
+		}
+		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
 			// Cancellation is best effort. Only an executor receipt may
 			// establish whether a process actually stopped.
 			if current.socket != nil {
@@ -213,7 +247,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	if s == nil {
 		return response{Result: Result{Status: "offline"}}
 	}
-	if s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
+	if !h.current(s, false) || s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
 		return response{Error: "stale_session"}
 	}
 	h.mu.Lock()
@@ -225,14 +259,15 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		h.mu.Unlock()
 		return response{Error: "busy"}
 	}
-	done := make(chan Result, 1)
-	if h.pending[r.DispatchID] != nil {
+	wait := &dispatchWait{result: make(chan Result, 1)}
+	key := pendingDispatch{s.Target, s.SessionEpoch, r.DispatchID}
+	if h.pending[key] != nil {
 		h.mu.Unlock()
 		return response{Error: "dispatch_in_progress"}
 	}
-	h.pending[r.DispatchID] = done
+	h.pending[key] = wait
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.pending, r.DispatchID); h.mu.Unlock() }()
+	defer func() { h.mu.Lock(); delete(h.pending, key); h.mu.Unlock() }()
 
 	rec, fresh, err := h.reserve(r)
 	if err != nil {
@@ -244,9 +279,21 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	if ctx.Err() != nil || s.ctx.Err() != nil {
 		return response{Result: rec.Outcome}
 	}
-	h.dispatches.Add(1)
+	release, ok := h.fence(ctx, s)
+	if !ok {
+		return response{Result: rec.Outcome}
+	}
+	remaining = time.Until(time.UnixMilli(r.DeadlineMS))
+	if remaining <= 0 || ctx.Err() != nil || s.ctx.Err() != nil {
+		release()
+		return response{Result: rec.Outcome}
+	}
 	if s.socket == nil {
-		if h.offer(s, r, "offer") {
+		defer release()
+		if wait.deliver(func() bool {
+			h.dispatches.Add(1)
+			return h.offer(s, r, "offer")
+		}) {
 			return response{Result: Result{Status: "pending"}}
 		}
 		return response{Result: rec.Outcome}
@@ -259,17 +306,26 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		"timeout":    max(1, remaining.Milliseconds()),
 		"toolCall":   map[string]any{"apiName": r.ToolName, "identifier": r.Identifier, "arguments": string(r.Arguments), "type": "tool"},
 	}
-	if send(s.ctx, s.socket, call) != nil {
+	sent := wait.deliver(func() bool {
+		h.dispatches.Add(1)
+		return send(s.ctx, s.socket, call) == nil
+	})
+	release()
+	if !sent {
 		return response{Result: rec.Outcome}
 	}
 	timeout := time.NewTimer(min(remaining, callTimeout))
 	defer timeout.Stop()
 	select {
-	case result := <-done:
+	case result := <-wait.result:
+		if ctx.Err() != nil {
+			_ = h.detach(rec)
+		}
 		return response{Result: result}
 	case <-s.ctx.Done():
 	case <-ctx.Done():
 	case <-timeout.C:
 	}
+	_ = h.detach(rec)
 	return response{Result: rec.Outcome}
 }

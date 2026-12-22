@@ -48,9 +48,9 @@ type Config struct {
 	// Absolute, exact HTTP(S) origins. Empty permits same-host clients only.
 	AllowedOrigins []string
 	// Optional. Public ingress must never expose the management routes.
-	AdminToken                           string
-	DeviceJournal, HostURL, ReceiptToken string
-	AgentBridge, DeviceBridge            *bridge.Config
+	AdminToken                                              string
+	CheckpointRedisURL, DeploymentID, HostURL, ReceiptToken string
+	AgentBridge, DeviceBridge                               *bridge.Config
 }
 
 type Server struct {
@@ -104,9 +104,9 @@ func New(cfg Config) (*Server, error) {
 		_ = s.Close()
 		return nil, err
 	}
-	if cfg.DeviceJournal != "" || cfg.ReceiptToken != "" {
+	if cfg.ReceiptToken != "" {
 		var err error
-		s.devices, err = device.New(device.Config{Journal: cfg.DeviceJournal, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
+		s.devices, err = device.New(device.Config{CheckpointRedisURL: cfg.CheckpointRedisURL, DeploymentID: cfg.DeploymentID, HostURL: cfg.HostURL, ReceiptToken: cfg.ReceiptToken, ServiceToken: cfg.ServiceToken, JWTSecret: cfg.JWTSecret, AllowedOrigins: cfg.AllowedOrigins})
 		if err != nil {
 			_ = s.Close()
 			return nil, err

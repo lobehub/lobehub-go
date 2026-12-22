@@ -27,12 +27,12 @@ func main() {
 
 func run(ctx context.Context) error {
 	cfg := gateway.Config{
-		ServiceToken:  os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
-		JWTSecret:     os.Getenv("LOOP_GATEWAY_JWT_SECRET"),
-		AdminToken:    os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
-		DeviceJournal: os.Getenv("LOOP_DEVICE_JOURNAL"),
-		ReceiptToken:  os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
-		HostURL:       os.Getenv("LOOP_HOST_URL"),
+		ServiceToken:       os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
+		JWTSecret:          os.Getenv("LOOP_GATEWAY_JWT_SECRET"),
+		AdminToken:         os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
+		CheckpointRedisURL: os.Getenv("LOOP_CHECKPOINT_REDIS_URL"), DeploymentID: os.Getenv("LOOP_DEPLOYMENT_ID"),
+		ReceiptToken: os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
+		HostURL:      os.Getenv("LOOP_HOST_URL"),
 	}
 	if origins := os.Getenv("LOOP_GATEWAY_ALLOWED_ORIGINS"); origins != "" {
 		cfg.AllowedOrigins = strings.Split(origins, ",")

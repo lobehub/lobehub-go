@@ -46,7 +46,7 @@ func TestForkedToolHistory(t *testing.T) {
 			}
 			wake(1)
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if len(h.input) != 1 || h.grants != 0 || h.invoked != 0 || h.action != nil {

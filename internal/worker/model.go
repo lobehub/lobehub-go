@@ -71,16 +71,23 @@ func (t *turn) model(ctx context.Context) error {
 	req.PlanDigest = fingerprint(raw)
 	now := time.Now().UnixMilli()
 	run := &v1.RunRecord{IterationNo: iterationNo, Provider: route.Provider, Model: route.Model, StartedAtMs: now, AttemptId: j.Attempt, RequestKey: req.RequestKey, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
+	run.ContextAccountingJson = t.accounting.JSON(req)
+	run.Adopted = j.adopted(run.Inputs)
+	j.AttemptDigest = req.RequestKey + "\n" + req.PlanDigest
 	if err = t.checkpoint(dispatched); err != nil {
 		return err
 	}
-	d.Pending = nil
+	t.inflightInputs, d.Pending = run.Inputs, nil
 	t.view.text(j.Attempt, "")
 	if j.Scope != "visitor" {
 		_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
 	}
 	t.contextPanel(ctx, req, run, "prepared")
 	evidence := t.streamAttempt(ctx, req, run)
+	t.inflightInputs = nil
+	if t.accessLost != nil {
+		return t.accessLost
+	}
 	run.FinishedAtMs = max(now, time.Now().UnixMilli())
 	if run.Usage != nil {
 		used := run.Usage.GetTotalTokens()
@@ -92,7 +99,7 @@ func (t *turn) model(ctx context.Context) error {
 	disposition := evidence.GetDisposition()
 	if disposition == "" {
 		disposition = "unknown"
-		if run.Response.Content != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil {
+		if run.Response.Content != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil || len(run.FileIds) > 0 {
 			disposition = "sent"
 		}
 	}
@@ -102,7 +109,7 @@ func (t *turn) model(ctx context.Context) error {
 		switch {
 		case run.ErrorClass != "":
 			d.NextIntent = "error"
-		case len(run.Response.ToolCalls) > 0:
+		case len(run.Response.ToolCalls) > 0 || t.actionChange:
 			d.NextIntent = "actions"
 		case len(d.Pending) > 0:
 			d.NextIntent = "model"
@@ -111,6 +118,9 @@ func (t *turn) model(ctx context.Context) error {
 		}
 	}
 	t.traceModel(req, run, evidence, changes)
+	if err = t.finishAttempt(run); err != nil {
+		return err
+	}
 	if err = t.checkpoint(running); err != nil {
 		return err
 	}
@@ -183,6 +193,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	defer cancel()
 	j := t.j
 	var content, reasoning strings.Builder
+	var draft draftProgress
 	var seq, chunk uint64
 	var evidence *v1.RequestEvidence
 	timer := time.NewTimer(t.nextRenewal())
@@ -220,9 +231,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 		select {
 		case <-ctx.Done():
 			return evidence
+		case update := <-t.updates():
+			t.toolProgress(ctx, update)
 		case <-t.signal:
 			if t.store.target(j) > j.Seen {
 				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+					return evidence
+				}
+				if err := t.startApproved(parent); err != nil && !errors.Is(err, errInboxAhead) {
 					return evidence
 				}
 			}
@@ -258,6 +274,22 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
+			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && t.store != nil && t.store.db != nil && j.token != "" {
+				if _, err := t.store.execute(ctx, j.Turn, "first", j.token, j.Epoch, j.Attempt, j.AttemptDigest); err != nil {
+					return evidence
+				}
+			}
+			if proto.Size(f)-len(f.Evidence.GetRequestJson()) <= maxOutputBytes {
+				if f.MetadataJson != "" && json.Valid([]byte(f.MetadataJson)) {
+					run.MetadataJson = f.MetadataJson
+				}
+				if f.SearchJson != "" && json.Valid([]byte(f.SearchJson)) {
+					run.SearchJson = f.SearchJson
+				}
+				if len(f.FileIds) > 0 {
+					run.FileIds = f.FileIds
+				}
+			}
 			if miss || f.Evidence.GetErrorClass() == "cache_miss" {
 				if miss || !cacheMissProof(candidate, f) {
 					run.ErrorClass = "cache_miss_conflict"
@@ -288,6 +320,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			content.WriteString(f.TextDelta)
+			draft.stage(t, run, content.String())
 			reasoning.WriteString(f.ReasoningDelta)
 			if f.TextDelta != "" {
 				t.view.text(j.Attempt, content.String())
@@ -308,7 +341,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				run.Response.ToolCalls = f.ToolCalls
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""
-				if content.Len() == 0 && len(f.ToolCalls) == 0 {
+				if content.Len() == 0 && len(f.ToolCalls) == 0 && len(run.FileIds) == 0 {
 					run.ErrorClass = "empty"
 				}
 			}

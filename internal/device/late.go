@@ -1,0 +1,111 @@
+package device
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"time"
+
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
+)
+
+func (h *Hub) detach(r record) error {
+	if r.Detached || r.Receipt != "" || r.Outcome.Status == "pending" {
+		return nil
+	}
+	return h.update(r.Target, r.DispatchID, func(cur *record) error {
+		if cur.Digest != r.Digest || cur.SessionEpoch != r.SessionEpoch {
+			return errConflict
+		}
+		cur.Detached = true
+		return nil
+	})
+}
+
+func (h *Hub) wakeLate() {
+	select {
+	case h.late <- struct{}{}:
+	default:
+	}
+}
+
+// Only one replica delivers a callback at a time. The lease is deliberately
+// independent of device session ownership. A failed sender never deletes the
+// callback, including after the original dispatch has expired.
+var leaseReceipt = redis.NewScript(redisNow + `
+local key = ARGV[1]
+if key == '' then
+  key = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now, 'LIMIT', 0, 1)[1]
+  if not key then return nil end
+end
+local raw = redis.call('HGET', KEYS[1], key)
+if not raw then return nil end
+local untilMs = tonumber(redis.call('HGET', KEYS[3], key) or '0')
+if untilMs > now then return nil end
+redis.call('HSET', KEYS[3], key, now + ARGV[3])
+redis.call('HSET', KEYS[4], key, ARGV[2])
+redis.call('ZADD', KEYS[2], now + ARGV[3], key)
+return {key,raw}
+`)
+
+var finishReceipt = redis.NewScript(redisNow + `
+if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('HDEL', KEYS[3], ARGV[1])
+redis.call('HDEL', KEYS[4], ARGV[1])
+if ARGV[3] == 'retry' and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
+  redis.call('ZADD', KEYS[2], now + 750, ARGV[1])
+else
+  redis.call('HDEL', KEYS[1], ARGV[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
+end
+return 1
+`)
+
+func (h *Hub) deliverReceipt(prefix, direct string) (string, bool) {
+	token := rand.Text()
+	keys := []string{prefix + "callbacks", prefix + "due", prefix + "leased", prefix + "leases"}
+	res, err := leaseReceipt.Run(h.ctx, h.db, keys, direct, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Slice()
+	if err != nil || len(res) != 2 {
+		return "retry", false
+	}
+	key, ok := res[0].(string)
+	raw, valid := res[1].(string)
+	var rec record
+	if !ok || !valid || json.Unmarshal([]byte(raw), &rec) != nil || h.keys(rec.Target).dispatch(rec.DispatchID) != key || rec.Outcome.Status != "completed" {
+		return "retry", false
+	}
+	state := h.deliver(rec, rec.Outcome.Result)
+	// Return a failed callback to the pool during graceful drain too. A
+	// hard crash is recovered through the lease deadline.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), durable.Timeout)
+	defer cancel()
+	_, _ = finishReceipt.Run(ctx, h.db, keys, key, token, state).Int()
+	return state, true
+}
+
+func (h *Hub) deliverNow(r record) string {
+	k := h.keys(r.Target)
+	state, _ := h.deliverReceipt(k.partition, k.dispatch(r.DispatchID))
+	return state
+}
+
+func (h *Hub) deliverLate() {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		for i := 0; i < durable.Partitions && h.ctx.Err() == nil; i++ {
+			for range 8 {
+				if _, ok := h.deliverReceipt(h.partition(i), ""); !ok {
+					break
+				}
+			}
+		}
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-h.late:
+		case <-tick.C:
+		}
+	}
+}

@@ -65,7 +65,9 @@ func TestListDevicesOnlyChecksBoundTargets(t *testing.T) {
 	}))
 	defer upstream.Close()
 	pool := newRPCPools(3)
-	s := &Service{pools: pool, cfg: Config{GatewayURL: upstream.URL, GatewayToken: token, ServiceToken: "synthetic-device-worker-service-token"}}
+	s := testScheduler(t, Config{})
+	s.pools = pool
+	s.cfg.GatewayURL, s.cfg.GatewayToken = upstream.URL, token
 	s.ready.Store(true)
 	host := httptest.NewServer(s.Handler())
 	defer host.Close()

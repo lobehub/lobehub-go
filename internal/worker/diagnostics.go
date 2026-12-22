@@ -1,17 +1,10 @@
 package worker
 
 import (
-	"bytes"
-	"context"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"time"
-
-	"connectrpc.com/connect"
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/plan"
@@ -22,13 +15,8 @@ const (
 	traceLimit  = 64 << 20
 )
 
-var (
-	traceDue  = []byte("diagnostics.v1")
-	traceLoss = []byte("incomplete.v1")
-)
-
 func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence, changes []plan.Change) {
-	if t.input.Plan.TracePolicy != "full" {
+	if t.j.TracePrefix == "" {
 		return
 	}
 	step := &v1.TraceStep{IterationNo: run.IterationNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
@@ -119,7 +107,7 @@ func equalRefs(a, b []string) bool {
 }
 
 func (t *turn) traceTool(a *v1.Action, m *v1.ModelMessage) {
-	if t.input.Plan.TracePolicy != "full" {
+	if t.j.TracePrefix == "" {
 		return
 	}
 	p := a.Proposal
@@ -151,7 +139,7 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 	loop["iterationNo"], loop["attemptId"], loop["actionId"], loop["schema"] = step.IterationNo, step.AttemptId, step.ActionId, traceSchema
 	fields["stepIndex"], fields["stepType"], fields["startedAt"], fields["completedAt"], fields["executionTimeMs"], fields["loop"] = step.Seq-1, step.Type, step.StartMs, step.EndMs, step.EndMs-step.StartMs, loop
 	payload, err := json.Marshal(fields)
-	if err != nil || len(payload) > 8<<20 {
+	if err != nil || len(payload) > 8<<20 || !traceSafe(payload) {
 		j.TraceIncomplete = true
 		return
 	}
@@ -162,12 +150,16 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 		j.TraceIncomplete = true
 		return
 	}
-	j.traceRecords = append(j.traceRecords, append([]byte{1}, raw...))
+	record := traceRecord{seq: step.Seq, data: append([]byte{1}, raw...)}
+	if step.Type == "call_llm" {
+		record.attempt = step.AttemptId
+	}
+	j.traceRecords = append(j.traceRecords, record)
 }
 
 func (t *turn) finalize() error {
 	j := t.j
-	if t.input.Plan.TracePolicy == "full" {
+	if j.TracePrefix != "" {
 		seal := &v1.TraceSeal{OperationId: j.Operation, TurnId: j.Turn, Epoch: j.Epoch, ExpectedSeq: j.TraceSeq, Status: j.Reason, Incomplete: j.TraceIncomplete || j.TraceSeq == 0}
 		if seal.Incomplete {
 			seal.Reason = "incomplete diagnostic capture"
@@ -176,127 +168,7 @@ func (t *turn) finalize() error {
 		if err != nil {
 			return err
 		}
-		j.traceRecords = append(j.traceRecords, append([]byte{2}, raw...))
+		j.traceRecords = append(j.traceRecords, traceRecord{seq: j.TraceSeq, data: append([]byte{2}, raw...)})
 	}
 	return t.store.update(j, 0)
-}
-
-// Diagnostics share the existing checkpoint transaction, but never await a
-// remote upload. Independent bounded storage protects the execution journal.
-func putDiagnostics(tx *bolt.Tx, j *job) error {
-	q := tx.Bucket(traceDue)
-	if j.TraceIncomplete {
-		if err := tx.Bucket(traceLoss).Put([]byte(j.Operation), []byte{1}); err != nil {
-			return err
-		}
-	}
-	for _, raw := range j.traceRecords {
-		if q.Sequence()+uint64(len(raw)) > traceLimit && raw[0] == 1 {
-			j.TraceIncomplete = true
-			if err := tx.Bucket(traceLoss).Put([]byte(j.Operation), []byte{1}); err != nil {
-				return err
-			}
-			continue
-		}
-		key := binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixMilli()))
-		key = append(key, raw[0])
-		key = append(key, sum(raw)...)
-		if q.Get(key) != nil {
-			continue
-		}
-		if err := q.Put(key, raw); err != nil {
-			return err
-		}
-		if err := q.SetSequence(q.Sequence() + uint64(len(raw))); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Service) shipDiagnostics(ctx context.Context) {
-	defer s.wg.Done()
-	idle := time.NewTicker(150 * time.Millisecond)
-	defer idle.Stop()
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
-		if s.shipOne(ctx) {
-			continue
-		}
-		select {
-		case <-s.stop:
-			return
-		case <-ctx.Done():
-			return
-		case <-idle.C:
-		}
-	}
-}
-
-func (s *Service) shipOne(ctx context.Context) bool {
-	var key, raw []byte
-	var op string
-	err := s.store.db.View(func(tx *bolt.Tx) error {
-		k, v := tx.Bucket(traceDue).Cursor().First()
-		if k == nil || binary.BigEndian.Uint64(k) > uint64(time.Now().UnixMilli()) {
-			return nil
-		}
-		key, raw = bytes.Clone(k), bytes.Clone(v)
-		return nil
-	})
-	if err != nil || len(raw) == 0 {
-		return false
-	}
-	req, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if raw[0] == 1 {
-		batch := &v1.TraceBatch{}
-		if err = proto.Unmarshal(raw[1:], batch); err == nil {
-			op = batch.OperationId
-			_, err = s.traces.Append(req, request(batch, s.cfg.ServiceToken))
-		}
-	} else {
-		seal := &v1.TraceSeal{}
-		if err = proto.Unmarshal(raw[1:], seal); err == nil {
-			op = seal.OperationId
-			err = s.store.db.View(func(tx *bolt.Tx) error {
-				if tx.Bucket(traceLoss).Get([]byte(op)) != nil {
-					seal.Incomplete = true
-					seal.Reason = "diagnostic gap"
-				}
-				return nil
-			})
-			if err == nil {
-				_, err = s.traces.Seal(req, request(seal, s.cfg.ServiceToken))
-			}
-		}
-	}
-	retry := err != nil && !definitive(connect.CodeOf(err)) && !errors.Is(err, context.Canceled)
-	err = s.store.db.Update(func(tx *bolt.Tx) error {
-		q := tx.Bucket(traceDue)
-		if err2 := q.Delete(key); err2 != nil {
-			return err2
-		}
-		if retry || errors.Is(err, context.Canceled) {
-			next := binary.BigEndian.AppendUint64(nil, uint64(time.Now().Add(time.Second*3).UnixMilli()))
-			return q.Put(append(next, key[8:]...), raw)
-		}
-		if err != nil && raw[0] == 1 && op != "" {
-			if err2 := tx.Bucket(traceLoss).Put([]byte(op), []byte{1}); err2 != nil {
-				return err2
-			}
-		} else if raw[0] == 2 && op != "" {
-			if err2 := tx.Bucket(traceLoss).Delete([]byte(op)); err2 != nil {
-				return err2
-			}
-		}
-		return q.SetSequence(q.Sequence() - uint64(len(raw)))
-	})
-	return err == nil
 }
