@@ -16,18 +16,21 @@ import (
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"github.com/lobehub/lobehub-go/internal/control"
 )
 
 type Config struct {
-	HostURL, AdapterURL, GatewayURL string
-	ServiceToken, GatewayToken      string
-	Path                            string
-	Concurrency                     int
-	QueueLimit                      int
-	TurnTimeout                     time.Duration
+	CheckpointRedisURL, DeploymentID string
+	HostURL, AdapterURL, GatewayURL  string
+	ServiceToken, GatewayToken       string
+	Path                             string
+	Concurrency                      int
+	QueueLimit                       int
+	TurnTimeout                      time.Duration
 }
 
 type Service struct {
+	control     *control.Store
 	pools       rpcPools
 	streamStops sync.Map // active single-model stop event -> context.CancelCauseFunc
 	cfg         Config
@@ -74,10 +77,19 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	var controls *control.Store
+	if cfg.CheckpointRedisURL != "" {
+		controls, err = control.Open(cfg.CheckpointRedisURL, cfg.DeploymentID, cfg.ServiceToken, cfg.Concurrency)
+		if err != nil {
+			store.db.Close()
+			return nil, err
+		}
+	}
 	pools := newRPCPools(cfg.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
-		cfg: cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
+		control: controls,
+		cfg:     cfg, store: store, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
 		pools:   pools,
 		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
 		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
@@ -110,6 +122,9 @@ func (s *Service) Handler() http.Handler {
 			h.ServeHTTP(w, r)
 		}))
 	}
+	if s.control != nil {
+		register(rpc.NewControlServiceHandler(s.control, connect.WithReadMaxBytes(128<<10)))
+	}
 	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
 	register(rpc.NewContextServiceHandler(s, connect.WithReadMaxBytes(16<<20)))
 	register(rpc.NewViewServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
@@ -134,7 +149,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		s.cancel()
 	}
 	s.pools.closeIdle()
-	return s.store.db.Close()
+	return errors.Join(s.control.Close(), s.store.db.Close())
 }
 
 func (s *Service) Wake(_ context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {

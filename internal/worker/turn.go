@@ -119,6 +119,9 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
 		}
+		if (t.state.NextIntent == "model" || t.state.NextIntent == "actions") && t.control != nil && !t.control.Available(ctx) {
+			return connect.NewError(connect.CodeUnavailable, errors.New("control store is not ready for dispatch"))
+		}
 		switch t.state.NextIntent {
 		case "model":
 			if (b.MaxRuns > 0 && uint32(len(t.state.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && t.state.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
@@ -243,7 +246,12 @@ func (t *turn) sync(ctx context.Context) error {
 	renewBy := time.Now().Add(renewInterval)
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	response, err := t.host.Sync(call, request(&v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}, t.cfg.ServiceToken))
+	syncReq := &v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}
+	var cached []*v1.Command
+	if t.control != nil && t.store.target(j) > j.Seen {
+		cached = t.cachedCommands(call, syncReq)
+	}
+	response, err := t.host.Sync(call, request(syncReq, t.cfg.ServiceToken))
 	if err != nil {
 		return err
 	}
@@ -251,6 +259,12 @@ func (t *turn) sync(ctx context.Context) error {
 	if res.Revoked {
 		t.state.NextIntent = "stopped"
 		return nil
+	}
+	if res.UseCachedCommands {
+		if len(cached) == 0 || res.AcceptedSeq != syncReq.CachedThrough || len(res.Commands) != 0 {
+			return invalid("invalid control acknowledgement")
+		}
+		res.Commands = cached
 	}
 	if res.HistoryRev != j.Revision {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
