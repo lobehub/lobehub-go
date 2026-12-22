@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -17,7 +16,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/worker"
 )
 
-// The child contains the real Worker, its listener, journal, queue and
+// The child contains the real Worker, its listener, Redis client, queue and
 // metrics. No browser, device, host or model fixture runs in this process.
 func TestGatewayLoadWorker(t *testing.T) {
 	if os.Getenv("LOOP_LOAD_CHILD") != "1" {
@@ -28,7 +27,6 @@ func TestGatewayLoadWorker(t *testing.T) {
 	if err := input.Decode(&cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Path = filepath.Join(t.TempDir(), "journal.db")
 	svc, err := worker.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +68,7 @@ func TestGatewayLoadWorker(t *testing.T) {
 			}
 		}
 		sample := map[string]uint64{}
-		for _, name := range []string{"active", "journal_jobs", "retries_total", "journal_rejected_total"} {
+		for _, name := range []string{"active", "redis_connections", "redis_idle_connections", "journal_jobs", "retries_total", "journal_rejected_total"} {
 			v, ok := metrics["loop_worker_"+name]
 			if !ok {
 				t.Fatal("missing metric", name)

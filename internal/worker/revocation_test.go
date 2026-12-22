@@ -28,6 +28,7 @@ func TestSharedAccessRevokedDuringImport(t *testing.T) {
 	if err := next.checkpoint(running); err != nil {
 		t.Fatal(err)
 	}
+	next.j.Reconcile = true
 	next.host = revokedHost{}
 	if code := connect.CodeOf(next.sync(context.Background())); code != connect.CodePermissionDenied {
 		t.Fatal("did not discard revoked claim", code)
@@ -43,15 +44,14 @@ func TestSharedAccessRevokedDuringImport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for epoch := uint64(1); epoch <= 2; epoch++ {
-		if next.shared.db.Exists(context.Background(), next.shared.keys(next.j, epoch)[1]).Val() != 0 {
-			t.Fatal("still holding private state", epoch)
-		}
+	if next.shared.db.Exists(context.Background(), next.shared.draftKeys(next.j)[1]).Val() != 0 {
+		t.Fatal("still holding private state")
 	}
 }
 
 func TestRevokedCompatibility(t *testing.T) {
 	tr := localJournal(t)
+	tr.j.Reconcile = true
 	tr.host = revokedHost{lease: 100}
 	if err := tr.sync(context.Background()); err != nil || tr.state.NextIntent != "stopped" {
 		t.Fatal("older host still expects a stopped commit", err)

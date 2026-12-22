@@ -71,16 +71,10 @@ func TestCheckpointDoesNotRevivePrivateStateOnNewOwner(t *testing.T) {
 	addLocalRun(tr, 20)
 	response := tr.state.Runs[0].Response
 	response.Provider, response.RouteRef, response.Signature, response.Reasoning = "p", "p/m", "opaque", "private"
-	recovery, err := tr.recovery()
-	if err != nil {
+	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
 	}
-	tr.input.Recovery = recovery
-	tr.state = nil
-	tr.j.Epoch++
-	if err := tr.restore(); err != nil {
-		t.Fatal(err)
-	}
+	tr = reopenLocal(t, tr)
 	out, err := tr.compile(compiler.Input{})
 	if err != nil {
 		t.Fatal(err)

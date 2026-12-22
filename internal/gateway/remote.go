@@ -33,7 +33,7 @@ func (s *Server) configurePeers() error {
 		return err
 	}
 	if s.devicePeer != nil {
-		if s.cfg.DeviceJournal != "" || s.cfg.ReceiptToken != "" || s.cfg.GrantToken != "" {
+		if s.cfg.ReceiptToken != "" || s.cfg.GrantToken != "" {
 			return errors.New("choose one device authority per route")
 		}
 		device.RegisterRemote(s.ctx, s.mux, s.cfg.ServiceToken, s.devicePeer)

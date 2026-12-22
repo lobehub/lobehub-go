@@ -22,7 +22,7 @@ func TestRenewalIsAnchoredAcrossModelAndActionBoundaries(t *testing.T) {
 		t.Fatal(wait)
 	}
 	active.input.Plan.LeaseUntilMs = now.Add(29 * time.Second).UnixMilli()
-	if wait := active.nextRenewal(); wait >= 0 {
-		t.Fatal("imminent expiry ignored")
+	if wait := active.nextRenewal(); wait <= 0 {
+		t.Fatal("stale host lease overrode Redis renewal")
 	}
 }

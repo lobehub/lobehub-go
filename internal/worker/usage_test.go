@@ -77,7 +77,7 @@ func TestUsageRejectedRetryThroughCommitAndTrace(t *testing.T) {
 	}
 	wake(1)
 	await(t, h.done)
-	await(t, h.sealed)
+	h.awaitDiagnostics(t)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.traces) != 2 || len(h.submitted) != 1 {

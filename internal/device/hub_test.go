@@ -5,10 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,7 +36,7 @@ func setup(t *testing.T, callback http.HandlerFunc) Config {
 	}
 	host := httptest.NewServer(callback)
 	t.Cleanup(host.Close)
-	return Config{Journal: filepath.Join(t.TempDir(), "devices.db"), HostURL: host.URL, ServiceToken: secret(), ReceiptToken: secret(), JWTSecret: secret()}
+	return Config{CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text(), HostURL: host.URL, ServiceToken: secret(), ReceiptToken: secret(), JWTSecret: secret()}
 }
 
 func start(t *testing.T, cfg Config) *fixture {
@@ -274,10 +274,14 @@ func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
 	if res, err := resumed.Probe(resumed.ctx, r); err != nil || res.Status != "completed" || string(res.Result) != string(stored) {
 		t.Fatal(res, err)
 	}
-	if err := resumed.prune(time.Now().Add(25 * time.Hour)); err != nil {
-		t.Fatal(err)
+	k := resumed.keys(r.Target)
+	for _, key := range []string{k.dispatch(r.DispatchID), k.call(r.OperationID, r.ToolCallID)} {
+		ttl, err := resumed.db.PTTL(resumed.ctx, key).Result()
+		if err != nil || ttl < 23*time.Hour || ttl > 25*time.Hour {
+			t.Fatal("invalid evidence TTL", ttl, err)
+		}
 	}
-	if _, err := resumed.Probe(resumed.ctx, r); err == nil {
-		t.Fatal("expired evidence")
+	if ttl, err := resumed.db.PTTL(resumed.ctx, k.base).Result(); err != nil || ttl != -1 {
+		t.Fatal("session metadata has an expiry", ttl, err)
 	}
 }

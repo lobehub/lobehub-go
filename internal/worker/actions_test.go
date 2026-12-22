@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -81,9 +82,9 @@ func (h *parallelHost) InvokeTool(ctx context.Context, r *connect.Request[v1.Inv
 		}
 	}
 	stamp := time.Now().UnixMilli()
-	body := fmt.Sprintf(`{"result":"%s"}`, q.Call.Id)
+	body := fmt.Sprintf(`{"content":"%s"}`, q.Call.Id)
 	if h.scenario == "stalled" {
-		body = `{"result":"unchanged"}`
+		body = `{"content":"unchanged"}`
 	}
 	receipt := &v1.Receipt{ReceiptId: "rcpt-" + q.ActionId, ActionId: q.ActionId, DispatchId: q.DispatchId, Status: "completed", StartedAtMs: stamp, FinishedAtMs: stamp, ResultJson: body, ResultDigest: sum([]byte(body))}
 	persisted := h.scenario == "persisted" || h.scenario == "wrong-proof" || h.scenario == "no-proof"
@@ -94,17 +95,26 @@ func (h *parallelHost) InvokeTool(ctx context.Context, r *connect.Request[v1.Inv
 			return err
 		}
 	}
+	if h.scenario == "no-proof" {
+		receipt.ResultDigest = nil
+	}
 	if h.scenario == "wrong-proof" {
 		receipt.ResultJson = "{}"
 		receipt.ResultDigest = sum([]byte(receipt.ResultJson))
 	}
-	return stream.Send(&v1.InvokeToolResponse{Seq: 1, DispatchId: q.DispatchId, Complete: true, Accepted: true, Receipt: receipt, ReceiptPersisted: persisted})
+	return stream.Send(&v1.InvokeToolResponse{Seq: 1, DispatchId: q.DispatchId, Complete: true, Accepted: true, Receipt: receipt})
 }
 
 func (h *parallelHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	a := h.byID[r.Msg.ActionId]
+	if a.Receipt != nil {
+		if !proto.Equal(a.Receipt, r.Msg.Receipt) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("receipt conflict"))
+		}
+		return connect.NewResponse(&v1.RecordReceiptResponse{Version: a.Version, Duplicate: true}), nil
+	}
 	if a.Status != "claimed" || r.Msg.Grant != "secret-grant" {
 		h.t.Error("invalid receipt")
 	}
@@ -203,7 +213,7 @@ func TestToolGroups(t *testing.T) {
 			}
 			wake(1)
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			result := h.submitted[0].GetResult()
@@ -222,7 +232,7 @@ func TestToolGroups(t *testing.T) {
 					t.Fatal("ambiguous group executed")
 				}
 			case "pending":
-				if len(group.byID) != 1 || h.invoked != 0 || len(result.Runs) != 3 || result.Runs[2].Inputs[0].ToolCallId != "2" || !strings.Contains(result.Runs[2].Inputs[0].Content, "pending_approval") {
+				if len(group.byID) != 2 || h.invoked != 0 || len(result.Runs) != 3 || result.Runs[2].Inputs[0].ToolCallId != "2" || !strings.Contains(result.Runs[2].Inputs[0].Content, "pending_approval") {
 					t.Fatal("lost pending identity", len(group.byID), len(result.Runs))
 				}
 			case "same-id":
@@ -238,7 +248,7 @@ func TestToolGroups(t *testing.T) {
 					t.Fatal("registered oversized group", h.invoked, len(group.byID), result.FinishReason)
 				}
 			case "capped":
-				if h.invoked != 0 || len(result.Runs) != 3 || result.FinishReason != "tool_call_repeat_limit" || len(result.Runs[1].Inputs) == 0 || !strings.Contains(result.Runs[1].Inputs[0].Content, "tool_call_budget_exceeded") {
+				if h.invoked != 0 || len(result.Runs) != 3 || result.FinishReason != "tool_call_repeat_limit" || len(result.Runs[1].Inputs) == 0 || !strings.Contains(result.Runs[1].Inputs[0].Content, "call limit") {
 					t.Fatal("did not explain or stop exhausted calls", h.invoked, len(result.Runs), result.FinishReason)
 				}
 			case "persisted":

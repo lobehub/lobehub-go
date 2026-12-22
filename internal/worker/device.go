@@ -56,7 +56,7 @@ func (t *turn) boundRequest(p *v1.Proposal, f deviceBinding) device.Request {
 	return device.Request{Target: t.deviceTarget(p), Authority: t.j.DeviceAuthority, RouteVersion: f.Route, SessionEpoch: f.Session, OperationID: t.j.Turn, ToolCallID: p.Call.Id, ActionID: p.ActionId, DispatchID: p.DispatchId}
 }
 func claimRequest(j *job, p *v1.Proposal, executor string, version uint64) *v1.ClaimRequest {
-	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target}
+	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target, DispatchId: p.DispatchId}
 }
 
 func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Receipt {
@@ -189,8 +189,11 @@ func (t *turn) probeDevices(ctx context.Context) error {
 		if receipt == nil {
 			continue
 		}
-		_, err = t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: receipt}, t.cfg.ServiceToken))
-		if err != nil && !definitive(connect.CodeOf(err)) {
+		if t.grants == nil {
+			t.grants = map[string]string{}
+		}
+		t.grants[p.ActionId] = c.Grant
+		if err = t.acceptReceipt(ctx, j.Turn, j.Generation, j.Epoch, c, receipt); err != nil {
 			return err
 		}
 	}

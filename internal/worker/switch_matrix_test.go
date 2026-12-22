@@ -57,8 +57,10 @@ func (h *routeMatrixHost) RecordReceipt(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
+	if res.Msg.Duplicate {
+		return res, nil
+	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	iterationNo := h.byID[req.Msg.ActionId].Proposal.IterationNo
 	if iterationNo == 3 && h.child != nil {
 		// Completion races the switch back. Replay a stale running update
@@ -66,16 +68,23 @@ func (h *routeMatrixHost) RecordReceipt(ctx context.Context, req *connect.Reques
 		a := h.child
 		stale := proto.CloneOf(a)
 		stamp := time.Now().UnixMilli()
-		body := `{"result":"late-child-42"}`
+		body := `{"content":"late-child-42"}`
 		a.Status = "completed"
 		a.Version++
 		a.Receipt = &v1.Receipt{ActionId: a.Proposal.ActionId, DispatchId: a.Proposal.DispatchId, ReceiptId: "late", Status: "completed", StartedAtMs: stamp, FinishedAtMs: stamp, ResultJson: body, ResultDigest: sum([]byte(body))}
 		for _, snapshot := range []*v1.Action{a, stale, a} {
 			seq := uint64(2 + len(h.commands))
-			h.commands = append(h.commands, &v1.Command{Seq: seq, CommandId: fmt.Sprint("child-", seq), Kind: "receipt", Action: proto.CloneOf(snapshot)})
+			kind := "receipt"
+			if snapshot.Receipt == nil {
+				kind = "decision"
+			}
+			h.commands = append(h.commands, &v1.Command{Seq: seq, CommandId: fmt.Sprint("child-", seq), Kind: kind, Action: proto.CloneOf(snapshot)})
 		}
 	}
 	h.advance(iterationNo)
+	seq := uint64(len(h.commands) + 1)
+	h.mu.Unlock()
+	h.wake(seq)
 	return res, nil
 }
 
@@ -89,6 +98,7 @@ func (h *routeMatrixHost) advance(iterationNo uint32) {
 			read.Executor, read.WaitInTurn = "child", false
 		}
 		p.Tools = append(p.Tools, read)
+		h.commands = append(h.commands, &v1.Command{Seq: uint64(len(h.commands) + 2), CommandId: "tools-changed", Kind: "invalidate"})
 		return
 	case 2:
 		p.Route.Provider, p.Route.Model, p.Route.RouteRef, p.Route.AuthorizationRef = "anthropic", "claude-opus-4-8", "matrix-b", "account-b"
@@ -159,7 +169,7 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 	}
 	wake(1)
 	await(t, h.done)
-	await(t, h.sealed)
+	h.awaitDiagnostics(t)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := h.submitted[0].GetResult()

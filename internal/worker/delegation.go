@@ -100,17 +100,17 @@ func (t *turn) delegate(ctx context.Context) error {
 	t.state.NextIntent = "actions"
 	if a == nil {
 		q := &v1.RegisterRequest{TurnId: t.j.Turn, Epoch: t.j.Epoch, RegistrationId: p.AttemptId, Versions: plan.Versions, Proposals: []*v1.Proposal{p}}
-		response, err := t.actions.Register(ctx, request(q, t.cfg.ServiceToken))
+		registered, err := t.registerGroup(ctx, q, nil)
 		if err != nil {
 			if definitive(connect.CodeOf(err)) {
 				return t.finishDelegation(nil, "error", 0)
 			}
 			return err
 		}
-		if len(response.Msg.Actions) != 1 || !validDelegatedAction(response.Msg.Actions[0], p) {
+		if len(registered) != 1 || !validDelegatedAction(registered[0], p) {
 			return invalid("mismatched CLI registration")
 		}
-		t.action(response.Msg.Actions[0])
+		t.action(registered[0])
 		return t.checkpoint(running)
 	}
 	switch a.Status {
@@ -139,7 +139,7 @@ func (t *turn) delegate(ctx context.Context) error {
 func (t *turn) finishDelegation(a *v1.Action, reason string, sourceSeq uint64) error {
 	j, plan := t.j, t.input.Plan
 	call := plan.DelegatedCall
-	if j.TraceSeq == 0 && plan.TracePolicy == "full" {
+	if j.TraceSeq == 0 && j.TracePrefix != "" {
 		start, end := a.GetReceipt().GetStartedAtMs(), a.GetReceipt().GetFinishedAtMs()
 		if start <= 0 {
 			start = time.Now().UnixMilli()
@@ -152,7 +152,7 @@ func (t *turn) finishDelegation(a *v1.Action, reason string, sourceSeq uint64) e
 	}
 	// The host owns the already-persisted conversation. Never include the
 	// session nonce, opaque CLI body, prompts or credentials in a Commit.
-	result := &v1.ModelResult{AttemptId: call.Id, FinishReason: reason, TraceSeq: j.TraceSeq, CauseId: plan.CauseId}
+	result := &v1.ModelResult{AttemptId: call.Id, FinishReason: reason, CauseId: plan.CauseId}
 	if reason == "error" {
 		result.ErrorMessage = "External agent execution failed"
 	}

@@ -2,187 +2,153 @@ package worker
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"io"
+	"regexp"
+	"sync/atomic"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
+	"unicode/utf8"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-)
-
-// One due key per operation. Appends sort by sequence and then digest,
-// ahead of every terminal record, even if they share a millisecond. A
-// blocked operation does not block a different operation's archive.
-var (
-	traceReady   = []byte("diagnostic_schedule.v2")
-	tracePending = []byte("diagnostic_records.v2")
-	// The first due key of a fresh group, indexed by operation, permits
-	// a terminal or parked turn to wake a partial batch without scanning.
-	traceGathering = []byte("diagnostic_gathering.v2")
+	"github.com/lobehub/lobehub-go/internal/durable"
 )
 
 const (
-	traceSenders        = 4
-	traceBatchSteps     = 64
-	traceBatchBytes     = 1 << 20
-	traceControlReserve = 1 << 20
-	traceGatherWindow   = 10 * time.Second
-	traceTerminalDelay  = 250 * time.Millisecond
+	traceBatchSteps   = 64
+	traceBatchBytes   = 1 << 20
+	traceGatherWindow = 10 * time.Second
+	traceWorkers      = 4
+	traceLease        = 2 * time.Minute
 )
 
+type archiveUpdate struct {
+	Deployment  string
+	Operation   string
+	Root        string
+	ExpiresAtMs int64
+	Epoch       uint64
+	Previous    *v1.TracePublication
+	Batches     []*v1.TraceBatch
+	Timings     map[uint64]traceTiming // newly staged model attempts, keyed by Trace step
+	Seal        *v1.TraceSeal
+	Signals     json.RawMessage
+	Summary     json.RawMessage
+	Parked      bool
+	Loss        bool
+}
+
 type traceRecord struct {
-	seq  uint64
-	data []byte // kind byte followed by the immutable wire payload
+	seq     uint64
+	data    []byte
+	attempt string
 }
 
-func dueKey(at time.Time, id []byte) []byte {
-	return append(binary.BigEndian.AppendUint64(nil, uint64(at.UnixMilli())), id...)
-}
-func traceKey(id []byte, r traceRecord) []byte {
-	key := make([]byte, 0, sha256.Size*2+9)
-	key = append(key, id...)
-	key = append(key, r.data[0])
-	key = binary.BigEndian.AppendUint64(key, r.seq)
-	return append(key, sum(r.data)...)
+type diagnostics struct {
+	service *Service
+	archive traceArchive
+	enabled atomic.Bool
 }
 
-func moreRecords(q *bolt.Bucket, id []byte) bool {
-	k, _ := q.Cursor().Seek(id)
-	return bytes.HasPrefix(k, id)
+func newDiagnostics(s *Service, archive traceArchive) *diagnostics {
+	d := &diagnostics{service: s, archive: archive}
+	d.enabled.Store(archive != nil)
+	return d
 }
 
-func enqueueTrace(tx *bolt.Tx, id []byte, r traceRecord) error {
-	q := tx.Bucket(tracePending)
-	key := traceKey(id, r)
-	if q.Get(key) != nil {
-		return nil
+func traceRoot(workspace, user, op string) string {
+	name := []byte{'['}
+	if workspace == "" {
+		name = append(name, "null"...)
+	} else {
+		name = appendJSString(name, workspace)
 	}
-	if !moreRecords(q, id) {
-		// Coalesce from first arrival, never extend the window for later
-		// steps. This does not defer ongoing drains or change retry backoff.
-		due := dueKey(time.Now().Add(traceGatherWindow), id)
-		if err := tx.Bucket(traceGathering).Put(id, due); err != nil {
-			return err
+	name = appendJSString(append(name, ','), user)
+	name = append(name, ']')
+	return "agent-traces/v1/" + fingerprint(name) + "/" + fingerprint([]byte(op)) + "/"
+}
+
+// A plan only names its own immutable tenant and operation. Do not let
+// diagnostic configuration or expiry break an otherwise valid execution.
+func (s *Service) bindTrace(j *job, p *v1.Plan) {
+	j.TracePrefix, j.TraceExpiry = "", 0
+	if p.GetTracePolicy() != "full" || s.diagnostics == nil || !s.diagnostics.enabled.Load() {
+		return
+	}
+	if p.TracePrefix != traceRoot(j.Workspace, j.User, j.Operation) || j.Turn != j.Operation || j.User == "" ||
+		p.TraceExpiresAtMs <= time.Now().UnixMilli() || p.TraceExpiresAtMs > time.Now().Add(3651*24*time.Hour).UnixMilli() {
+		j.TraceIncomplete = true
+		return
+	}
+	j.TracePrefix, j.TraceExpiry = p.TracePrefix, p.TraceExpiresAtMs
+}
+
+var forbiddenTraceKey = regexp.MustCompile("(?i)^(authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret|private[-_]?key|grant|credential|authorizationRef)$")
+var errUnsafeTrace = errors.New("sensitive or malformed trace envelope")
+
+// Check structured keys, including escaped JSON keys. A quoted prompt or
+// tool argument that happens to contain header names remains plain text.
+func traceSafe(data []byte) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if !safeTraceValue(d, 0) {
+		return false
+	}
+	_, err := d.Token()
+	return err == io.EOF
+}
+
+// Walk tokens directly. Decoding into a map first could discard an earlier
+// credential envelope hidden by a repeated parent field in a raw extension.
+func safeTraceValue(d *json.Decoder, depth int) bool {
+	if depth > 80 {
+		return false
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return true
+	}
+	if delim != '[' && delim != '{' {
+		return false
+	}
+	for d.More() {
+		if delim == '{' {
+			k, err := d.Token()
+			key, ok := k.(string)
+			if err != nil || !ok || forbiddenTraceKey.MatchString(key) {
+				return false
+			}
 		}
-		if err := tx.Bucket(traceReady).Put(due, []byte{0, 0}); err != nil {
-			return err
+		if !safeTraceValue(d, depth+1) {
+			return false
 		}
 	}
-	if err := q.Put(key, r.data); err != nil {
-		return err
-	}
-	return q.SetSequence(q.Sequence() + uint64(len(key)+len(r.data)))
+	last, err := d.Token()
+	return err == nil && (delim == '[' && last == json.Delim(']') || delim == '{' && last == json.Delim('}'))
 }
 
-func flushPartial(tx *bolt.Tx, id []byte) error {
-	groups := tx.Bucket(traceGathering)
-	old := groups.Get(id)
-	if old == nil {
-		return nil
-	}
-	soon := dueKey(time.Now().Add(traceTerminalDelay), id)
-	q := tx.Bucket(traceReady)
-	if bytes.Compare(old, soon) > 0 && q.Get(old) != nil {
-		if err := q.Delete(old); err != nil {
-			return err
-		}
-		if err := q.Put(soon, []byte{0, 0}); err != nil {
-			return err
-		}
-	}
-	return groups.Delete(id)
+func diagnosticKeys(deployment, op string) []string {
+	root := durable.TurnKey(deployment, op) + ":trace"
+	prefix := durable.Prefix(deployment, durable.Partition(op))
+	return []string{root, root + ":queue", prefix + "traceStats", prefix + "traceDue", prefix + "traceExpiry"}
 }
 
-// Diagnostics share the business checkpoint transaction. No synchronous
-// upload, reconstruction of history or separate fsync is needed. Reserve
-// a bounded control budget for explicit loss markers and terminal records.
-func putDiagnostics(tx *bolt.Tx, j *job) error {
-	flush := j.TraceSeq > 0 && (j.Phase == committing || j.Phase == notifying || j.Phase == parking)
-	if len(j.traceRecords) == 0 && !flush {
-		return nil
+// The business CAS in scheduler.lua also stages every newly captured byte.
+// A full spool records the gap without refusing a checkpoint. There is no
+// extra network hop, and uploads never run on the execution goroutine.
+func (s *journal) traceArgs(j *job, args []any) []any {
+	if j.TracePrefix == "" || len(j.traceRecords) == 0 && j.Phase != parking && !j.TraceIncomplete {
+		return append(args, "", 0, 0, false)
 	}
-	pending := tx.Bucket(tracePending)
-	id := sum([]byte(j.Operation))
+	args = append(args, j.TracePrefix, j.TraceExpiry, len(j.traceRecords), j.TraceIncomplete)
 	for _, r := range j.traceRecords {
-		flush = flush || r.data[0] == 2
-		size := pending.Sequence() + tx.Bucket(traceDue).Sequence() + uint64(len(r.data)+2*sha256.Size+9)
-		if size > traceLimit && (r.data[0] == 1 || size > traceLimit+traceControlReserve) {
-			j.TraceIncomplete = true
-			// If even the reserved control budget is exhausted, the host's
-			// independent settlement check reports the absent terminal.
-			if _, err := tx.Bucket(traceLoss).NextSequence(); err != nil {
-				return err
-			}
-			continue
-		}
-		if r.data[0] == 2 && j.TraceIncomplete {
-			if err := tx.Bucket(traceLoss).Put(id, []byte{1}); err != nil {
-				return err
-			}
-		}
-		if err := enqueueTrace(tx, id, r); err != nil {
-			return err
-		}
+		args = append(args, r.seq, r.data, r.attempt)
 	}
-	if flush {
-		return flushPartial(tx, id)
-	}
-	return nil
-}
-
-// Upgrade only undelivered originals. A cold worker never scans a trace,
-// including on a restart with a large backlog. Migration is bounded per
-// transaction and runs on the asynchronous delivery path.
-func (s *Service) migrateDiagnostics() error {
-	return s.store.db.Update(func(tx *bolt.Tx) error {
-		old := tx.Bucket(traceDue)
-		n := 0
-		for i := 0; i < traceBatchSteps && n < traceBatchBytes; i++ {
-			key, raw := old.Cursor().First()
-			if key == nil {
-				break
-			}
-			var op string
-			r := traceRecord{data: bytes.Clone(raw)}
-			if len(raw) > 1 && raw[0] == 1 {
-				b := new(v1.TraceBatch)
-				if proto.Unmarshal(raw[1:], b) == nil && len(b.Steps) > 0 {
-					op, r.seq = b.OperationId, b.Steps[0].Seq
-				}
-			} else if len(raw) > 1 && raw[0] == 2 {
-				seal := new(v1.TraceSeal)
-				if proto.Unmarshal(raw[1:], seal) == nil {
-					op, r.seq = seal.OperationId, seal.ExpectedSeq
-				}
-			}
-			loss := tx.Bucket(traceLoss)
-			if op != "" {
-				id := sum([]byte(op))
-				if loss.Get([]byte(op)) != nil {
-					if err := loss.Put(id, []byte{1}); err != nil {
-						return err
-					}
-					if err := loss.Delete([]byte(op)); err != nil {
-						return err
-					}
-				}
-				if err := enqueueTrace(tx, id, r); err != nil {
-					return err
-				}
-			} else if _, err := loss.NextSequence(); err != nil {
-				return err
-			}
-			n += len(raw)
-			if err := old.Delete(key); err != nil {
-				return err
-			}
-		}
-		if uint64(n) > old.Sequence() {
-			return errors.New("invalid diagnostic backlog size")
-		}
-		return old.SetSequence(old.Sequence() - uint64(n))
-	})
+	return args
 }

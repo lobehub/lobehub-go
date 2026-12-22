@@ -1,16 +1,16 @@
 package device
 
 import (
+	"context"
+	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
-	"time"
+	"strconv"
 
-	bolt "go.etcd.io/bbolt"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
 )
 
 // Only dispatch evidence and the projected response are retained. Do not
@@ -27,228 +27,280 @@ type record struct {
 }
 
 var (
-	actions      = []byte("device.actions.v1")
-	calls        = []byte("device.calls.v1")
-	expiry       = []byte("device.expiry.v1")
-	sessions     = []byte("device.sessions.v1")
-	unsettled    = []byte("device.unsettled.v1")
-	lateReceipts = []byte("device.late.v1")
-	errConflict  = errors.New("conflict")
-	errMissing   = errors.New("unregistered")
+	errConflict = errors.New("conflict")
+	errMissing  = errors.New("unregistered")
 )
-
-func open(path string) (*bolt.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
-	if err != nil {
-		return nil, err
-	}
-	db.MaxBatchDelay = time.Millisecond
-	if err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{actions, calls, expiry, sessions, unsettled, lateReceipts, ptyNonces} {
-			if _, e := tx.CreateBucketIfNotExists(name); e != nil {
-				return e
-			}
-		}
-		return nil
-	}); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
-}
 
 func digest(raw []byte) string {
 	d := sha256.Sum256(raw)
 	return hex.EncodeToString(d[:])
 }
 
-func callKey(op, tool string) []byte { return []byte(op + "\x00" + tool) }
 func indexKey(t Target, id string) []byte {
 	return []byte(t.UserID + "\x00" + t.WorkspaceID + "\x00" + t.DeviceID + "\x00" + id)
 }
-func save(tx *bolt.Tx, r record) error {
-	raw, err := json.Marshal(r)
+
+func (h *Hub) partition(partition int) string {
+	return durable.Prefix(h.cfg.DeploymentID, partition) + "device:"
+}
+
+type deviceKeys struct {
+	base, partition string
+}
+
+func (h *Hub) keys(t Target) deviceKeys {
+	id := digest(indexKey(t, ""))
+	prefix := h.partition(durable.Partition(id))
+	return deviceKeys{prefix + id, prefix}
+}
+func (k deviceKeys) dispatch(id string) string { return k.base + ":dispatch:" + digest([]byte(id)) }
+func (k deviceKeys) call(op, tool string) string {
+	return k.base + ":call:" + digest([]byte(op+"\x00"+tool))
+}
+
+const redisNow = `
+local t = redis.call('TIME')
+local now = t[1] * 1000 + math.floor(t[2] / 1000)
+`
+
+// Session identity survives both an empty replay cache and a change of peers.
+// Fence takeover only while a physical write is in progress, with an upper
+// bound so a crashed socket never prevents a reconnect.
+var sessionScript = redis.NewScript(redisNow + `
+local prev = tonumber(redis.call('HGET', KEYS[1], 'route') or '0')
+local version = tonumber(ARGV[1])
+if version < prev or version > 9007199254740991 then return 0 end
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+if redis.call('ZCARD', KEYS[2]) > 0 then return 0 end
+local epoch = redis.call('HINCRBY', KEYS[1], 'epoch', 1)
+redis.call('HSET', KEYS[1], 'route', ARGV[1])
+return epoch
+`)
+
+func (h *Hub) sessionEpoch(t Target) (uint64, error) {
+	k := h.keys(t)
+	epoch, err := sessionScript.Run(h.ctx, h.db, []string{k.base, k.base + ":sending"}, h.cfg.RouteVersion).Uint64()
+	if err != nil || epoch == 0 || epoch > 1<<53-1 {
+		return 0, errConflict
+	}
+	return epoch, nil
+}
+
+const currentEpoch = `
+if redis.call('HGET', KEYS[1], 'route') ~= ARGV[1] or
+   redis.call('HGET', KEYS[1], 'epoch') ~= ARGV[2] then return 0 end
+`
+
+var deliveryFence = redis.NewScript(redisNow + currentEpoch + `
+redis.call('ZADD', KEYS[2], now + ARGV[4], ARGV[3])
+redis.call('PEXPIRE', KEYS[2], ARGV[4])
+return 1
+`)
+
+func (h *Hub) fence(ctx context.Context, s *session) (func(), bool) {
+	if s == nil || s.ctx.Err() != nil || !h.current(s, false) {
+		return nil, false
+	}
+	k := h.keys(s.Target)
+	token := rand.Text()
+	matched, err := deliveryFence.Run(ctx, h.db, []string{k.base, k.base + ":sending"}, s.RouteVersion, s.SessionEpoch, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Int()
+	if err != nil || matched != 1 {
+		return nil, false
+	}
+	return func() { _ = h.db.ZRem(h.ctx, k.base+":sending", token).Err() }, true
+}
+
+func (h *Hub) sessionCurrent(s *session) bool {
+	epoch, err := h.db.HGet(s.ctx, h.keys(s.Target).base, "epoch").Uint64()
+	return err == nil && epoch == s.SessionEpoch
+}
+
+// Reservation, both identities and the reconnect index share one hash slot.
+// The payload is never sent when Redis lost the reply to this script.
+var reserveDispatch = redis.NewScript(redisNow + currentEpoch + `
+local deadline = tonumber(ARGV[3])
+if deadline <= now or deadline > now + 86400000 then return {0} end
+local prior = redis.call('GET', KEYS[2])
+if prior then return {2, prior} end
+if redis.call('EXISTS', KEYS[3]) == 1 then return {0} end
+local expires = deadline + 86400000
+redis.call('ZADD', KEYS[4], expires, KEYS[2])
+if redis.call('PTTL', KEYS[4]) < expires - now then redis.call('PEXPIREAT', KEYS[4], expires) end
+redis.call('SET', KEYS[3], KEYS[2], 'PXAT', expires)
+redis.call('SET', KEYS[2], ARGV[4], 'PXAT', expires)
+return {1}
+`)
+
+func (h *Hub) reserve(req Request) (record, bool, error) {
+	if !req.valid() {
+		return record{}, false, errConflict
+	}
+	raw, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return record{}, false, err
 	}
-	index := indexKey(r.Target, r.DispatchID)
-	if r.Outcome.Status == "completed" {
-		err = tx.Bucket(unsettled).Delete(index)
-	} else {
-		err = tx.Bucket(unsettled).Put(index, []byte(r.DispatchID))
+	rec := record{Request: req, Digest: digest(raw), Outcome: Result{Status: "unknown"}}
+	if req.Identifier == DelegatedNamespace {
+		session := DelegatedSession(req.Arguments)
+		if req.ToolName != DelegatedTool || req.ToolCallID != DelegatedCallID(req.OperationID) || session == "" {
+			return record{}, false, errConflict
+		}
+		rec.SessionDigest = digest([]byte(session))
 	}
+	rec.Arguments, rec.CandidateIDs = nil, nil
+	raw, err = json.Marshal(rec)
 	if err != nil {
-		return err
+		return record{}, false, err
 	}
-	return tx.Bucket(actions).Put([]byte(r.DispatchID), raw)
-}
-func load(tx *bolt.Tx, key []byte) (record, error) {
-	var r record
-	raw := tx.Bucket(actions).Get(key)
-	if raw == nil {
-		return r, errMissing
+	k := h.keys(req.Target)
+	values, err := reserveDispatch.Run(h.ctx, h.db, []string{k.base, k.dispatch(req.DispatchID), k.call(req.OperationID, req.ToolCallID), k.base + ":pending"}, max(1, req.RouteVersion), req.SessionEpoch, req.DeadlineMS, raw).Slice()
+	if err != nil {
+		return record{}, false, err
 	}
-	err := json.Unmarshal(raw, &r)
-	return r, err
-}
-
-// An epoch alone cannot distinguish a reconnect on an old rolling replica.
-// Record the highest route per target at the fixed shard, in the same
-// transaction as the epoch. A Redis loss must not undo this decision. A
-// fully stopped standalone process has no competing ingress generations.
-func (h *Hub) checkRoute(tx *bolt.Tx, req Request, advance bool) error {
-	if h.replicas == nil {
-		return nil
+	if len(values) == 1 && values[0] == int64(1) {
+		return rec, true, nil
 	}
-	version := max(1, req.RouteVersion)
-	bucket := tx.Bucket(sessions)
-	key := []byte(routeID(req.Target))
-	floor := uint64(1)
-	if raw := bucket.Get(key); raw != nil {
-		if len(raw) != 8 {
-			return errConflict
+	if len(values) == 2 && values[0] == int64(2) {
+		var prev record
+		if prior, ok := values[1].(string); ok && json.Unmarshal([]byte(prior), &prev) == nil && prev.Digest == rec.Digest && prev.Target == req.Target && prev.DispatchID == req.DispatchID {
+			return prev, false, nil
 		}
-		floor = binary.BigEndian.Uint64(raw)
 	}
-	if version < floor || version > 1<<53-1 {
-		return errConflict
-	}
-	if advance && version > floor {
-		return bucket.Put(key, binary.BigEndian.AppendUint64(nil, version))
-	}
-	return nil
+	return record{}, false, errConflict
 }
 
-// Register before the first byte leaves the gateway. An uncertain delivery
-// survives process restarts and must never be converted to a fresh dispatch.
-func (h *Hub) reserveLocal(request Request, fingerprint, sessionDigest string) (record, bool, error) {
-	var r record
-	created := false
-	err := h.db.Update(func(tx *bolt.Tx) error {
-		id := []byte(request.DispatchID)
-		old, err := load(tx, id)
-		if err == nil {
-			if old.Digest != fingerprint {
-				return errConflict
-			}
-			r = old
-			return nil
-		}
-		if !errors.Is(err, errMissing) {
-			return err
-		}
-		if err := h.checkRoute(tx, request, false); err != nil {
-			return err
-		}
-		key := callKey(request.OperationID, request.ToolCallID)
-		if tx.Bucket(calls).Get(key) != nil {
-			return errConflict
-		}
-		if err = tx.Bucket(calls).Put(key, id); err != nil {
-			return err
-		}
-		request.Arguments = nil
-		r = record{Request: request, Digest: fingerprint, SessionDigest: sessionDigest, Outcome: Result{Status: "unknown"}}
-		if err = save(tx, r); err != nil {
-			return err
-		}
-		until := time.UnixMilli(request.DeadlineMS).Add(24 * time.Hour).UnixMilli()
-		index := append(binary.BigEndian.AppendUint64(nil, uint64(until)), id...)
-		created = true
-		return tx.Bucket(expiry).Put(index, nil)
-	})
-	return r, created, err
-}
-
-func (h *Hub) findLocal(t Target, id, op, tool string) (record, error) {
-	var r record
-	err := h.db.View(func(tx *bolt.Tx) error {
-		key := []byte(id)
-		if id == "" {
-			key = tx.Bucket(calls).Get(callKey(op, tool))
-			if key == nil {
-				return errMissing
-			}
-		}
+func (h *Hub) find(t Target, id, op, tool string) (record, error) {
+	k := h.keys(t)
+	key := k.dispatch(id)
+	if id == "" {
 		var err error
-		r, err = load(tx, key)
+		key, err = h.db.Get(h.ctx, k.call(op, tool)).Result()
+		if errors.Is(err, redis.Nil) {
+			return record{}, errMissing
+		}
 		if err != nil {
-			return err
+			return record{}, err
 		}
-		if r.Target != t || op != "" && op != r.OperationID || tool != "" && tool != r.ToolCallID {
-			return errMissing
-		}
-		return nil
-	})
-	return r, err
+	}
+	raw, err := h.db.Get(h.ctx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return record{}, errMissing
+	}
+	if err != nil {
+		return record{}, err
+	}
+	var rec record
+	if json.Unmarshal(raw, &rec) != nil || rec.Target != t || k.dispatch(rec.DispatchID) != key || op != "" && rec.OperationID != op || tool != "" && rec.ToolCallID != tool {
+		return record{}, errMissing
+	}
+	return rec, nil
 }
 
-func (h *Hub) updateLocal(t Target, id string, change func(*record) error) error {
-	return h.db.Update(func(tx *bolt.Tx) error {
-		r, err := load(tx, []byte(id))
+// Compare immutable bytes. A replay retries against the latest version, never
+// overwriting an earlier completion with progress or silently changing scope.
+// A detached response is copied to the independent, unexpired receipt queue
+// before acknowledging it. Dispatch TTL must not delete an unacknowledged job.
+var saveRecord = redis.NewScript(redisNow + `
+local prior = redis.call('GET', KEYS[1])
+if not prior then return -1 end
+if prior ~= ARGV[1] then return 0 end
+if ARGV[3] == '1' then redis.call('ZREM', KEYS[2], KEYS[1]) end
+if ARGV[4] == 'queue' then
+  redis.call('HSET', KEYS[3], KEYS[1], ARGV[2])
+  redis.call('ZADD', KEYS[4], 'NX', now + tonumber(ARGV[5]), KEYS[1])
+elseif ARGV[4] == 'ack' then
+  redis.call('HDEL', KEYS[3], KEYS[1])
+  redis.call('ZREM', KEYS[4], KEYS[1])
+end
+redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+return 1
+`)
+
+func (h *Hub) update(t Target, id string, change func(*record) error) error {
+	k := h.keys(t)
+	key := k.dispatch(id)
+	for range 8 {
+		before, err := h.db.Get(h.ctx, key).Bytes()
+		if errors.Is(err, redis.Nil) {
+			return errMissing
+		}
 		if err != nil {
 			return err
 		}
-		if r.Target != t {
-			return errMissing
+		var r record
+		if json.Unmarshal(before, &r) != nil || r.Target != t || r.DispatchID != id {
+			return errConflict
 		}
 		if err = change(&r); err != nil {
 			return err
 		}
-		if r.Detached && r.Direct && r.Outcome.Status == "completed" {
-			idx := tx.Bucket(lateReceipts)
-			key := []byte(id)
-			if r.Receipt != "" {
-				if err = idx.Delete(key); err != nil {
-					return err
-				}
-			} else if idx.Get(key) == nil {
-				if err = idx.Put(key, []byte{}); err != nil {
-					return err
-				}
-				tx.OnCommit(h.wakeLate)
+		r.Revision++
+		after, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		done := r.Outcome.Status == "completed"
+		mode, delay := "", int64(0)
+		switch {
+		case r.Receipt != "":
+			mode = "ack"
+		case done && (r.Detached || !r.Direct):
+			mode = "queue"
+			if !r.Direct {
+				// A normal completion has an inline first delivery. On process
+				// death another replica resumes it after the HTTP timeout.
+				delay = handshakeTimeout.Milliseconds()
 			}
 		}
-		r.Revision++
-		return save(tx, r)
-	})
+		status, err := saveRecord.Run(h.ctx, h.db, []string{key, k.base + ":pending", k.partition + "callbacks", k.partition + "due"}, before, after, done, mode, delay).Int()
+		if err != nil {
+			return err
+		}
+		if status == -1 {
+			return errMissing
+		}
+		if status == 1 {
+			if mode == "queue" && delay == 0 {
+				h.wakeLate()
+			}
+			return nil
+		}
+	}
+	return errConflict
 }
 
-// Bound cleanup work without scanning the device population.
-func (h *Hub) prune(now time.Time) error {
-	return h.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(expiry)
-		for range 256 {
-			key, _ := b.Cursor().First()
-			if key == nil || binary.BigEndian.Uint64(key) > uint64(now.UnixMilli()) {
-				break
-			}
-			idx := append([]byte(nil), key...)
-			r, err := load(tx, idx[8:])
-			if err != nil {
-				return err
-			}
-			if err = tx.Bucket(calls).Delete(callKey(r.OperationID, r.ToolCallID)); err != nil {
-				return err
-			}
-			if err = tx.Bucket(actions).Delete(idx[8:]); err != nil {
-				return err
-			}
-			if r.Detached && r.Direct {
-				if err = tx.Bucket(lateReceipts).Delete(idx[8:]); err != nil {
-					return err
-				}
-			}
-			if err = tx.Bucket(unsettled).Delete(indexKey(r.Target, r.DispatchID)); err != nil {
-				return err
-			}
-			if err = b.Delete(idx); err != nil {
-				return err
-			}
+func (h *Hub) unresolved(s *session) ([]Request, error) {
+	k := h.keys(s.Target)
+	now, err := h.db.Time(h.ctx).Result()
+	if err != nil {
+		return nil, err
+	}
+	key := k.base + ":pending"
+	if err := h.db.ZRemRangeByScore(h.ctx, key, "-inf", strconv.FormatInt(now.UnixMilli(), 10)).Err(); err != nil {
+		return nil, err
+	}
+	ids, err := h.db.ZRange(h.ctx, key, 0, 127).Result()
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	rows, err := h.db.MGet(h.ctx, ids...).Result()
+	if err != nil {
+		return nil, err
+	}
+	var out []Request
+	for i, row := range rows {
+		if row == nil {
+			continue
 		}
-		return nil
-	})
+		var rec record
+		value, ok := row.(string)
+		if !ok || json.Unmarshal([]byte(value), &rec) != nil || rec.Target != s.Target || k.dispatch(rec.DispatchID) != ids[i] {
+			return nil, errConflict
+		}
+		if rec.SessionEpoch < s.SessionEpoch && rec.Outcome.Status != "completed" {
+			// No arguments, URLs, credentials or executable offers on reconnect.
+			out = append(out, Request{Target: rec.Target, DispatchID: rec.DispatchID, OperationID: rec.OperationID, ActionID: rec.ActionID, ToolCallID: rec.ToolCallID, DeadlineMS: rec.DeadlineMS})
+		}
+	}
+	return out, nil
 }

@@ -121,7 +121,12 @@ func (h *Hub) complete(s *session, m envelope) string {
 		if r.Receipt == "delivered" {
 			return "delivered"
 		}
-		return h.deliver(r, r.Outcome.Result)
+		if r.Direct && !r.Detached {
+			if err := h.detach(r); err != nil {
+				return "retry"
+			}
+		}
+		return h.deliverNow(r)
 	}
 	// Keep the original evidence before external I/O. A retry of the
 	// callback after an uncertain response uses the exact same dispatch ID.
@@ -146,7 +151,7 @@ func (h *Hub) complete(s *session, m envelope) string {
 	// Release any waiting call once the journal owns the evidence. The host
 	// independently deduplicates the callback against a direct response.
 	h.resolve(pendingDispatch{r.Target, r.SessionEpoch, r.DispatchID}, Result{Status: "completed", Result: m.Result})
-	return h.deliver(r, m.Result)
+	return h.deliverNow(r)
 }
 
 func (h *Hub) deliver(r record, body json.RawMessage) string {
@@ -185,7 +190,7 @@ func (h *Hub) deliver(r record, body json.RawMessage) string {
 		}
 	}
 	first := false
-	if h.update(r.Target, r.DispatchID, func(rec *record) error {
+	err = h.update(r.Target, r.DispatchID, func(rec *record) error {
 		if rec.Digest != r.Digest || rec.SessionEpoch != r.SessionEpoch {
 			return errConflict
 		}
@@ -196,7 +201,8 @@ func (h *Hub) deliver(r record, body json.RawMessage) string {
 			state = rec.Receipt
 		}
 		return nil
-	}) != nil {
+	})
+	if err != nil && !errors.Is(err, errMissing) {
 		return "retry"
 	}
 	if first && state == "delivered" {

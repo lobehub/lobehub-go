@@ -1,15 +1,15 @@
 package device
 
 import (
-	"encoding/binary"
+	"context"
+	"crypto/rand"
+	"encoding/json"
 	"time"
 
-	bolt "go.etcd.io/bbolt"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
 )
 
-// Synchronous clients have no completion ACK/retry protocol. Once the
-// waiting worker leaves, responsibility for any actual reply passes to the
-// original journal owner. No evidence is inferred from timeout or cancel.
 func (h *Hub) detach(r record) error {
 	if r.Detached || r.Receipt != "" || r.Outcome.Status == "pending" {
 		return nil
@@ -30,55 +30,82 @@ func (h *Hub) wakeLate() {
 	}
 }
 
-// One bounded sender per shard. It sleeps without an open connection. A
-// transient error leaves the dispatch ID in Bolt for the normal 15s sweep
-// or a restart. Network I/O always happens outside of a storage transaction.
+// Only one replica delivers a callback at a time. The lease is deliberately
+// independent of device session ownership. A failed sender never deletes the
+// callback, including after the original dispatch has expired.
+var leaseReceipt = redis.NewScript(redisNow + `
+local key = ARGV[1]
+if key == '' then
+  key = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now, 'LIMIT', 0, 1)[1]
+  if not key then return nil end
+end
+local raw = redis.call('HGET', KEYS[1], key)
+if not raw then return nil end
+local untilMs = tonumber(redis.call('HGET', KEYS[3], key) or '0')
+if untilMs > now then return nil end
+redis.call('HSET', KEYS[3], key, now + ARGV[3])
+redis.call('HSET', KEYS[4], key, ARGV[2])
+redis.call('ZADD', KEYS[2], now + ARGV[3], key)
+return {key,raw}
+`)
+
+var finishReceipt = redis.NewScript(redisNow + `
+if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('HDEL', KEYS[3], ARGV[1])
+redis.call('HDEL', KEYS[4], ARGV[1])
+if ARGV[3] == 'retry' and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
+  redis.call('ZADD', KEYS[2], now + 750, ARGV[1])
+else
+  redis.call('HDEL', KEYS[1], ARGV[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
+end
+return 1
+`)
+
+func (h *Hub) deliverReceipt(prefix, direct string) (string, bool) {
+	token := rand.Text()
+	keys := []string{prefix + "callbacks", prefix + "due", prefix + "leased", prefix + "leases"}
+	res, err := leaseReceipt.Run(h.ctx, h.db, keys, direct, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Slice()
+	if err != nil || len(res) != 2 {
+		return "retry", false
+	}
+	key, ok := res[0].(string)
+	raw, valid := res[1].(string)
+	var rec record
+	if !ok || !valid || json.Unmarshal([]byte(raw), &rec) != nil || h.keys(rec.Target).dispatch(rec.DispatchID) != key || rec.Outcome.Status != "completed" {
+		return "retry", false
+	}
+	state := h.deliver(rec, rec.Outcome.Result)
+	// Return a failed callback to the pool during graceful drain too. A
+	// hard crash is recovered through the lease deadline.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), durable.Timeout)
+	defer cancel()
+	_, _ = finishReceipt.Run(ctx, h.db, keys, key, token, state).Int()
+	return state, true
+}
+
+func (h *Hub) deliverNow(r record) string {
+	k := h.keys(r.Target)
+	state, _ := h.deliverReceipt(k.partition, k.dispatch(r.DispatchID))
+	return state
+}
+
 func (h *Hub) deliverLate() {
-	startup := true
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
 	for {
-		var after []byte
-		for h.ctx.Err() == nil {
-			var r record
-			now := time.Now()
-			err := h.db.View(func(tx *bolt.Tx) error {
-				cursor := tx.Bucket(lateReceipts).Cursor()
-				for key, next := cursor.Seek(after); key != nil; key, next = cursor.Next() {
-					if !startup && len(next) == 8 && binary.BigEndian.Uint64(next) > uint64(now.UnixMilli()) {
-						continue
-					}
-					after = append(append([]byte(nil), key...), 0)
-					rec, err := load(tx, key)
-					if err != nil {
-						return err
-					}
-					if rec.Receipt != "" || !rec.Direct || !rec.Detached || rec.Outcome.Status != "completed" ||
-						time.UnixMilli(rec.DeadlineMS).Add(24*time.Hour).Before(now) {
-						continue
-					}
-					r = rec
+		for i := 0; i < durable.Partitions && h.ctx.Err() == nil; i++ {
+			for range 8 {
+				if _, ok := h.deliverReceipt(h.partition(i), ""); !ok {
 					break
 				}
-				return nil
-			})
-			if err != nil || r.DispatchID == "" {
-				break
-			}
-			if h.deliver(r, r.Outcome.Result) == "retry" && h.ctx.Err() == nil {
-				_ = h.db.Update(func(tx *bolt.Tx) error {
-					index := tx.Bucket(lateReceipts)
-					key := []byte(r.DispatchID)
-					if index.Get(key) == nil {
-						return nil
-					}
-					return index.Put(key, binary.BigEndian.AppendUint64(nil, uint64(time.Now().Add(10*time.Second).UnixMilli())))
-				})
 			}
 		}
-		startup = false
 		select {
 		case <-h.ctx.Done():
 			return
 		case <-h.late:
+		case <-tick.C:
 		}
 	}
 }

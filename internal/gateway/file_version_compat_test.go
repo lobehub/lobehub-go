@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"io"
 	"os"
 	"os/exec"
@@ -44,7 +45,7 @@ func TestProductFileVersion(t *testing.T) {
 				cfg.DeviceBridge = startPeer(t, root, "device", `{"keys":[]}`, cfg.JWTSecret)
 				endpoint = strings.Replace(cfg.DeviceBridge.URL, "ws", "http", 1)
 			} else {
-				cfg.DeviceJournal = filepath.Join(t.TempDir(), "device.db")
+				cfg.CheckpointRedisURL, cfg.DeploymentID = testredis.URL(t), rand.Text()
 				cfg.HostURL = "http://127.0.0.1:1"
 				cfg.ReceiptToken = secret()
 			}

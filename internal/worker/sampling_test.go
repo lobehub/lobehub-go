@@ -48,7 +48,7 @@ func TestSamplingDowngradeThroughPhysicalAttempts(t *testing.T) {
 			}
 			wake(1)
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if len(h.input) != tc.want || len(h.traces) != tc.want || h.submitted[0].GetResult().FinishReason != tc.reason {

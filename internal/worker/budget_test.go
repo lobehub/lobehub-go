@@ -34,7 +34,7 @@ func TestBudgetFeedbackWithReportedLimit(t *testing.T) {
 			wake(1)
 			await(t, h.done)
 			if scenario != "before-dispatch" {
-				await(t, h.sealed)
+				h.awaitDiagnostics(t)
 			}
 			h.mu.Lock()
 			defer h.mu.Unlock()

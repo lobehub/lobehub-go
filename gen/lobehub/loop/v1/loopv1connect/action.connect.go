@@ -33,8 +33,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ActionServiceRegisterProcedure is the fully-qualified name of the ActionService's Register RPC.
-	ActionServiceRegisterProcedure = "/lobehub.loop.v1.ActionService/Register"
+	// ActionServiceRequestApprovalProcedure is the fully-qualified name of the ActionService's
+	// RequestApproval RPC.
+	ActionServiceRequestApprovalProcedure = "/lobehub.loop.v1.ActionService/RequestApproval"
 	// ActionServiceClaimProcedure is the fully-qualified name of the ActionService's Claim RPC.
 	ActionServiceClaimProcedure = "/lobehub.loop.v1.ActionService/Claim"
 	// ActionServiceRecordReceiptProcedure is the fully-qualified name of the ActionService's
@@ -44,7 +45,7 @@ const (
 
 // ActionServiceClient is a client for the lobehub.loop.v1.ActionService service.
 type ActionServiceClient interface {
-	Register(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error)
+	RequestApproval(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error)
 	Claim(context.Context, *connect.Request[v1.ClaimRequest]) (*connect.Response[v1.ClaimResponse], error)
 	RecordReceipt(context.Context, *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error)
 }
@@ -60,10 +61,10 @@ func NewActionServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 	baseURL = strings.TrimRight(baseURL, "/")
 	actionServiceMethods := v1.File_lobehub_loop_v1_action_proto.Services().ByName("ActionService").Methods()
 	return &actionServiceClient{
-		register: connect.NewClient[v1.RegisterRequest, v1.RegisterResponse](
+		requestApproval: connect.NewClient[v1.RegisterRequest, v1.RegisterResponse](
 			httpClient,
-			baseURL+ActionServiceRegisterProcedure,
-			connect.WithSchema(actionServiceMethods.ByName("Register")),
+			baseURL+ActionServiceRequestApprovalProcedure,
+			connect.WithSchema(actionServiceMethods.ByName("RequestApproval")),
 			connect.WithClientOptions(opts...),
 		),
 		claim: connect.NewClient[v1.ClaimRequest, v1.ClaimResponse](
@@ -83,14 +84,14 @@ func NewActionServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // actionServiceClient implements ActionServiceClient.
 type actionServiceClient struct {
-	register      *connect.Client[v1.RegisterRequest, v1.RegisterResponse]
-	claim         *connect.Client[v1.ClaimRequest, v1.ClaimResponse]
-	recordReceipt *connect.Client[v1.RecordReceiptRequest, v1.RecordReceiptResponse]
+	requestApproval *connect.Client[v1.RegisterRequest, v1.RegisterResponse]
+	claim           *connect.Client[v1.ClaimRequest, v1.ClaimResponse]
+	recordReceipt   *connect.Client[v1.RecordReceiptRequest, v1.RecordReceiptResponse]
 }
 
-// Register calls lobehub.loop.v1.ActionService.Register.
-func (c *actionServiceClient) Register(ctx context.Context, req *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
-	return c.register.CallUnary(ctx, req)
+// RequestApproval calls lobehub.loop.v1.ActionService.RequestApproval.
+func (c *actionServiceClient) RequestApproval(ctx context.Context, req *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
+	return c.requestApproval.CallUnary(ctx, req)
 }
 
 // Claim calls lobehub.loop.v1.ActionService.Claim.
@@ -105,7 +106,7 @@ func (c *actionServiceClient) RecordReceipt(ctx context.Context, req *connect.Re
 
 // ActionServiceHandler is an implementation of the lobehub.loop.v1.ActionService service.
 type ActionServiceHandler interface {
-	Register(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error)
+	RequestApproval(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error)
 	Claim(context.Context, *connect.Request[v1.ClaimRequest]) (*connect.Response[v1.ClaimResponse], error)
 	RecordReceipt(context.Context, *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error)
 }
@@ -117,10 +118,10 @@ type ActionServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewActionServiceHandler(svc ActionServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	actionServiceMethods := v1.File_lobehub_loop_v1_action_proto.Services().ByName("ActionService").Methods()
-	actionServiceRegisterHandler := connect.NewUnaryHandler(
-		ActionServiceRegisterProcedure,
-		svc.Register,
-		connect.WithSchema(actionServiceMethods.ByName("Register")),
+	actionServiceRequestApprovalHandler := connect.NewUnaryHandler(
+		ActionServiceRequestApprovalProcedure,
+		svc.RequestApproval,
+		connect.WithSchema(actionServiceMethods.ByName("RequestApproval")),
 		connect.WithHandlerOptions(opts...),
 	)
 	actionServiceClaimHandler := connect.NewUnaryHandler(
@@ -137,8 +138,8 @@ func NewActionServiceHandler(svc ActionServiceHandler, opts ...connect.HandlerOp
 	)
 	return "/lobehub.loop.v1.ActionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case ActionServiceRegisterProcedure:
-			actionServiceRegisterHandler.ServeHTTP(w, r)
+		case ActionServiceRequestApprovalProcedure:
+			actionServiceRequestApprovalHandler.ServeHTTP(w, r)
 		case ActionServiceClaimProcedure:
 			actionServiceClaimHandler.ServeHTTP(w, r)
 		case ActionServiceRecordReceiptProcedure:
@@ -152,8 +153,8 @@ func NewActionServiceHandler(svc ActionServiceHandler, opts ...connect.HandlerOp
 // UnimplementedActionServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedActionServiceHandler struct{}
 
-func (UnimplementedActionServiceHandler) Register(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ActionService.Register is not implemented"))
+func (UnimplementedActionServiceHandler) RequestApproval(context.Context, *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ActionService.RequestApproval is not implemented"))
 }
 
 func (UnimplementedActionServiceHandler) Claim(context.Context, *connect.Request[v1.ClaimRequest]) (*connect.Response[v1.ClaimResponse], error) {

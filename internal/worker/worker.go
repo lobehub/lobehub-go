@@ -14,46 +14,40 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
-	"github.com/lobehub/lobehub-go/internal/control"
 )
 
 type Config struct {
+	TraceS3                          TraceS3Config
 	CheckpointRedisURL, DeploymentID string
 	HostURL, AdapterURL, GatewayURL  string
 	ServiceToken, GatewayToken       string
 	MetricsToken                     string
-	Path                             string
 	Concurrency                      int
 	QueueLimit                       int
 	TurnTimeout                      time.Duration
 }
 
 type Service struct {
-	control      *control.Store
-	snapshots    rpc.RecoveryObjectServiceClient
-	shared       *sharedJournal
-	pools        rpcPools
-	metrics      workerMetrics
-	streamStops  sync.Map // active single-model stop event -> context.CancelCauseFunc
-	tracePick    sync.Mutex
-	traceSending sync.Map // one in-flight batch per operation
-	cfg          Config
-	store        *journal
-	host         rpc.TurnServiceClient
-	adapter      rpc.AdapterServiceClient
-	actions      rpc.ActionServiceClient
-	traces       rpc.TraceServiceClient
-	views        sync.Map // operation ID -> *liveView
-	signals      sync.Map // durable job key -> chan struct{}
-	notify       chan struct{}
-	stop         chan struct{}
-	once         sync.Once
-	ready        atomic.Bool
-	active       atomic.Int64
-	wg           sync.WaitGroup
-	cancel       context.CancelFunc
+	traceConfigured bool
+	shared          *sharedJournal
+	diagnostics     *diagnostics
+	pools           rpcPools
+	metrics         workerMetrics
+	cfg             Config
+	store           *journal
+	host            rpc.TurnServiceClient
+	adapter         rpc.AdapterServiceClient
+	actions         rpc.ActionServiceClient
+	views           sync.Map // operation ID -> *liveView
+	signals         sync.Map // durable job key -> chan struct{}
+	notify          chan struct{}
+	stop            chan struct{}
+	once            sync.Once
+	ready           atomic.Bool
+	active          atomic.Int64
+	wg              sync.WaitGroup
+	cancel          context.CancelFunc
 }
 
 func New(cfg Config) (*Service, error) {
@@ -79,44 +73,46 @@ func New(cfg Config) (*Service, error) {
 	if cfg.TurnTimeout == 0 {
 		cfg.TurnTimeout = 24 * time.Hour
 	}
-	if cfg.Path == "" || cfg.Concurrency < 1 || cfg.Concurrency > 4096 || cfg.QueueLimit < 1 || cfg.TurnTimeout < time.Second {
-		return nil, errors.New("invalid journal path or worker limits")
+	if cfg.Concurrency < 1 || cfg.Concurrency > 4096 || cfg.QueueLimit < 1 || cfg.TurnTimeout < time.Second {
+		return nil, errors.New("invalid worker limits")
 	}
-	store, err := openJournal(cfg.Path, cfg.QueueLimit)
+	archive, err := openTraceArchive(cfg)
 	if err != nil {
 		return nil, err
 	}
+	cfg.TraceS3 = TraceS3Config{}
 	shared, err := openShared(cfg)
 	if err != nil {
-		store.db.Close()
 		return nil, err
 	}
+	store := openJournal(shared, cfg.QueueLimit)
 	pools := newRPCPools(cfg.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
-		snapshots: rpc.NewRecoveryObjectServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
-		pools:     pools,
-		host:      rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
-		adapter:   rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
-		actions:   rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
-		traces:    rpc.NewTraceServiceClient(pools.trace, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
+		pools:   pools,
+		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
+		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
+		actions: rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
 	}
-	if shared != nil {
-		s.control = control.Using(shared.db, cfg.DeploymentID, cfg.ServiceToken)
-	}
+	store.service = s
+	s.diagnostics = newDiagnostics(s, archive)
+	s.traceConfigured = archive != nil
+	slog.Info("trace storage", "configured", s.traceConfigured)
 	s.ready.Store(true)
-	s.wg.Add(1 + traceSenders)
-	if shared != nil {
-		s.wg.Add(4)
-		go s.writeSnapshots(ctx)
-		go s.recoverDiagnostics(ctx)
-		go s.writeDrafts(ctx)
-		go s.listenHints(ctx)
-	}
-	for range traceSenders {
-		go s.shipDiagnostics(ctx)
-	}
+	s.wg.Add(3)
+	go s.listenHints(ctx)
+	go s.writeDrafts(ctx)
+	s.wg.Go(func() {
+		gc, stopGC := context.WithCancel(ctx)
+		defer stopGC()
+		s.wg.Go(func() { s.collectExecutions(gc) })
+		select {
+		case <-s.stop:
+		case <-ctx.Done():
+		}
+	})
+	s.startDiagnostics(ctx)
 	go s.run(ctx)
 	return s, nil
 }
@@ -128,7 +124,7 @@ func (s *Service) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !s.ready.Load() {
+		if !s.ready.Load() || s.store.db.Ping(context.Background()).Err() != nil {
 			http.Error(w, "not ready", http.StatusServiceUnavailable)
 			return
 		}
@@ -143,10 +139,9 @@ func (s *Service) Handler() http.Handler {
 			h.ServeHTTP(w, r)
 		}))
 	}
-	if s.control != nil {
-		register(rpc.NewControlServiceHandler(s.control, connect.WithReadMaxBytes(128<<10)))
-	}
-	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
+	s.registerRuntime(register)
+	s.registerTrace(register)
+	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(17<<20)))
 	register(rpc.NewContextServiceHandler(s, connect.WithReadMaxBytes(16<<20)))
 	register(rpc.NewViewServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
 	return mux
@@ -170,49 +165,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		s.cancel()
 	}
 	s.pools.closeIdle()
-	if s.shared != nil {
-		return errors.Join(s.shared.db.Close(), s.store.db.Close())
-	}
 	return s.store.db.Close()
-}
-
-func (s *Service) Wake(ctx context.Context, req *connect.Request[v1.WakeRequest]) (*connect.Response[v1.WakeResponse], error) {
-	if req.Msg.Kind == "stop" {
-		return s.stopStream(req.Msg)
-	}
-	if !s.ready.Load() {
-		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
-	}
-	r := req.Msg
-	if strings.TrimSpace(r.TurnId) == "" || len(r.TurnId) > 256 || r.EventId == "" || len(r.EventId) > 256 || r.Generation == 0 || r.AcceptedSeq == 0 || len(r.WorkspaceKey) > 256 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid wake request"))
-	}
-	switch r.Kind {
-	case "", "start", "command", "receipt", "resume", "final", "expire":
-	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid wake kind"))
-	}
-	start := time.Now()
-	highest, err := s.store.enqueueTarget(r)
-	s.elapsed(mWake, start)
-	if err != nil {
-		s.metrics.rejected.Add(1)
-		switch {
-		case errors.Is(err, errFull):
-			return nil, connect.NewError(connect.CodeResourceExhausted, err)
-		case errors.Is(err, errMismatch):
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
-		default:
-			return nil, connect.NewError(connect.CodeUnavailable, errors.New("cannot persist wake"))
-		}
-	}
-	key := string((&job{Turn: r.TurnId, Generation: r.Generation}).key())
-	s.wakeOwner(ctx, key, r.Kind, highest)
-	select {
-	case s.notify <- struct{}{}:
-	default:
-	}
-	return connect.NewResponse(&v1.WakeResponse{AcceptedSeq: highest}), nil
 }
 
 func (s *Service) run(ctx context.Context) {
@@ -234,7 +187,7 @@ func (s *Service) run(ctx context.Context) {
 			if j == nil {
 				break
 			}
-			key := string(j.key())
+			key := j.Turn
 			active[key] = true
 			last = j.WorkspaceKey
 			groups[key] = last
@@ -246,13 +199,20 @@ func (s *Service) run(ctx context.Context) {
 				s.observe(mQueue, time.Since(time.Unix(0, j.Due)))
 				defer func() { s.active.Add(-1); finished <- key }()
 				deadline, cancel := context.WithTimeout(ctx, s.cfg.TurnTimeout)
-				defer cancel()
+				finishedLease := make(chan struct{})
+				go s.store.keepLease(deadline, cancel, j, finishedLease)
 				err := s.advance(deadline, j)
+				cancel()
+				<-finishedLease
+				if errors.Is(err, errSuperseded) {
+					return
+				}
 				code := connect.CodeOf(err)
 				if err == nil || definitive(code) {
 					reason := ""
 					if err != nil {
 						reason = code.String()
+						s.metrics.rejected.Add(1)
 						slog.Warn("turn rejected by host", "turn", j.Turn, "phase", j.Phase, "code", reason)
 					}
 					if err = s.store.remove(j, reason); err != nil {
@@ -265,8 +225,8 @@ func (s *Service) run(ctx context.Context) {
 				j.Retries++
 				s.metrics.retries.Add(1)
 				delay := time.Second << min(j.Retries-1, 6)
-				if err = s.store.update(j, delay); err != nil {
-					slog.Error("cannot save pending turn", "turn", j.Turn)
+				if err = s.store.retry(j, delay); err != nil {
+					slog.Error("cannot reschedule pending turn", "turn", j.Turn)
 				}
 			}()
 		}

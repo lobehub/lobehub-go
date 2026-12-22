@@ -74,6 +74,9 @@ func TestBuiltinToolMaterialAcrossLiveSwitches(t *testing.T) {
 				{Kind: "catalog", Origin: "builtin-tools", Id: "tools", Text: "tool-only catalog"},
 			}
 			original := proto.CloneOf(h.plan)
+			h.adopt = func(q *v1.AdoptFollowUpsRequest) (*v1.AdoptFollowUpsResponse, error) {
+				return &v1.AdoptFollowUpsResponse{Messages: []*v1.ModelMessage{{Id: fmt.Sprint("u", q.SeenSeq), Role: "user", Content: "continue"}}}, nil
+			}
 			h.provider = func(i int, _ *v1.StreamModelRequest) *v1.StreamModelResponse {
 				if i > 2 {
 					return nil
@@ -96,7 +99,7 @@ func TestBuiltinToolMaterialAcrossLiveSwitches(t *testing.T) {
 				seq := uint64(len(h.commands) + 2)
 				h.commands = append(h.commands,
 					&v1.Command{Seq: seq, CommandId: fmt.Sprint("route-", seq), Kind: "switch", Provider: p.Route.Provider, Model: p.Route.Model},
-					&v1.Command{Seq: seq + 1, CommandId: fmt.Sprint("steer-", seq), Kind: "steer", MessageId: fmt.Sprint("u", seq), Text: "continue"},
+					&v1.Command{Seq: seq + 1, CommandId: fmt.Sprint("steer-", seq), Kind: "followUps"},
 				)
 				h.mu.Unlock()
 				wake(seq + 1)

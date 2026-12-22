@@ -117,7 +117,7 @@ func TestNativeConnectRuntime(t *testing.T) {
 				wake(1)
 				await(t, h.done)
 				if h.plan.TracePolicy == "full" {
-					await(t, h.sealed)
+					h.awaitDiagnostics(t)
 				}
 				h.mu.Lock()
 				defer h.mu.Unlock()

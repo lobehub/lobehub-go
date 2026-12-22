@@ -6,7 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"log/slog"
+
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,7 +17,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
-	bolt "go.etcd.io/bbolt"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -30,10 +31,10 @@ const (
 )
 
 type Config struct {
-	RouteVersion                                                        uint64
-	Cluster                                                             *ClusterConfig
-	Journal, HostURL, JWTSecret, ServiceToken, ReceiptToken, GrantToken string
-	AllowedOrigins                                                      []string
+	RouteVersion                                                                                 uint64
+	Cluster                                                                                      *ClusterConfig
+	CheckpointRedisURL, DeploymentID, HostURL, JWTSecret, ServiceToken, ReceiptToken, GrantToken string
+	AllowedOrigins                                                                               []string
 }
 
 type Stats struct{ Devices, Terminals, Dispatches, Receipts, Pending uint64 }
@@ -43,7 +44,7 @@ type Hub struct {
 	replicas             *replicas
 	routes               map[string]*session
 	cfg                  Config
-	db                   *bolt.DB
+	db                   *redis.Client
 	http                 *http.Client
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -57,7 +58,7 @@ type Hub struct {
 	dispatches, receipts atomic.Uint64
 }
 
-// Different journal shards may legitimately contain equal dispatch IDs.
+// Different devices may legitimately contain equal dispatch IDs.
 // Route synchronous results with the authenticated socket's full identity.
 type pendingDispatch struct {
 	Target
@@ -152,8 +153,8 @@ func New(cfg Config) (*Hub, error) {
 		return nil, errors.New("invalid device route version")
 	}
 	u, err := url.Parse(cfg.HostURL)
-	if cfg.Journal == "" || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, errors.New("device journal and host base URL required")
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, errors.New("device host base URL required")
 	}
 	keys := []string{cfg.ServiceToken, cfg.ReceiptToken, cfg.JWTSecret}
 	if cfg.GrantToken != "" {
@@ -168,7 +169,7 @@ func New(cfg Config) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := open(cfg.Journal)
+	db, err := durable.Open(cfg.CheckpointRedisURL, cfg.DeploymentID, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +247,14 @@ func (h *Hub) Close() error {
 	return h.db.Close()
 }
 
+func (h *Hub) RedisConnections() (total, idle uint64) {
+	if h.db == nil {
+		return 0, 0
+	}
+	p := h.db.PoolStats()
+	return uint64(p.TotalConns + p.PubSubStats.Active), uint64(p.IdleConns)
+}
+
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -274,11 +283,10 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	if full || h.ctx.Err() != nil || h.draining.Load() {
 		return nil, errors.New("session limit")
 	}
-	res, err := h.journal(peerRequest{Method: "epoch", Packet: packet{Request: Request{Target: t, RouteVersion: h.cfg.RouteVersion}}})
-	if err != nil || res.Epoch == 0 || res.Epoch > 1<<53-1 {
-		return nil, errRouting
+	epoch, err := h.sessionEpoch(t)
+	if err != nil {
+		return nil, err
 	}
-	epoch := res.Epoch
 	ctx, cancel := context.WithCancel(h.ctx)
 	s := &session{Info: Info{Target: t, Online: true, RouteVersion: h.cfg.RouteVersion, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
@@ -360,9 +368,6 @@ func (h *Hub) reap() {
 				}
 			}
 			h.mu.Unlock()
-			if err := h.prune(now); err != nil {
-				slog.Warn("device journal cleanup failed")
-			}
 			h.wakeLate()
 		}
 	}

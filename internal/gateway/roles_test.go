@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -51,7 +52,7 @@ func TestLocalIndependentGatewayRoles(t *testing.T) {
 		}
 	}
 	cfg := Config{Mode: "hybrid", JWTSecret: key, ServiceToken: secret(), AdminToken: secret(), AgentBridge: agent,
-		DeviceJournal: filepath.Join(t.TempDir(), "devices.db"), HostURL: "http://127.0.0.1:1", ReceiptToken: secret()}
+		CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text(), HostURL: "http://127.0.0.1:1", ReceiptToken: secret()}
 	s := replica(t, cfg)
 	ensureDisabled(t, s.url+browserPath)
 	client := device.Client{BaseURL: s.url, ServiceToken: cfg.ServiceToken}

@@ -2,7 +2,7 @@ package device
 
 import (
 	"context"
-	"crypto/rand"
+
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -13,8 +13,7 @@ import (
 )
 
 // The route contains no raw device ID, bearer token, result or arguments.
-// Epoch allocation lives on the durable journal shard. Clearing Redis loses
-// discovery, never the sequence or the identity of an in-flight write.
+// Durable Redis owns session and route fences even if discovery disappears.
 type location struct {
 	Version      uint64
 	Hub          string
@@ -23,9 +22,6 @@ type location struct {
 }
 
 var claimRoute = redis.NewScript(`
-local now = redis.call('TIME')
-redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',now[1]*1000+math.floor(now[2]/1000))
-if redis.call('EXISTS',KEYS[2])==1 then return 0 end
 local current=redis.call('GET',KEYS[1])
 if current then
   local old=cjson.decode(current)
@@ -38,12 +34,6 @@ var maintain = redis.NewScript(`
 if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
 if ARGV[2]=='release' then return redis.call('DEL',KEYS[1]) end
 return redis.call('PEXPIRE',KEYS[1],ARGV[2])`)
-var fenceWrite = redis.NewScript(`
-if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
-local now = redis.call('TIME')
-redis.call('ZADD',KEYS[2],now[1]*1000+math.floor(now[2]/1000)+ARGV[3],ARGV[2])
-redis.call('PEXPIRE',KEYS[2],ARGV[3])
-return 1`)
 
 func routeID(t Target) string                { return digest(indexKey(t, "")) }
 func (c *replicas) routeKey(t Target) string { return c.cfg.Namespace + "device:{" + routeID(t) + "}" }
@@ -74,7 +64,7 @@ func (c *replicas) take(s *session) error {
 	ctx, stop := context.WithTimeout(s.ctx, routeTimeout)
 	defer stop()
 	key := c.routeKey(s.Target)
-	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key, key + ":busy"}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target), s.RouteVersion).Int()
+	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target), s.RouteVersion).Int()
 	if err != nil || result != 1 {
 		return errRouting
 	}
@@ -88,7 +78,7 @@ func (c *replicas) take(s *session) error {
 }
 
 func (h *Hub) current(s *session, renew bool) bool {
-	if s == nil || s.ctx.Err() != nil {
+	if s == nil || s.ctx.Err() != nil || !h.sessionCurrent(s) {
 		return false
 	}
 	c := h.replicas
@@ -113,28 +103,6 @@ func (h *Hub) current(s *session, renew bool) bool {
 		}
 	}
 	return true
-}
-
-// Block takeover only during the actual write. An uncertain result has
-// already been persisted and must not reserve a session lock for its lifetime.
-func (h *Hub) fence(parent context.Context, s *session) (func(), bool) {
-	c := h.replicas
-	if c == nil {
-		return func() {}, s.ctx.Err() == nil
-	}
-	key := c.routeKey(s.Target)
-	token := rand.Text()
-	ctx, stop := context.WithTimeout(parent, routeTimeout)
-	defer stop()
-	matched, err := fenceWrite.Run(ctx, c.cfg.DB, []string{key, key + ":busy"}, c.location(s), token, (handshakeTimeout + 2*routeTimeout).Milliseconds()).Int()
-	if err != nil || matched != 1 {
-		return nil, false
-	}
-	return func() {
-		ctx, stop := context.WithTimeout(h.ctx, routeTimeout)
-		defer stop()
-		_ = c.cfg.DB.ZRem(ctx, key+":busy", token).Err()
-	}, true
 }
 
 func (c *replicas) discard(key, value string) {

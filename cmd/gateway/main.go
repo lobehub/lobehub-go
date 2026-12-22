@@ -28,14 +28,14 @@ func main() {
 
 func run(ctx context.Context) error {
 	cfg := gateway.Config{
-		Mode:          os.Getenv("LOOP_GATEWAY_MODE"),
-		ServiceToken:  os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
-		JWTSecret:     os.Getenv("LOOP_GATEWAY_JWT_SECRET"),
-		AdminToken:    os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
-		DeviceJournal: os.Getenv("LOOP_DEVICE_JOURNAL"),
-		ReceiptToken:  os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
-		GrantToken:    os.Getenv("LOOP_DEVICE_GRANT_TOKEN"),
-		HostURL:       os.Getenv("LOOP_HOST_URL"),
+		Mode:               os.Getenv("LOOP_GATEWAY_MODE"),
+		ServiceToken:       os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
+		JWTSecret:          os.Getenv("LOOP_GATEWAY_JWT_SECRET"),
+		AdminToken:         os.Getenv("LOOP_GATEWAY_ADMIN_TOKEN"),
+		CheckpointRedisURL: os.Getenv("LOOP_CHECKPOINT_REDIS_URL"), DeploymentID: os.Getenv("LOOP_DEPLOYMENT_ID"),
+		ReceiptToken: os.Getenv("LOOP_DEVICE_RECEIPT_TOKEN"),
+		GrantToken:   os.Getenv("LOOP_DEVICE_GRANT_TOKEN"),
+		HostURL:      os.Getenv("LOOP_HOST_URL"),
 	}
 	for name, target := range map[string]*uint64{"LOOP_AGENT_ROUTE_VERSION": &cfg.AgentRouteVersion, "LOOP_DEVICE_ROUTE_VERSION": &cfg.DeviceRouteVersion} {
 		if raw := os.Getenv(name); raw != "" {

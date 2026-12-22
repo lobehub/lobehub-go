@@ -19,7 +19,6 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 	if err := old.checkpoint(dispatched); err != nil {
 		t.Fatal(err)
 	}
-	next.input.LeaseTransfer.LastAttemptId = old.j.Attempt
 	run := &v1.RunRecord{Model: "m", Provider: "p", AttemptId: old.j.Attempt, IterationNo: 1, StartedAtMs: time.Now().UnixMilli(),
 		Response: &v1.ModelMessage{Role: "assistant", Reasoning: "never forwarded", Signature: "private", ToolCalls: []*v1.ToolCall{{Name: "write", ArgumentsJson: "{"}}}}
 	var p draftProgress
@@ -34,7 +33,7 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 	if err := old.shared.saveDraft(ctx, item); err != nil {
 		t.Fatal(err)
 	}
-	if ttl, err := old.shared.db.PTTL(ctx, item.keys[2]).Result(); err != nil || ttl <= 0 || ttl > checkpointIdle {
+	if ttl, err := old.shared.db.PTTL(ctx, item.keys[1]).Result(); err != nil || ttl <= 0 || ttl > 30*time.Minute {
 		t.Fatal("draft outlived checkpoint", ttl, err)
 	}
 	importTurn(t, next)
@@ -46,7 +45,7 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 	if !utf8.ValidString(result.Content) || len(result.Content) > draftBytes || len(result.Content) < draftBytes-3 || result.Reasoning != "" || result.Signature != "" || len(result.ToolCalls) != 0 {
 		t.Fatal("unverified draft fields restored")
 	}
-	if !next.j.TraceIncomplete || next.j.TraceSeq != 1 || next.j.TransferTrace != 0 || len(next.j.traceRecords) != 1 {
+	if !next.j.TraceIncomplete || next.j.TraceSeq != 1 || len(next.j.traceRecords) != 1 {
 		t.Fatal("invalid evidence cursor")
 	}
 	var batch v1.TraceBatch
@@ -86,10 +85,9 @@ func TestSharedDraftRejectsStaleRevision(t *testing.T) {
 	if err := tr.checkpoint(dispatched); err != nil {
 		t.Fatal(err)
 	}
-	next.input.LeaseTransfer.LastAttemptId = "latest"
 	importTurn(t, next)
 	if next.partial != nil || len(next.state.Runs) > 0 || next.state.NextIntent != "interrupted" {
 		t.Fatal("cross-attempt draft leak")
 	}
-	tr.shared.db.Del(context.Background(), tr.shared.draftKeys(tr.j, 1)[2])
+	tr.shared.db.Del(context.Background(), tr.shared.draftKeys(tr.j)[1])
 }

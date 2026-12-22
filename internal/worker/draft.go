@@ -1,14 +1,15 @@
 package worker
 
 import (
+	"bytes"
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 )
@@ -27,31 +28,32 @@ type draftUpdate struct {
 	keys     []string
 	owner    string
 	revision uint64
-	lease    int64
+	epoch    uint64
 	run      *v1.RunRecord
 }
 
 var writeDraft = redis.NewScript(`
-if redis.call("GET",KEYS[1]) ~= ARGV[1] or redis.call("HGET",KEYS[2],"revision") ~= ARGV[2] then return 0 end
-local now=redis.call("TIME")
-if tonumber(ARGV[3]) <= now[1]*1000+math.floor(now[2]/1000) then return 0 end
-local ttl=redis.call("PTTL",KEYS[2])
-if ttl<=0 then return 0 end
-redis.call("SET",KEYS[3],ARGV[4],"PX",ttl)
-return 1
-`)
-var clearCheckpoint = redis.NewScript(`
-if redis.call("GET",KEYS[1])==ARGV[1] then
- redis.call("SET",KEYS[1],string.sub(ARGV[1],1,21).."closed","EX",ARGV[2])
-end
-return redis.call("UNLINK",KEYS[2],KEYS[3])
-`)
+local t=redis.call("TIME")
+if redis.call("HGET",KEYS[1],"phase")~="dispatched" or redis.call("HGET",KEYS[1],"epoch")~=ARGV[4] or
+   redis.call("HGET",KEYS[1],"claimId")~=ARGV[1] or redis.call("HGET",KEYS[1],"revision")~=ARGV[2] or
+   tonumber(redis.call("HGET",KEYS[1],"leaseUntilMs") or 0)<=t[1]*1000+math.floor(t[2]/1000) then return 0 end
+redis.call("SET",KEYS[2],ARGV[4]..":"..ARGV[3],"EX",1800)
+return 1`)
 
-func (s *sharedJournal) draftKeys(j *job, epoch uint64) []string {
-	keys := s.keys(j, epoch)
-	return append(keys, keys[1]+":draft")
+// A delayed cleanup for epoch N cannot delete the draft of N+1. Keep
+// exactly one object per Turn so final retirement never needs a key scan.
+var clearDraft = redis.NewScript(`
+local epoch=ARGV[1]..":"
+if redis.call("GETRANGE",KEYS[2],0,#epoch-1)==epoch then return redis.call("UNLINK",KEYS[2]) end
+return 0`)
+
+func (s *sharedJournal) draftKeys(j *job) []string {
+	key := durable.TurnKey(s.deployment, j.Turn)
+	return []string{key, key + ":draft"}
 }
-func draftDomain(k string, revision uint64) string { return k + ":" + strconv.FormatUint(revision, 10) }
+func draftDomain(key string, epoch, revision uint64) string {
+	return key + ":" + strconv.FormatUint(epoch, 10) + ":" + strconv.FormatUint(revision, 10)
+}
 func (p *draftProgress) stage(t *turn, run *v1.RunRecord, text string) {
 	if t.shared == nil || t.j.SharedID == "" || text == "" || p.bytes >= draftBytes || p.bytes == len(text) ||
 		time.Since(p.last) < time.Second && len(text)-p.bytes < 16384 {
@@ -72,9 +74,8 @@ func (p *draftProgress) stage(t *turn, run *v1.RunRecord, text string) {
 	if len(text) >= draftBytes {
 		p.bytes = draftBytes
 	}
-	t.shared.offer(draftUpdate{keys: t.shared.draftKeys(j, j.Epoch), owner: ownerID(j), revision: j.RecordRevision, lease: t.input.Plan.LeaseUntilMs, run: r})
+	t.shared.offer(draftUpdate{keys: t.shared.draftKeys(j), epoch: j.Epoch, owner: j.ClaimID, revision: j.RecordRevision, run: r})
 }
-func ownerID(j *job) string { return fmt.Sprintf("%020d:%s", j.Epoch, j.ClaimID) }
 func (s *sharedJournal) offer(u draftUpdate) {
 	select {
 	case s.drafts <- u:
@@ -85,16 +86,15 @@ func (s *sharedJournal) offer(u draftUpdate) {
 func (s *sharedJournal) saveDraft(ctx context.Context, u draftUpdate) error {
 	call, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	ttl := int64(checkpointTTL / time.Second)
 	if u.run == nil {
-		return clearCheckpoint.Run(call, s.db, u.keys, u.owner, ttl).Err()
+		return clearDraft.Run(call, s.db, u.keys, u.epoch).Err()
 	}
 	raw, err := wire.Marshal(u.run)
 	if err != nil {
 		return err
 	}
-	signed := s.signed(draftDomain(u.keys[2], u.revision), raw)
-	return writeDraft.Run(call, s.db, u.keys, u.owner, u.revision, u.lease, signed).Err()
+	signed := s.signed(draftDomain(u.keys[1], u.epoch, u.revision), raw)
+	return writeDraft.Run(call, s.db, u.keys, u.owner, u.revision, signed, u.epoch).Err()
 }
 func (s *Service) writeDrafts(ctx context.Context) {
 	defer s.wg.Done()
@@ -112,15 +112,10 @@ func (s *Service) writeDrafts(ctx context.Context) {
 	}
 }
 
-// The generation-specific hash is no longer needed after the host accepts
-// the receipt, Park or Commit. Only the small epoch fence survives until TTL.
+// Only the bounded streaming draft can expire during a running Turn.
 func (t *turn) retire(epoch uint64) {
-	if t.shared != nil && t.j.SharedID == t.shared.deployment && epoch > 0 {
-		var owner string
-		if epoch == t.j.Epoch {
-			owner = ownerID(t.j)
-		}
-		t.shared.offer(draftUpdate{keys: t.shared.draftKeys(t.j, epoch), owner: owner})
+	if t.shared != nil && epoch > 0 {
+		t.shared.offer(draftUpdate{keys: t.shared.draftKeys(t.j), epoch: epoch})
 	}
 }
 
@@ -129,14 +124,18 @@ func (t *turn) restoreDraft(d *v1.RecoveryDelta, epoch, revision uint64, attempt
 	if c == nil || t.j.SharedID != c.deployment || attempt == "" {
 		return
 	}
-	key := c.draftKeys(t.j, epoch)[2]
-	ctx, cancel := t.checkpointContext()
+	key := c.draftKeys(t.j)[1]
+	ctx, cancel := context.WithTimeout(context.Background(), checkpointTimeout)
 	defer cancel()
 	raw, err := c.db.Get(ctx, key).Bytes()
 	if err != nil {
 		return
 	}
-	payload, ok := c.verify(draftDomain(key, revision), raw)
+	signed, ok := bytes.CutPrefix(raw, []byte(strconv.FormatUint(epoch, 10)+":"))
+	if !ok {
+		return
+	}
+	payload, ok := c.verify(draftDomain(key, epoch, revision), signed)
 	r := new(v1.RunRecord)
 	if !ok || proto.Unmarshal(payload, r) != nil || r.AttemptId != attempt || r.IterationNo != uint32(len(d.Runs)+1) || r.Response.GetRole() != "assistant" ||
 		len(r.Response.Content) == 0 || len(r.Response.Content) > draftBytes || len(r.Response.ToolCalls) != 0 || len(r.ActionIds) != 0 || r.Response.Reasoning != "" || r.Response.Signature != "" || r.FinishReason != "interrupted" {
@@ -149,7 +148,7 @@ func (t *turn) restoreDraft(d *v1.RecoveryDelta, epoch, revision uint64, attempt
 
 func (t *turn) traceDraft() {
 	r := t.partial
-	if r == nil || t.input.Plan.TracePolicy != "full" {
+	if r == nil || t.j.TracePrefix == "" {
 		return
 	}
 	t.j.TraceIncomplete = true

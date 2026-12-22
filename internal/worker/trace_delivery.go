@@ -1,284 +1,341 @@
 package worker
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
+	_ "embed"
+	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
-	"connectrpc.com/connect"
-	bolt "go.etcd.io/bbolt"
+	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/durable"
 )
 
-type traceDelivery struct {
-	backups              [][]byte
-	mirror               bool
-	id, due              []byte
-	keys                 [][]byte
-	size                 uint64
-	failures, retryWidth byte
-	batch                *v1.TraceBatch
-	seal                 *v1.TraceSeal
-	sealState            string
-	invalid              bool
+//go:embed trace_claim.lua
+var claimTraceSource string
+
+//go:embed trace_publish.lua
+var publishTraceSource string
+
+var claimTrace = redis.NewScript(claimTraceSource)
+var publishTrace = redis.NewScript(publishTraceSource)
+
+var retryTrace = redis.NewScript(`
+if redis.call('HGET',KEYS[1],'token')~=ARGV[2] then return 0 end
+local failures=redis.call('HINCRBY',KEYS[1],'failures',1)
+local now=redis.call('TIME')
+local next=now[1]*1000+math.floor(now[2]/1000)+math.min(120000,500*2^math.min(8,failures))
+redis.call('HDEL',KEYS[1],'token','leaseUntil')
+redis.call('ZADD',KEYS[4],next,ARGV[1])
+if redis.call('HEXISTS',KEYS[1],'retired')==1 then redis.call('ZADD',KEYS[5],next,ARGV[1]) end
+return failures
+`)
+
+func (d *diagnostics) keys(op string) []string {
+	keys := diagnosticKeys(d.service.cfg.DeploymentID, op)
+	feed := d.feed(durable.Partition(op))
+	return append(keys, feed, keys[0]+":events", feed+":watermark", feed+":tombstones")
+}
+func (d *diagnostics) feed(partition int) string {
+	return durable.Prefix(d.service.cfg.DeploymentID, partition) + "traceFeed"
 }
 
-func (d *traceDelivery) read(tx *bolt.Tx) {
-	q := tx.Bucket(tracePending)
-	c := q.Cursor()
-	limit := traceBatchSteps
-	if d.retryWidth > 0 {
-		limit = int(d.retryWidth)
+// An op-specific, time-limited lease fences uploads as well as publication.
+// A revoked or superseded uploader cannot keep adding objects to the prefix.
+var writableTrace = redis.NewScript(`
+local t=redis.call('TIME')
+local now=t[1]*1000+math.floor(t[2]/1000)
+local values=redis.call('HMGET',KEYS[1],'token','retired','expires','leaseUntil')
+if values[1]~=ARGV[1] or values[2] or tonumber(values[3] or 0)<=now or tonumber(values[4] or 0)<=now then return 0 end
+return 1
+`)
+
+type claimedArchive struct {
+	traceArchive
+	db    *redis.Client
+	key   string
+	token string
+}
+
+func (a claimedArchive) Put(ctx context.Context, key string, body []byte) error {
+	ok, err := writableTrace.Run(ctx, a.db, []string{a.key}, a.token).Int()
+	if err != nil {
+		return errTraceObjectUnavailable
 	}
-	for key, raw := c.Seek(d.id); bytes.HasPrefix(key, d.id) && len(d.keys) < limit; key, raw = c.Next() {
-		if len(d.keys) > 0 && (len(raw) < 2 || raw[0] != 1 || d.size+uint64(len(raw)) > traceBatchBytes) {
-			break
-		}
-		valid := len(key) == sha256.Size*2+9 && len(raw) > 1 && bytes.Equal(key[len(key)-sha256.Size:], sum(raw))
-		if valid && raw[0] == 1 {
-			b := new(v1.TraceBatch)
-			valid = proto.Unmarshal(raw[1:], b) == nil && len(b.Steps) > 0 &&
-				bytes.Equal(sum([]byte(b.OperationId)), d.id) && b.Steps[0].Seq == binary.BigEndian.Uint64(key[sha256.Size+1:])
-			if valid {
-				if d.batch == nil {
-					d.batch = b
-				} else {
-					current := d.batch
-					if current.Epoch != b.Epoch || current.OperationId != b.OperationId || current.TurnId != b.TurnId ||
-						current.Schema != b.Schema || len(current.Steps)+len(b.Steps) > traceBatchSteps ||
-						b.Steps[0].Seq != current.Steps[len(current.Steps)-1].Seq+1 {
+	if ok != 1 {
+		return errSuperseded
+	}
+	return a.traceArchive.Put(ctx, key, body)
+}
+func (a claimedArchive) verifiesWrites() bool { return traceStorageVerified(a.traceArchive) }
+
+// Merge work from all shards into a small worker pool. Slow object storage
+// for one turn cannot monopolize that partition or the execution scheduler.
+func (s *Service) startDiagnostics(ctx context.Context) {
+	d := s.diagnostics
+	if d == nil || d.archive == nil {
+		return
+	}
+	s.wg.Go(func() {
+		run, cancel := context.WithCancel(ctx)
+		var workers sync.WaitGroup
+		defer workers.Wait()
+		defer cancel()
+		tick := time.NewTicker(250 * time.Millisecond)
+		defer tick.Stop()
+		done := make(chan string, traceWorkers)
+		active := map[string]bool{}
+		next := 0
+		for {
+			select {
+			case <-s.stop:
+				return
+			case <-run.Done():
+				return
+			case op := <-done:
+				delete(active, op)
+			case <-tick.C:
+				if len(active) >= traceWorkers {
+					continue
+				}
+				work, err := d.due(run, next)
+				next = (next + 1) % durable.Partitions
+				if err != nil {
+					if run.Err() == nil {
+						s.metrics.uploadErrors.Add(1)
+					}
+					continue
+				}
+				for _, op := range work {
+					if len(active) >= traceWorkers {
 						break
 					}
-					current.Steps = append(current.Steps, b.Steps...)
+					if active[op] {
+						continue
+					}
+					active[op] = true
+					workers.Go(func() {
+						if err := d.ship(run, op); err != nil && run.Err() == nil {
+							s.metrics.uploadErrors.Add(1)
+						}
+						done <- op
+					})
 				}
 			}
-		} else if valid && raw[0] == 2 {
-			d.seal = new(v1.TraceSeal)
-			valid = proto.Unmarshal(raw[1:], d.seal) == nil && bytes.Equal(sum([]byte(d.seal.OperationId)), d.id)
-			if tx.Bucket(traceLoss).Get(d.id) != nil || tx.Bucket(traceLoss).Get([]byte(d.seal.OperationId)) != nil {
-				d.seal.Incomplete, d.seal.Reason = true, "diagnostic gap"
-			}
-		} else {
-			valid = false
 		}
-		if !valid && len(d.keys) > 0 {
-			break
+	})
+}
+
+var dueTrace = redis.NewScript(`
+local t=redis.call('TIME')
+local now=t[1]*1000+math.floor(t[2]/1000)
+local old=redis.call('ZRANGEBYSCORE',KEYS[4],'-inf',now,'LIMIT',0,256)
+if #old>0 then
+  redis.call('XDEL',KEYS[3],unpack(old))
+  redis.call('ZREM',KEYS[4],unpack(old))
+end
+local ops=redis.call('ZRANGEBYSCORE',KEYS[1],'-inf',now,'LIMIT',0,8)
+for _,op in ipairs(redis.call('ZRANGEBYSCORE',KEYS[2],'-inf',now,'LIMIT',0,8)) do table.insert(ops,op) end
+return ops
+`)
+
+// Send only the script digest on normal polling and page reads. After a
+// Redis restart, repopulate its script cache and repeat the idempotent scan.
+func (d *diagnostics) readTraceShards(ctx context.Context, script *redis.Script, query func(int) ([]string, []any)) ([]*redis.Cmd, error) {
+	db := d.service.store.db
+	cmds := make([]*redis.Cmd, durable.Partitions)
+	for attempt := 0; ; attempt++ {
+		pipe := db.Pipeline()
+		for i := range cmds {
+			keys, args := query(i)
+			cmds[i] = script.EvalSha(ctx, pipe, keys, args...)
 		}
-		d.invalid = !valid
-		d.keys = append(d.keys, bytes.Clone(key))
-		if d.mirror && valid && raw[0] == 1 {
-			d.backups = append(d.backups, backupID(key, len(raw)))
+		_, err := pipe.Exec(ctx)
+		if err == nil {
+			return cmds, nil
 		}
-		d.size += uint64(len(key) + len(raw))
-		if !valid || d.seal != nil {
-			break
+		if attempt != 0 || !redis.HasErrorPrefix(err, "NOSCRIPT") {
+			return nil, err
 		}
-	}
-	if len(d.keys) > 1 {
-		// No arrival after a failed request can change its identity. A crash
-		// before recording a failure can regroup steps, which the host checks
-		// individually by operation, sequence and digest.
-		d.batch.BatchId = fmt.Sprintf("batch-%x", sum(bytes.Join(d.keys, nil)))
+		if err := script.Load(ctx, db).Err(); err != nil {
+			return nil, err
+		}
 	}
 }
 
-func (d *traceDelivery) send(ctx context.Context, s *Service) error {
-	if d.invalid {
-		return invalid("damaged diagnostic record")
-	}
-	req, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var res *connect.Response[v1.TraceAck]
-	var err error
-	if d.batch != nil {
-		res, err = s.traces.Append(req, request(d.batch, s.cfg.ServiceToken))
-	} else {
-		res, err = s.traces.Seal(req, request(d.seal, s.cfg.ServiceToken))
-	}
+func (d *diagnostics) due(ctx context.Context, start int) ([]string, error) {
+	jobs, err := d.readTraceShards(ctx, dueTrace, func(i int) ([]string, []any) {
+		p := (i + start) % durable.Partitions
+		prefix := durable.Prefix(d.service.cfg.DeploymentID, p)
+		feed := d.feed(p)
+		return []string{prefix + "traceExpiry", prefix + "traceDue", feed, feed + ":tombstones"}, nil
+	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if res == nil || res.Msg == nil || res.Msg.Version == "" {
-		return errors.New("missing trace acknowledgement")
-	}
-	ack := res.Msg
-	if d.batch != nil {
-		if ack.AcceptedSeq < d.batch.Steps[len(d.batch.Steps)-1].Seq {
-			return errors.New("short trace acknowledgement")
+	var ready []string
+	for _, page := range jobs {
+		ops, err := page.StringSlice()
+		if err != nil {
+			return nil, err
 		}
-	} else if ack.State != "incomplete" && (d.seal.Incomplete || ack.State != "pending" && (ack.State != "ready" || ack.CoveredSeq != d.seal.ExpectedSeq)) {
-		return errors.New("unconfirmed diagnostic seal")
-	} else {
-		d.sealState = ack.State
+		ready = append(ready, ops...)
+	}
+	return ready, nil
+}
+
+func (d *diagnostics) decodeUpdate(op string, raw []string, u *archiveUpdate) error {
+	epoch, err := strconv.ParseUint(raw[2], 10, 64)
+	if err != nil || len(raw) < 9 || epoch == 0 {
+		return errTraceObjectCorrupt
+	}
+	u.Epoch, u.Loss = epoch, raw[5] != ""
+	u.Summary, u.Signals = json.RawMessage(raw[8]), json.RawMessage(raw[7])
+	if raw[6] != "" {
+		u.Seal = &v1.TraceSeal{}
+		if proto.Unmarshal([]byte(raw[6]), u.Seal) != nil || u.Seal.OperationId != op {
+			return errTraceObjectCorrupt
+		}
+	}
+	for _, data := range raw[9:] {
+		if len(data) > 1 && data[0] == 3 {
+			if u.Seal != nil || u.Parked || !traceSafe([]byte(data[1:])) {
+				return errTraceObjectCorrupt
+			}
+			u.Parked = true
+			u.Summary = json.RawMessage(data[1:])
+			continue
+		}
+		data, metadata := splitTraceTiming(data)
+		batch := &v1.TraceBatch{}
+		if len(data) < 2 || data[0] != 1 || u.Parked || proto.Unmarshal([]byte(data[1:]), batch) != nil || batch.OperationId != op ||
+			batch.TurnId != op || batch.Epoch == 0 || batch.Epoch > epoch || len(batch.Steps) != 1 {
+			return errTraceObjectCorrupt
+		}
+		u.Batches = append(u.Batches, batch)
+		u.readTiming(batch, metadata)
 	}
 	return nil
 }
 
-func (d *traceDelivery) finish(tx *bolt.Tx, err error) error {
-	schedule := tx.Bucket(traceReady)
-	if schedule.Get(d.due) == nil {
-		return errSuperseded
+func traceDisputed(err error) bool {
+	return errors.Is(err, errTraceObjectConflict) || errors.Is(err, errUnsafeTrace) || errors.Is(err, errTraceContext) ||
+		errors.Is(err, errTraceObjectCorrupt) || errors.Is(err, errTraceObjectInvalid)
+}
+
+func (d *diagnostics) ship(ctx context.Context, op string) error {
+	token := newID()
+	keys := d.keys(op)
+	db := d.service.store.db
+	call, cancel := context.WithTimeout(ctx, traceLease-5*time.Second)
+	defer cancel()
+	raw, err := claimTrace.Run(call, db, keys, op, token, traceLease.Milliseconds()).StringSlice()
+	if err != nil || len(raw) == 0 {
+		return err
 	}
-	if e := tx.Bucket(traceGathering).Delete(d.id); e != nil {
-		return e
+	retry := func(cause error) error {
+		release, stop := context.WithTimeout(context.WithoutCancel(ctx), durable.Timeout)
+		defer stop()
+		count, _ := retryTrace.Run(release, db, keys[:5], op, token).Int()
+		if count == 1 || count%10 == 0 {
+			slog.Warn("trace publication deferred", "attempt", count, "operation", fingerprint([]byte(op))[:12], "integrity", traceDisputed(cause))
+		}
+		return cause
 	}
-	if e := schedule.Delete(d.due); e != nil {
-		return e
+	if len(raw) < 5 || !traceObjectScope.MatchString(raw[1]) || !strings.HasSuffix(raw[1], "/"+fingerprint([]byte(op))+"/") {
+		return retry(errTraceObjectInvalid)
 	}
-	q := tx.Bucket(tracePending)
-	next := time.Now()
-	var failures, width byte
-	code := connect.CodeOf(err)
-	switch {
-	case err != nil && len(d.keys) > 1 && (definitive(code) || code == connect.CodeResourceExhausted):
-		// A malformed record must not discard healthy siblings.
-		width = byte(len(d.keys) / 2)
-	case err != nil && !definitive(code):
-		next = next.Add((250 * time.Millisecond) << min(d.failures, 7))
-		failures, width = min(d.failures+1, 7), byte(len(d.keys))
-	default:
-		loss := tx.Bucket(traceLoss)
+	var previous *v1.TracePublication
+	// Expiry and revocation must reclaim a scoped prefix even if an
+	// earlier publication body was damaged. Revisions are also in the
+	// independently stored index, committed with the feed append.
+	if raw[3] != "" && raw[0] == "publish" {
+		previous = &v1.TracePublication{}
+		if proto.Unmarshal([]byte(raw[3]), previous) != nil || previous.OperationId != op || previous.Root != raw[1] {
+			return retry(errTraceObjectCorrupt)
+		}
+	}
+	expires, err := strconv.ParseInt(raw[4], 10, 64)
+	if err != nil {
+		return retry(errTraceObjectCorrupt)
+	}
+	var pub *v1.TracePublication
+	var count uint64
+	action := raw[0]
+	switch action {
+	case "delete", "sweep":
+		if err = d.archive.Delete(call, raw[1]); err != nil {
+			return retry(err)
+		}
+		var revision uint64
+		if action == "delete" {
+			if len(raw) != 6 {
+				return retry(errTraceObjectCorrupt)
+			}
+			revision, err = strconv.ParseUint(raw[5], 10, 64)
+			if err != nil {
+				return retry(errTraceObjectCorrupt)
+			}
+		}
+		pub = &v1.TracePublication{OperationId: op, State: raw[2], Revision: revision + 1, ExpiresAtMs: expires}
+	case "publish":
+		u := archiveUpdate{Operation: op, Deployment: d.service.cfg.DeploymentID, Root: raw[1], Previous: previous, ExpiresAtMs: expires}
+		objects := claimedArchive{d.archive, db, keys[0], token}
+		started := time.Now()
+		if err = d.decodeUpdate(op, raw, &u); err == nil {
+			pub, err = writeTraceRevision(call, objects, u)
+		}
+		d.service.elapsed(mAppend, started)
+		if traceDisputed(err) && u.Epoch > 0 {
+			// Only publish an independently verified incomplete revision. Keep the
+			// disputed producer bytes under retention and block this op's retries.
+			action = "quarantine"
+			pub, err = writeTraceRevision(call, objects, archiveUpdate{Operation: op, Deployment: u.Deployment, Root: u.Root,
+				Epoch: u.Epoch, ExpiresAtMs: expires, Previous: previous, Loss: true})
+		} else {
+			count = uint64(len(u.Batches))
+		}
 		if err != nil {
-			if _, e := loss.NextSequence(); e != nil {
-				return e
-			}
-			if e := loss.Put(d.id, []byte{1}); e != nil {
-				return e
-			}
+			return retry(err)
 		}
-		if d.seal != nil {
-			if e := loss.Delete(d.id); e != nil {
-				return e
-			}
-			if e := loss.Delete([]byte(d.seal.OperationId)); e != nil {
-				return e
-			}
+		if pub == nil || pub.OperationId != op || pub.Root != u.Root || pub.Revision != previous.GetRevision()+1 ||
+			pub.ExpiresAtMs != expires || pub.Ref == "" || pub.Version != pub.Ref {
+			return retry(errTraceObjectInvalid)
 		}
-		if q.Sequence() < d.size {
-			return errors.New("invalid trace backlog size")
-		}
-		for _, key := range d.keys {
-			if q.Get(key) == nil {
-				return errSuperseded
-			}
-			if e := q.Delete(key); e != nil {
-				return e
-			}
-		}
-		if e := q.SetSequence(q.Sequence() - d.size); e != nil {
-			return e
-		}
+	default:
+		return retry(errTraceObjectInvalid)
 	}
-	if !moreRecords(q, d.id) {
-		return nil
+	body, err := wire.Marshal(pub)
+	if err != nil {
+		return retry(err)
 	}
-	return schedule.Put(dueKey(next, d.id), []byte{failures, width})
-}
-
-func (s *Service) shipDiagnostics(ctx context.Context) {
-	defer s.wg.Done()
-	idle := time.NewTicker(150 * time.Millisecond)
-	defer idle.Stop()
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
-		if s.shipDue(ctx, time.Now()) {
-			continue
-		}
-		select {
-		case <-s.stop:
-			return
-		case <-ctx.Done():
-			return
-		case <-idle.C:
-		}
+	started := time.Now()
+	done, err := publishTrace.Run(call, db, keys, op, token, body, action, raw[3]).Int()
+	d.service.elapsed(mConfirm, started)
+	if err != nil {
+		return retry(err)
 	}
-}
-
-func (s *Service) shipDue(ctx context.Context, cutoff time.Time) bool {
-	d := traceDelivery{mirror: s.shared != nil}
-	var legacy bool
-	// Serialize only selection. No bolt transaction, cursor or admission
-	// lock crosses the RPC. A slow sink holds just one sender slot.
-	s.tracePick.Lock()
-	err := s.store.db.View(func(tx *bolt.Tx) error {
-		if k, _ := tx.Bucket(traceDue).Cursor().First(); k != nil {
-			legacy = true
-			return nil
-		}
-		c := tx.Bucket(traceReady).Cursor()
-		now := uint64(cutoff.UnixMilli())
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			if len(k) != 8+sha256.Size || len(v) != 2 {
-				return errCorrupt
-			}
-			if binary.BigEndian.Uint64(k) > now {
-				break
-			}
-			if _, busy := s.traceSending.LoadOrStore(string(k[8:]), true); busy {
-				continue
-			}
-			d.id, d.due = bytes.Clone(k[8:]), bytes.Clone(k)
-			d.failures, d.retryWidth = v[0], v[1]
-			d.read(tx)
-			break
-		}
-		return nil
-	})
-	s.tracePick.Unlock()
-	if legacy {
-		return s.migrateDiagnostics() == nil
+	if done < 0 {
+		return retry(errTraceObjectCorrupt)
 	}
-	if err != nil || d.id == nil {
-		return false
-	}
-	defer func() {
-		s.tracePick.Lock()
-		s.traceSending.Delete(string(d.id))
-		s.tracePick.Unlock()
-	}()
-	if len(d.keys) == 0 {
-		return false
-	}
-	start := time.Now()
-	result := d.send(ctx, s)
-	if d.batch != nil {
-		s.elapsed(mAppend, start)
-	} else if d.seal != nil {
-		s.elapsed(mSeal, start)
-	}
-	if result != nil {
-		s.metrics.uploadErrors.Add(1)
-	}
-	start = time.Now()
-	persisted := s.store.db.Update(func(tx *bolt.Tx) error { return d.finish(tx, result) }) == nil
-	s.elapsed(mConfirm, start)
-	if persisted && result == nil {
-		if d.mirror {
-			s.shared.confirmed(ctx, d.backups)
-		}
-		if d.batch != nil {
-			s.metrics.acknowledgedSteps.Add(uint64(len(d.batch.Steps)))
-		}
-		switch d.sealState {
+	if done == 1 {
+		d.service.metrics.acknowledgedSteps.Add(count)
+		switch pub.State {
 		case "ready":
-			s.metrics.sealReady.Add(1)
-		case "pending":
-			s.metrics.sealPending.Add(1)
+			d.service.metrics.sealReady.Add(1)
 		case "incomplete":
-			s.metrics.sealIncomplete.Add(1)
+			d.service.metrics.sealIncomplete.Add(1)
+			slog.Warn("incomplete trace", "operation", fingerprint([]byte(op))[:12], "quarantine", action == "quarantine")
+		case "pending":
+			d.service.metrics.sealPending.Add(1)
 		}
 	}
-	return persisted
+	return nil
 }

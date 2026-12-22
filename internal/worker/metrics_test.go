@@ -1,14 +1,14 @@
 package worker
 
 import (
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/redis/go-redis/v9"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
 func scrape(s *Service, token, origin string) *httptest.ResponseRecorder {
@@ -38,7 +38,6 @@ func TestMetricsPrivateReadOnly(t *testing.T) {
 	if scrape(disabled, "", "").Code != http.StatusNotFound {
 		t.Fatal("metrics enabled by default")
 	}
-	cfg.Path += "-metrics"
 	cfg.MetricsToken = strings.Repeat("m", 32)
 	s, _ := start(t, cfg)
 	for _, token := range []string{"", cfg.ServiceToken, cfg.GatewayToken} {
@@ -57,7 +56,7 @@ func TestMetricsPrivateReadOnly(t *testing.T) {
 		t.Fatal("scrape token granted dispatch")
 	}
 	w := scrape(s, cfg.MetricsToken, "")
-	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "loop_worker_ready 1\n") {
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "loop_worker_ready 1\n") || !strings.Contains(w.Body.String(), "loop_worker_trace_configured 0\n") {
 		t.Fatal("missing authenticated readiness")
 	}
 	s.Drain()
@@ -103,31 +102,25 @@ func TestMetricsConsistentHistograms(t *testing.T) {
 
 func TestMetricsTrackDurableAcknowledgements(t *testing.T) {
 	tr := localJournal(t)
-	tr.cfg.MetricsToken = "only-for-scraping"
-	traceSteps(t, tr, 1, 6)
-	queueSeal(t, tr)
-	if q, err := tr.queueSnapshot(); err != nil || q.bytes == 0 || q.jobs != 1 {
+	ctx := t.Context()
+	db := tr.store.db
+	p := durable.Prefix(tr.cfg.DeploymentID, 2)
+	if err := db.HSet(ctx, p+"traceStats", "bytes", 300, "lost", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ZAdd(ctx, p+"traceDue", redis.Z{Member: "turn", Score: float64(time.Now().Add(-time.Second).UnixMilli())}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if q, err := tr.queueSnapshot(); err != nil || q.jobs != 1 || q.traces != 1 || q.bytes != 300 || q.lost != 1 || q.overdue <= 0 {
 		t.Fatal(q, err)
 	}
-	tr.traces = archiveStub{append: func(b *v1.TraceBatch) error { return errShort }}
-	if !tr.shipOne(t.Context()) || tr.metrics.acknowledgedSteps.Load() != 0 {
-		t.Fatal("unconfirmed steps counted")
+	if err := db.ZRem(ctx, p+"traceDue", "turn").Err(); err != nil {
+		t.Fatal(err)
 	}
-	retryNow(t, tr)
-	tr.traces = archiveStub{append: func(*v1.TraceBatch) error { return nil }, seal: func(*v1.TraceSeal) {}}
-	drainArchive(t, tr)
-	text := scrape(tr.Service, tr.cfg.MetricsToken, "").Body.String()
-	for _, line := range []string{
-		"loop_worker_trace_backlog_bytes 0",
-		"loop_worker_trace_lost_records_total 0",
-		"loop_worker_trace_delivery_errors_total 1",
-		"loop_worker_trace_acknowledged_steps_total 6",
-		"loop_worker_trace_seal_ready_total 1",
-		`loop_worker_phase_seconds_count{phase="trace.append"} 2`,
-		`loop_worker_phase_seconds_count{phase="trace.seal"} 1`,
-	} {
-		if !strings.Contains(text, line+"\n") {
-			t.Errorf("missing %q", line)
-		}
+	if err := db.HSet(ctx, p+"traceStats", "bytes", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if q, err := tr.queueSnapshot(); err != nil || q.traces != 0 || q.bytes != 0 || q.overdue != 0 || q.lost != 1 {
+		t.Fatal(q, err)
 	}
 }

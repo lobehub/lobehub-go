@@ -4,7 +4,6 @@ import (
 	"context"
 	"google.golang.org/protobuf/proto"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -103,42 +102,4 @@ func TestLiveViewRequiresMatchingScopeRevisionAndEpoch(t *testing.T) {
 	q.ViewSeq = 0
 	s.views.Delete("op")
 	check(true)
-}
-
-func TestParkRacingWithWakePreservesDurableInbox(t *testing.T) {
-	store, err := openJournal(filepath.Join(t.TempDir(), "queue"), 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.db.Close()
-	if err = store.enqueue(wake()); err != nil {
-		t.Fatal(err)
-	}
-	j, err := store.next(nil)
-	if err != nil || j == nil {
-		t.Fatal(err)
-	}
-	newer := wake()
-	newer.Kind = "command"
-	newer.AcceptedSeq = 4
-	if err = store.enqueue(newer); err != nil {
-		t.Fatal(err)
-	}
-	if highest, err := store.enqueueTarget(wake()); err != nil || highest != 4 {
-		t.Fatal(highest, err)
-	}
-	j.Phase = parked
-	if err = store.update(j, 0); err != nil {
-		t.Fatal(err)
-	}
-	if store.target(j) != 4 {
-		t.Fatal("stale checkpoint reset target")
-	}
-	if err = store.remove(j, ""); err != nil {
-		t.Fatal(err)
-	}
-	next, err := store.next(nil)
-	if err != nil || next == nil || next.ClaimID == j.ClaimID || next.Phase != claim || next.Seen != 4 {
-		t.Fatal("park lost accepted input", err, next)
-	}
 }

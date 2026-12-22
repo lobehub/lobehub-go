@@ -130,10 +130,13 @@ func (t *turn) model(ctx context.Context) error {
 		key := fmt.Sprintf("%s/%d/%d", j.Turn, iterationNo, d.DispatchSeq)
 		req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: out.System, Messages: out.Messages, IterationNo: iterationNo, Plan: out.Plan, RequestKey: key, PlanDigest: fingerprint([]byte(out.Digest + "/" + key))}
 		run := &v1.RunRecord{IterationNo: iterationNo, Provider: route.Provider, Model: route.Model, AttemptId: j.Attempt, RequestKey: key, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
+		run.ContextAccountingJson = t.accounting.JSON(req)
+		run.Adopted = j.adopted(run.Inputs)
+		j.AttemptDigest = req.RequestKey + "\n" + req.PlanDigest
 		if err = t.checkpoint(dispatched); err != nil {
 			return err
 		}
-		d.Pending = nil
+		t.inflightInputs, d.Pending = run.Inputs, nil
 		t.view.text(j.Attempt, "")
 		run.StartedAtMs = time.Now().UnixMilli()
 		if j.Scope != "visitor" {
@@ -142,6 +145,7 @@ func (t *turn) model(ctx context.Context) error {
 		t.speed = loop.Speed{Start: time.Now()}
 		t.observe(mDispatch, t.speed.Start.Sub(preparing))
 		evidence := t.streamAttempt(ctx, req, run)
+		t.inflightInputs = nil
 		if t.accessLost != nil {
 			return t.accessLost
 		}
@@ -163,7 +167,7 @@ func (t *turn) model(ctx context.Context) error {
 		if disposition == "" {
 			disposition = "unknown"
 		}
-		if run.Response.Content != "" || run.Response.Reasoning != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil {
+		if run.Response.Content != "" || run.Response.Reasoning != "" || len(run.Response.ToolCalls) > 0 || run.Usage != nil || len(run.FileIds) > 0 {
 			disposition = "sent"
 		}
 		decision := policy.After(run, evidence)
@@ -185,13 +189,16 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		t.contextPanel(ctx, req, run, disposition, blocked)
 		t.traceModel(req, run, evidence)
+		if err = t.finishAttempt(run); err != nil {
+			return err
+		}
 		replaced := !proto.Equal(authorized.Versions, t.input.Plan.Versions) || !proto.Equal(authorized.Route, t.input.Plan.Route)
 		if replaced {
 			// A replacement can arrive while this old request is streaming.
 			t.usage = turnUsage{}
 		}
 		if run.ErrorClass == "unsupported_tool_delta" && decision.Retry {
-			if replaced || !slices.Contains(out.Plan.Features, compiler.ToolAnchorFeature) || len(out.Plan.Tools) == 0 {
+			if !slices.Contains(out.Plan.Features, compiler.ToolAnchorFeature) || len(out.Plan.Tools) == 0 {
 				decision.Retry = false
 			} else {
 				// The rejected attempt did not extend the provider history.
@@ -227,14 +234,8 @@ func (t *turn) model(ctx context.Context) error {
 			if d.NextIntent == "error" && disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
 				d.NextIntent = "context_budget"
 			}
-			// With no known work pending, persist the response, diagnostic
-			// delta and exact Commit in one fsync. An input accepted after
-			// this read is still fenced by the host's inbox watermark.
-			if d.NextIntent == "finish" && ctx.Err() == nil && t.store.target(j) <= j.Seen && t.nextRenewal() > 0 {
-				if until := t.input.Plan.Budget.DeadlineMs; until <= 0 || time.Now().UnixMilli() < until {
-					return t.seal(ctx)
-				}
-			}
+			// Durable response first. The next boundary can now adopt an
+			// input, register the group or atomically seal this exact result.
 			return t.checkpoint(running)
 		}
 		// Keep the original inputs ahead of steers accepted while streaming.
@@ -244,10 +245,11 @@ func (t *turn) model(ctx context.Context) error {
 		if err = t.checkpoint(dispatched); err != nil {
 			return err
 		}
+		j.Reconcile = decision.Refresh
 		if err = t.recheck(ctx, decision.Delay); err != nil {
 			return err
 		}
-		if d.NextIntent != "model" {
+		if d.NextIntent != "model" || j.FollowUps || t.actionChange {
 			return t.checkpoint(running)
 		}
 		if decision.Refresh && proto.Equal(out.Plan.Versions, t.input.Plan.Versions) {
@@ -342,7 +344,7 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	// Keep the evidence cursor on the full request as well. A cold adapter
 	// (or cache miss retry) always receives every message, and may return a
 	// trace suffix only after checking the current sanitized projection.
-	if c := t.state.GetEvidenceBase(); c != nil && req.Plan.GetTracePolicy() == "full" &&
+	if c := t.state.GetEvidenceBase(); c != nil && t.j.TracePrefix != "" && req.Plan.GetTracePolicy() == "full" &&
 		!t.j.TraceIncomplete && t.traceDigest == c.RequestDigest && t.traceCount == int(c.Count) {
 		req.EvidenceBase, req.AcceptEvidenceDelta = c, true
 	}
@@ -364,7 +366,7 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	out.Messages, out.Plan = req.Messages[n:], req.Plan
 	out.BaseDigest, out.RetainPrefix = t.prefixDigest, uint32(n)
 	out.EvidenceBase = req.EvidenceBase
-	out.AcceptEvidenceDelta = req.AcceptEvidenceDelta || n == len(t.prefix) && req.Plan.TracePolicy == "full" &&
+	out.AcceptEvidenceDelta = req.AcceptEvidenceDelta || n == len(t.prefix) && t.j.TracePrefix != "" && req.Plan.TracePolicy == "full" &&
 		t.traceDigest == t.prefixDigest && t.traceCount > 0 && !t.j.TraceIncomplete
 	return out
 }
@@ -390,7 +392,7 @@ const modelTailTimeout = 2 * time.Second
 
 func usageOnly(f *v1.StreamModelResponse) bool {
 	return f.Usage != nil && proto.Size(f) <= maxOutputBytes &&
-		proto.Equal(f, &v1.StreamModelResponse{AttemptId: f.AttemptId, Seq: f.Seq, Usage: f.Usage})
+		proto.Equal(f, &v1.StreamModelResponse{AttemptId: f.AttemptId, Seq: f.Seq, Usage: f.Usage, MetadataJson: f.MetadataJson, SearchJson: f.SearchJson, FileIds: f.FileIds, ContextAccountingJson: f.ContextAccountingJson})
 }
 
 func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest, run *v1.RunRecord) *v1.RequestEvidence {
@@ -451,9 +453,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			return evidence
 		case <-tailDeadline:
 			return evidence
+		case update := <-t.updates():
+			t.toolProgress(ctx, update)
 		case <-t.signal:
 			if t.store.target(j) > j.Seen {
 				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+					return evidence
+				}
+				if err := t.startApproved(parent); err != nil && !errors.Is(err, errInboxAhead) {
 					return evidence
 				}
 			}
@@ -510,6 +517,22 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
+			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && t.store != nil && t.store.db != nil && j.token != "" {
+				if _, err := t.store.execute(ctx, j.Turn, "first", j.token, j.Epoch, j.Attempt, j.AttemptDigest); err != nil {
+					return evidence
+				}
+			}
+			if proto.Size(f)-len(f.Evidence.GetRequestJson()) <= maxOutputBytes {
+				if f.MetadataJson != "" && json.Valid([]byte(f.MetadataJson)) {
+					run.MetadataJson = f.MetadataJson
+				}
+				if f.SearchJson != "" && json.Valid([]byte(f.SearchJson)) {
+					run.SearchJson = f.SearchJson
+				}
+				if len(f.FileIds) > 0 {
+					run.FileIds = f.FileIds
+				}
+			}
 			if complete {
 				if !usageOnly(f) {
 					run.ErrorClass, run.FinishReason = "after_finish", "error"
@@ -623,7 +646,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				}
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""
-				if content.Len() == 0 {
+				if content.Len() == 0 && len(run.FileIds) == 0 {
 					run.ErrorClass = "empty"
 				}
 			}

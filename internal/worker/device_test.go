@@ -47,7 +47,7 @@ func (h *receiptHost) RecordReceipt(_ context.Context, r *connect.Request[v1.Rec
 		h.t.Error("duplicate receipt")
 	}
 	h.receipt = r.Msg
-	return connect.NewResponse(&v1.RecordReceiptResponse{}), nil
+	return connect.NewResponse(&v1.RecordReceiptResponse{Version: 7}), nil
 }
 func (h *receiptHost) Sync(_ context.Context, req *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
 	return connect.NewResponse(&v1.SyncResponse{HistoryRev: req.Msg.HistoryRev, AcceptedSeq: req.Msg.LastApplied}), nil
@@ -106,7 +106,7 @@ func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
 			}))
 			defer gateway.Close()
 			tr.cfg.GatewayURL, tr.cfg.GatewayToken = gateway.URL, token
-			p := &v1.Proposal{ActionId: "a", DispatchId: "d", Call: fakeCall("call"), Target: "pc", ArgsDigest: sum([]byte("arguments"))}
+			p := &v1.Proposal{OriginTurn: turnID, OwnerTurn: turnID, ActionId: "a", DispatchId: "d", Call: fakeCall("call"), Target: "pc", ArgsDigest: sum([]byte("arguments"))}
 			if scenario == "shared" {
 				p.DeviceOwnerId = subject
 			}
@@ -120,6 +120,7 @@ func TestRecoveredDeviceOnlyProbesOriginalDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			tr = reopenLocal(t, tr)
+			host.expected.Epoch = tr.j.Epoch
 			if len(tr.devices) != 1 {
 				t.Fatal("lost dispatch binding")
 			}

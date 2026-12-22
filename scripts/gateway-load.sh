@@ -26,5 +26,5 @@ docker run --rm --network=none --read-only --tmpfs /tmp:rw,size=256m --memory=4g
   -e GOMAXPROCS=4 -e LOOP_LOAD_ISOLATED=1 -e LOOP_GATEWAY_LOAD_MODE="$mode" \
   -e LOOP_GATEWAY_LOAD="${LOOP_GATEWAY_LOAD:-10000}" \
   -e LOOP_GATEWAY_LOAD_CYCLE="${LOOP_GATEWAY_LOAD_CYCLE:-30s}" \
-  --entrypoint /gateway.test "${LOOP_LOAD_IMAGE:-alpine:3.22}" \
+  --entrypoint /gateway.test "${LOOP_LOAD_IMAGE:-redis:7-alpine}" \
   -test.timeout=9m -test.v -test.run="^${test_name}$"

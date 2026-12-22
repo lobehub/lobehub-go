@@ -75,13 +75,16 @@ func newLoadHost(t *testing.T) *loadHost {
 	h.adapter.serve(t, model)
 	return h
 }
+func loadPlan() *v1.Plan {
+	return &v1.Plan{Generation: 1, Route: &v1.Route{Provider: "test", Model: "synthetic", Capabilities: []string{"text"}, ContextWindow: 8192}, Budget: &v1.Budget{MaxRuns: 1}, Versions: &v1.Versions{Route: 1}}
+}
 func (h *loadHost) Acquire(_ context.Context, q *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
 	if q.Header().Get("Authorization") != "Bearer "+h.token {
 		return nil, errors.New("denied")
 	}
 	h.acquired.Add(1)
 	return connect.NewResponse(&v1.AcquireResponse{
-		TurnId: q.Msg.TurnId, OperationId: q.Msg.TurnId, UserId: "active", AgentId: "agent", TopicId: q.Msg.TurnId, UserMessageId: "u", AssistantMessageId: "a", Epoch: 1, HistoryRev: 1, AcceptedSeq: 1, Model: "synthetic", Provider: "test",
+		TurnId: q.Msg.TurnId, OperationId: q.Msg.TurnId, UserId: "active", AgentId: "agent", TopicId: q.Msg.TurnId, UserMessageId: "u", AssistantMessageId: "a", Epoch: q.Msg.Epoch, Plan: loadPlan(), HistoryRev: 1, AcceptedSeq: 1, Model: "synthetic", Provider: "test",
 		Messages: []*v1.ModelMessage{{Role: "user", Content: "test"}},
 	}), nil
 }
@@ -120,9 +123,9 @@ func (h *loadHost) start(t *testing.T, client rpc.DispatchServiceClient) {
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	for range 4 {
-		q := connect.NewRequest(&v1.WakeRequest{TurnId: "op_go_" + rand.Text(), EventId: rand.Text(), Generation: 1, AcceptedSeq: 1, Kind: "start"})
+		q := connect.NewRequest(&v1.StartRequest{Digest: rand.Text(), Plan: loadPlan(), Wake: &v1.WakeRequest{TurnId: "op_go_" + rand.Text(), EventId: rand.Text(), Generation: 1, AcceptedSeq: 1, Kind: "start"}})
 		q.Header().Set("Authorization", "Bearer "+h.token)
-		if _, err := client.Wake(ctx, q); err != nil {
+		if _, err := client.Start(ctx, q); err != nil {
 			t.Fatal(err)
 		}
 	}

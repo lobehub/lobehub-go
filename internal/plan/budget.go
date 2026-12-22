@@ -106,7 +106,7 @@ func Measure(m *v1.ModelMessage) Units {
 		u.Signatures += Text(c.Signature)
 	}
 	for _, p := range m.Parts {
-		if p.AttachmentRef != "" {
+		if p.AttachmentRef != "" || p.Kind == "tool-image" {
 			u.Media++
 			if p.Tokens == nil {
 				u.UnknownMedia = true

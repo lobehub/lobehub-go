@@ -67,7 +67,7 @@ func TestPhysicalAttempts(t *testing.T) {
 			}
 			wake(1)
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			output := h.submitted[0].GetResult()
@@ -152,12 +152,13 @@ func TestRetryDowngradeDoesNotFollowSwitch(t *testing.T) {
 					p.Materials[0].Text = "new guidance"
 					h.commands = append(h.commands, &v1.Command{Seq: 2, CommandId: "switch", Kind: "switch", Provider: p.Route.Provider, Model: p.Route.Model})
 					h.mu.Unlock()
+					wake(2)
 				}
 				return rejection(q, reason, "rejected")
 			}
 			wake(1)
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if len(h.input) != 2 || h.invoked != 0 || h.submitted[0].GetResult().FinishReason != "error" {

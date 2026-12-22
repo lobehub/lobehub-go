@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"io"
 	"os"
 	"os/exec"
@@ -65,7 +66,7 @@ func TestProductMultiWindow(t *testing.T) {
 				}
 				secret := func() string { return rand.Text() + rand.Text() }
 				cfg := Config{Mode: "hybrid", JWTSecret: secret(), ServiceToken: secret(), AdminToken: secret(),
-					DeviceJournal: filepath.Join(t.TempDir(), "device.db"), HostURL: "http://127.0.0.1:1", ReceiptToken: secret()}
+					CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text(), HostURL: "http://127.0.0.1:1", ReceiptToken: secret()}
 				cfg.AgentBridge = startPeer(t, root, "agent", keys, cfg.JWTSecret)
 				endpoint = strings.Replace(cfg.AgentBridge.URL, "ws", "http", 1)
 				writer = replica(t, cfg)

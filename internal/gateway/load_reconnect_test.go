@@ -14,11 +14,12 @@ import (
 // from the child. Compare process resources to cold after all clients leave.
 type loadUsage struct {
 	FD         int    `json:"fd"`
+	RedisFD    int    `json:"redis_connections"`
 	Goroutines int    `json:"goroutines"`
 	HeapBytes  uint64 `json:"heap_bytes"`
 }
 
-func gatewayLoadUsage(t *testing.T) loadUsage {
+func (h *loadHarness) gatewayLoadUsage(t *testing.T) loadUsage {
 	t.Helper()
 	runtime.GC()
 	var mem runtime.MemStats
@@ -27,7 +28,11 @@ func gatewayLoadUsage(t *testing.T) loadUsage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return loadUsage{len(fds) - 1, runtime.NumGoroutine(), mem.HeapAlloc}
+	total, idle := h.gw.devices.RedisConnections()
+	if total < 1 || total > 36 || idle > 4 || idle > total {
+		t.Fatal("Gateway Redis pool outside configured bounds", total, idle)
+	}
+	return loadUsage{len(fds) - 1, int(total), runtime.NumGoroutine(), mem.HeapAlloc}
 }
 
 // A takeover may be acknowledged before the former socket's reader exits.
@@ -60,7 +65,7 @@ func TestGatewayReconnectScale(t *testing.T) {
 	h := newLoadHarness(t, count, 4)
 	begin := time.Now()
 	cold := h.step("sample")
-	driver := gatewayLoadUsage(t)
+	driver := h.gatewayLoadUsage(t)
 	var completed int32
 	check := func(phase string, windows, devices, active int, idle bool) {
 		t.Helper()
@@ -75,11 +80,11 @@ func TestGatewayReconnectScale(t *testing.T) {
 			}
 			// Allow the Worker's HTTP reuse window to elapse independently of
 			// the dedicated publisher, which must already have been released.
-			if !idle || s.pooled() == 0 && s.WorkerFD <= cold.WorkerFD+1 && s.WorkerGoroutines <= cold.WorkerGoroutines+2 {
+			if !idle || s.pooled() == 0 && s.appFD(t) <= cold.appFD(t)+1 && s.WorkerGoroutines <= cold.WorkerGoroutines+2 {
 				stats := h.waitPopulation(t, windows, devices, active)
 				raw, err := json.Marshal(map[string]any{
 					"phase": phase, "elapsed_ms": time.Since(begin).Milliseconds(), "gateway": stats,
-					"gateway_and_clients": gatewayLoadUsage(t), "worker": s, "worker_pool": s.pooled(),
+					"gateway_and_clients": h.gatewayLoadUsage(t), "worker": s, "worker_pool": s.pooled(),
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -153,8 +158,8 @@ func TestGatewayReconnectScale(t *testing.T) {
 	check("disconnected", 0, 0, 0, true)
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		end := gatewayLoadUsage(t)
-		if end.FD <= driver.FD+2 && end.Goroutines <= driver.Goroutines+4 {
+		end := h.gatewayLoadUsage(t)
+		if end.FD-end.RedisFD <= driver.FD-driver.RedisFD+2 && end.Goroutines <= driver.Goroutines+4 {
 			break
 		}
 		if time.Now().After(deadline) {

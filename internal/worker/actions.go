@@ -1,9 +1,7 @@
 package worker
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -41,29 +39,9 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 	j := t.j
 	defs := t.definitions()
 	calls := run.Response.ToolCalls
-	keys, err := loop.Validate(calls, defs)
+	_, err := loop.Validate(calls, defs)
 	if err != nil {
 		return invalid("invalid tool group")
-	}
-	pending := map[string]string{}
-	for _, a := range t.input.Recovery.Actions {
-		if a.Status != "pending" || a.Proposal.OriginTurn != j.Turn {
-			continue
-		}
-		p := a.Proposal
-		def := defs[p.Call.Name]
-		if !t.permittedDeviceOwner(def, p.DeviceOwnerId) || p.Target != def.Target || def.Version != p.DefinitionVersion {
-			continue
-		}
-		if key, err := loop.ActionKey(p.Call, def); err == nil {
-			pending[key] = p.ActionId
-		}
-	}
-	grouped := false
-	for _, c := range calls {
-		if def := defs[c.Name]; len(c.DependsOn) > 0 || def.Ordered || def.SerializeBy != "" {
-			grouped = true
-		}
 	}
 	batch := &v1.RegisterRequest{TurnId: j.Turn, Epoch: j.Epoch, Versions: t.input.Plan.Versions, RegistrationId: "tools-" + run.AttemptId}
 	ids := make([]string, len(calls))
@@ -84,10 +62,6 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 				return invalid("tool changed after model dispatch")
 			}
 		}
-		if !grouped && def.ApprovalRequired && pending[keys[i]] != "" {
-			ids[i] = pending[keys[i]]
-			continue
-		}
 		key := fingerprint([]byte(fmt.Sprintf("%s/%s/%d", j.Turn, run.AttemptId, i)))
 		deadline := run.FinishedAtMs + def.TimeoutMs
 		if def.TimeoutMs <= 0 {
@@ -97,26 +71,23 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 			deadline = min(deadline, end)
 		}
 		ids[i] = "act_" + key
-		if def.ApprovalRequired {
-			pending[keys[i]] = ids[i]
-		}
 		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DeviceOwnerId: def.DeviceOwnerId, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, IterationNo: run.IterationNo, AttemptId: run.AttemptId})
 	}
 	if len(batch.Proposals) > 0 {
-		response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
+		registered, err := t.registerGroup(ctx, batch, run)
 		if err != nil {
 			return err
 		}
-		if len(response.Msg.Actions) != len(batch.Proposals) {
+		if len(registered) != len(batch.Proposals) {
 			return errors.New("host did not confirm the group")
 		}
-		for i, a := range response.Msg.Actions {
+		for i, a := range registered {
 			p := batch.Proposals[i]
 			if !proto.Equal(a.GetProposal(), p) || a.Version == 0 || a.Executor != defs[p.Call.Name].Executor {
 				return invalid("registered action mismatch")
 			}
 		}
-		for _, a := range response.Msg.Actions {
+		for _, a := range registered {
 			t.action(a)
 			t.view.action(ctx, t.pub, j, a)
 		}
@@ -126,6 +97,17 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 }
 
 func (t *turn) actionsStep(ctx context.Context) error {
+	if n := len(t.state.Runs); n > 0 && len(t.state.Runs[n-1].Response.GetToolCalls()) == 0 {
+		if err := t.savePrevious(ctx); err != nil {
+			return err
+		}
+	}
+	if err := t.waitTools(ctx); err != nil {
+		return err
+	}
+	if t.state.NextIntent == "stopped" || t.state.NextIntent == "action_rejected" {
+		return nil
+	}
 	d := t.state
 	var run *v1.RunRecord
 	if n := len(d.Runs); n > 0 {
@@ -159,7 +141,7 @@ func (t *turn) actionsStep(ctx context.Context) error {
 				return err
 			}
 		}
-		if d.NextIntent == "stopped" {
+		if d.NextIntent == "stopped" || d.NextIntent == "action_rejected" {
 			return nil
 		}
 		budget := t.input.Plan.Budget
@@ -244,7 +226,8 @@ func (t *turn) collect(run *v1.RunRecord) error {
 			} else {
 				reported[id] = true
 			}
-			m := &v1.ModelMessage{Role: "tool", Id: msgID, ParentId: run.AttemptId, ToolCallId: call.Id, Name: call.Name, Content: actionContent(a)}
+			m := &v1.ModelMessage{Role: "tool", Id: msgID, ParentId: run.AttemptId, ToolCallId: call.Id, Name: call.Name}
+			m.Content, m.Parts = actionOutput(a)
 			inputs = append(inputs, m)
 			group = append(group, a)
 			if p.AttemptId == run.AttemptId && p.Call.Id == call.Id {
@@ -257,10 +240,7 @@ func (t *turn) collect(run *v1.RunRecord) error {
 		if reported[p.ActionId] || t.delivered[p.ActionId] >= a.Version {
 			continue
 		}
-		id := fmt.Sprintf("%s/%d", p.ActionId, a.Version)
-		m := &v1.ModelMessage{Role: "user", Id: id, ParentId: p.AttemptId, Name: p.Call.Name, Content: "Tool update for " + p.Call.Name + " (" + p.Call.Id + "): " + actionContent(a)}
-		inputs = append(inputs, m)
-		t.traceTool(a, m)
+		inputs = append(inputs, t.actionNotification(a))
 	}
 	// Preserve provider tool adjacency. A late update is always after the
 	// matching result, even if the next request has not started streaming.
@@ -286,6 +266,16 @@ func (t *turn) collect(run *v1.RunRecord) error {
 	return t.checkpoint(running)
 }
 
+func (t *turn) actionNotification(a *v1.Action) *v1.ModelMessage {
+	p := a.Proposal
+	id := fmt.Sprintf("%s/%d", p.ActionId, a.Version)
+	m := &v1.ModelMessage{Role: "user", Id: id, ParentId: p.AttemptId, Name: p.Call.Name}
+	m.Content, m.Parts = actionOutput(a)
+	m.Content = "Tool update for " + p.Call.Name + " (" + p.Call.Id + "): " + m.Content
+	t.traceTool(a, m)
+	return m
+}
+
 func (t *turn) observeMessages(inputs []*v1.ModelMessage) {
 	if t.delivered == nil {
 		t.delivered = map[string]uint64{}
@@ -304,50 +294,59 @@ func (t *turn) observeMessages(inputs []*v1.ModelMessage) {
 	}
 }
 
-func actionContent(a *v1.Action) string {
-	if a.Receipt != nil && json.Valid([]byte(a.Receipt.ResultJson)) {
-		return a.Receipt.ResultJson
-	}
-	if loop.BackgroundChild(a) {
-		raw, _ := json.Marshal(map[string]any{"state": "running", "actionId": a.Proposal.ActionId})
-		return string(raw)
-	}
-	status := a.Status
-	if status == "limited" {
-		raw, _ := json.Marshal(map[string]any{"status": "rejected", "reason": "tool_call_budget_exceeded", "actionId": a.Proposal.ActionId, "executed": false, "content": "This tool reached its call limit. Use existing results or choose a different tool."})
-		return string(raw)
-	}
-	if status == "pending" {
-		status = "pending_approval"
-	}
-	raw, _ := json.Marshal(map[string]any{"status": status, "actionId": a.Proposal.ActionId, "executed": false})
-	return string(raw)
-}
-
 type progressMessage struct{ actionID, message string }
-type actionResult struct {
-	claim     *v1.ClaimResponse
-	receipt   *v1.Receipt
-	persisted bool
+type earlyTools struct {
+	cancel    context.CancelFunc
+	done      chan error
+	updates   chan progressMessage
+	wg        sync.WaitGroup
+	remaining int
 }
 
-// Only the owner handles grants, commands, durable state, receipts and
-// progress. Executors receive immutable inputs and never write turn state.
+func (t *turn) stopTools() {
+	if w := t.early; w != nil {
+		w.cancel()
+		w.wg.Wait()
+		t.early = nil
+	}
+}
+
+// A decision for a still-pending action may arrive while the model is
+// streaming another answer. Claim once and let the adapter run concurrently.
+// Only the turn owner changes the checkpoint and publishes progress.
+func (t *turn) startApproved(ctx context.Context) error {
+	if !t.actionChange || t.early != nil || t.state.NextIntent == "stopped" {
+		return nil
+	}
+	batch, err := loop.Batch(t.input.Recovery.Actions, t.definitions(), time.Now().UnixMilli(), t.input.Plan.Budget.MaxParallel)
+	if err != nil || len(batch) == 0 {
+		return nil
+	}
+	return t.launch(ctx, batch)
+}
+
 func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 	defer t.elapsed(mTool, time.Now())
-	j := t.j
+	if err := t.launch(ctx, batch); err != nil {
+		return err
+	}
+	return t.waitTools(ctx)
+}
+
+func (t *turn) launch(ctx context.Context, batch []*v1.Action) error {
+	if t.early != nil {
+		return errors.New("action batch already running")
+	}
 	work, stop := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	defer func() { stop(); wg.Wait() }()
-	results := make(chan actionResult, len(batch))
-	updates := make(chan progressMessage, len(batch))
-	remaining := 0
+	w := &earlyTools{cancel: stop, done: make(chan error, len(batch)), updates: make(chan progressMessage, len(batch))}
+	t.early = w
+	j := t.j
 	for _, a := range batch {
 		if t.store.target(j) > j.Seen {
 			if err := t.sync(ctx); err != nil {
 				return err
 			}
-			if t.state.NextIntent == "stopped" {
+			if t.state.NextIntent == "stopped" || t.state.NextIntent == "action_rejected" {
 				return nil
 			}
 		}
@@ -372,12 +371,15 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			}
 			binding = deviceBinding{Gateway: fingerprint([]byte(t.cfg.GatewayURL)), Route: info.RouteVersion, Session: info.SessionEpoch, Started: time.Now().UnixMilli(), Version: a.Version}
 		}
+		if err := t.store.reserve(ctx, j, a); err != nil {
+			return err
+		}
 		claim, err := t.actions.Claim(ctx, request(claimRequest(j, p, a.Executor, a.Version), t.cfg.ServiceToken))
 		if err != nil {
 			return err
 		}
 		c := claim.Msg
-		if c.DispatchId != p.DispatchId || c.Grant == "" || !proto.Equal(c.Action.GetProposal(), p) || c.Action.Executor != a.Executor || c.Action.Version <= a.Version {
+		if c.DispatchId != p.DispatchId || !c.AlreadyDispatched && c.Grant == "" || !proto.Equal(c.Action.GetProposal(), p) || c.Action.Executor != a.Executor || c.Action.Version <= a.Version {
 			return invalid("invalid grant")
 		}
 		if a.Executor == "device" && !c.AlreadyDispatched && info.Online {
@@ -387,40 +389,69 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			t.devices[p.ActionId] = binding
 		}
 		t.action(c.Action)
+		if t.grants == nil {
+			t.grants = map[string]string{}
+		}
+		t.grants[p.ActionId] = c.Grant
 		t.view.action(ctx, t.pub, j, c.Action)
 		// A crash after this boundary can query an existing receipt but
 		// cannot turn a lost acknowledgement into a second invocation.
-		if err = t.checkpoint(running); err != nil {
+		if err = t.checkpoint(j.Phase); err != nil {
 			return err
 		}
 		if c.AlreadyDispatched || c.Action.Status != "claimed" {
 			continue
+		}
+		// A stop or takeover may have raced the host claim.
+		if err = t.store.reserve(ctx, j, a); err != nil {
+			return err
 		}
 		deadline := min(c.ExpiresAtMs, p.DeadlineMs)
 		if deadline <= time.Now().UnixMilli() {
 			continue
 		}
 		input := &v1.InvokeToolRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, DispatchId: p.DispatchId, Grant: c.Grant, Call: p.Call, Target: p.Target, DefinitionVersion: p.DefinitionVersion, DeadlineMs: deadline}
-		remaining++
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		w.remaining++
+		generation := j.Generation
+		w.wg.Go(func() {
 			child, cancel := context.WithDeadline(work, time.UnixMilli(deadline))
 			defer cancel()
 			var receipt *v1.Receipt
-			var persisted bool
+			var persistErr error
 			if a.Executor == "device" {
 				receipt = t.deviceCall(child, p, binding, def, info, deadline, c, directoryAware)
 			} else {
-				receipt, persisted = t.adapterCall(child, input, updates)
+				receipt = t.adapterCall(child, input, w.updates)
 			}
-			results <- actionResult{claim: c, receipt: receipt, persisted: persisted}
-		}()
+			if receipt != nil {
+				persistErr = t.acceptReceipt(child, input.TurnId, generation, input.Epoch, c, receipt)
+			}
+			w.done <- persistErr
+		})
 	}
-	var acknowledged []*v1.Receipt
+	return nil
+}
+
+func (t *turn) updates() <-chan progressMessage {
+	if t.early == nil {
+		return nil
+	}
+	return t.early.updates
+}
+
+func (t *turn) toolProgress(ctx context.Context, update progressMessage) {
+	t.view.emit(ctx, t.pub, t.j, "action.progress", update.actionID, t.j.ViewSeq+1, map[string]any{"actionId": update.actionID, "message": update.message})
+}
+
+func (t *turn) waitTools(ctx context.Context) error {
+	w := t.early
+	if w == nil {
+		return nil
+	}
+	defer t.stopTools()
 	timer := time.NewTimer(t.nextRenewal())
 	defer timer.Stop()
-	for remaining > 0 {
+	for w.remaining > 0 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -430,55 +461,31 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 			}
 			timer.Reset(t.nextRenewal())
 		case <-t.signal:
-			if t.store.target(j) > j.Seen {
+			if t.store.target(t.j) > t.j.Seen {
 				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
 					return err
 				}
 				timer.Reset(t.nextRenewal())
 			}
-		case update := <-updates:
-			t.view.emit(ctx, t.pub, j, "action.progress", update.actionID, j.ViewSeq+1, map[string]any{"actionId": update.actionID, "message": update.message})
-		case result := <-results:
-			remaining--
-			if result.receipt == nil {
-				continue
-			}
-			c, r := result.claim, result.receipt
-			p := c.Action.Proposal
-			if r.ActionId != p.ActionId || r.DispatchId != p.DispatchId || !bytes.Equal(sum([]byte(r.ResultJson)), r.ResultDigest) {
-				return invalid("unbound receipt")
-			}
-			if result.persisted {
-				acknowledged = append(acknowledged, r)
-				continue
-			}
-			_, err := t.actions.RecordReceipt(ctx, request(&v1.RecordReceiptRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Grant: c.Grant, Receipt: r}, t.cfg.ServiceToken))
-			if err != nil && !definitive(connect.CodeOf(err)) {
+		case update := <-w.updates:
+			t.toolProgress(ctx, update)
+		case err := <-w.done:
+			w.remaining--
+			if err != nil {
 				return err
 			}
 		}
 	}
-	// Host ordering, not RPC return order, determines the final status.
 	if err := t.sync(ctx); err != nil {
 		return err
-	}
-	// A Host adapter may commit before sending its final frame. Only the
-	// authoritative sync can confirm that exact receipt for the next iteration.
-	if t.state.NextIntent != "stopped" {
-		for _, r := range acknowledged {
-			i, ok := t.actionIndex[r.ActionId]
-			if !ok || !proto.Equal(t.input.Recovery.Actions[i].Receipt, r) {
-				return invalid("unconfirmed adapter receipt")
-			}
-		}
 	}
 	return t.checkpoint(running)
 }
 
-func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- progressMessage) (*v1.Receipt, bool) {
+func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, updates chan<- progressMessage) *v1.Receipt {
 	stream, err := t.adapter.InvokeTool(ctx, request(input, t.cfg.ServiceToken))
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	defer stream.Close()
 	var seq uint64
@@ -486,7 +493,7 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 		msg := stream.Msg()
 		seq++
 		if msg.Seq != seq || msg.DispatchId != input.DispatchId {
-			return nil, false
+			return nil
 		}
 		if msg.Progress != "" {
 			select {
@@ -495,8 +502,8 @@ func (t *turn) adapterCall(ctx context.Context, input *v1.InvokeToolRequest, upd
 			}
 		}
 		if msg.Complete {
-			return msg.Receipt, msg.Accepted && msg.ReceiptPersisted && msg.Receipt != nil
+			return msg.Receipt
 		}
 	}
-	return nil, false
+	return nil
 }

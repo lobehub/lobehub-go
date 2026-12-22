@@ -50,11 +50,11 @@ Run `go test -race -count=1 -run 'TestPublisherReplacement|TestCompletedHistoryP
 
 For shared Workspace terminals, set a distinct `LOOP_DEVICE_GRANT_TOKEN` on the host and the active Device Gateway. The terminal ticket binds the actor and a grant revision. On attachment, the gateway resolves the current device owner using the authenticated host endpoint `POST /api/loop/v1/internal/device-grant`. Active traffic triggers another check after 15 seconds. An expired grant, a changed owner or an unavailable host closes the session. An idle terminal does not poll the host. The token is optional for personal terminals. Keep grant and receipt credentials separate from JWT and publisher keys. Each credential needs at least 32 bytes.
 
-Enable `LOOP_DEVICE_JOURNAL` on a dedicated persistent volume, `LOOP_HOST_URL` for the application host, and `LOOP_DEVICE_RECEIPT_TOKEN` for the completion callback. Use a separate journal file per replica. The file stores dispatch IDs, target and action bindings, input digests, projected outcomes and receipt status. Restrict access to the volume and backups. Session credentials and executable arguments are excluded. The cleanup index removes expired registrations 24 hours after the dispatch deadline in bounded batches. A missing registration remains unconfirmed.
+Set `LOOP_DEVICE_RECEIPT_TOKEN` and `LOOP_HOST_URL` for the completion callback, plus `LOOP_CHECKPOINT_REDIS_URL` and `LOOP_DEPLOYMENT_ID` for durable device state. Share that execution namespace across replicas. Redis records dispatch IDs, target and action bindings, input digests, projected outcomes and receipt status. Restrict access to the database and its backups. Session credentials and executable arguments are excluded. Registrations expire 24 hours after the dispatch deadline. Unacknowledged callbacks retain their own recovery data. A missing registration remains unconfirmed.
 
 The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `workspaceId`. The first message is JWT authentication. The native HTTP interface uses `/loop/v1/devices/{id}/sessions`, `tasks`, `heartbeat`, `progress` and `receipt`. Native task offers require a separate host claim. A reconnect gets probes for earlier uncertain actions. Terminal setup uses `POST /api/exec/open` and individual bearer credentials on `/loop/v1/terminals/{id}?role=device|client|reader`. Writers relay binary frames. A ticketed reader can request the bounded output suffix with `after`.
 
-A synchronous tool reply normally returns to the waiting Worker. If cancellation, timeout or disconnection takes that Worker away, the journal owner forwards an actual late reply to the same authenticated receipt endpoint. The journal keeps a retry index until final acknowledgement, definitive rejection or registration expiry. A restart retries outstanding receipts, and a running replica sweeps them every 15 seconds. In hybrid mode the original Device DO owns the index and uses its alarm to retry after 30 seconds. Neither path resends a tool call. A progress marker, cancellation or timeout alone leaves the outcome unconfirmed. The host deduplicates under the original dispatch ID and retains late evidence for a stopped turn without waking it again.
+A synchronous tool reply normally returns to the waiting Worker. If cancellation, timeout or disconnection takes that Worker away, a gateway replica forwards an actual late reply to the same authenticated receipt endpoint. The gateway records completion and queues the callback atomically. Redis leases each delivery to one sender. Another replica can retry after a crash until acknowledgement or definitive rejection. In hybrid mode the original Device DO owns the index and uses its alarm to retry after 30 seconds. Neither path resends a tool call. A progress marker, cancellation or timeout alone leaves the outcome unconfirmed. The host deduplicates under the original dispatch ID and retains late evidence for a stopped turn without waking it again.
 
 ### Personal device skills
 
@@ -84,7 +84,7 @@ The terminal client must match the authenticated channel. A `cli-dev` socket use
 
 ### Hybrid transport
 
-Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. A Device bridge and local device journal cannot be enabled together.
+Set `LOOP_AGENT_BRIDGE_URL` and `LOOP_AGENT_BRIDGE_TOKEN`, `LOOP_DEVICE_BRIDGE_URL` and `LOOP_DEVICE_BRIDGE_TOKEN`, or both pairs. Use WSS outside loopback. The configured base URL receives the private `/internal/loop/v1/ws` path. `LOOP_AGENT_BRIDGE_VERSION` and `LOOP_DEVICE_BRIDGE_VERSION` default to 1, and must agree with the corresponding route version. Omit the local device receipt credential when a Device bridge owns delivery.
 
 The v1 bridge groups requests by role, target, authorization scope and route version. Each target allows up to 32 concurrent streams and each stream has at most one unacknowledged frame. Concurrent calls to the same stream return backpressure. A stream can leave the handshake or writer queue at its own deadline. The negotiated frame limit is capped at 1 MiB, with at most 4 MiB awaiting acknowledgement per socket. A pool admits up to 4,096 targets. A stream closes when its task ends or is canceled. Its last reference starts a five-second idle timeout for a live socket. A fresh acquisition invalidates the previous timer. Rejected upgrades and unused streams retain no timer.
 
@@ -104,16 +104,16 @@ Each operation uses one Redis hash slot. The publisher atomically fences previou
 
 For local devices with replicas, set `LOOP_GATEWAY_INSTANCE_ID`, a separate `LOOP_GATEWAY_PEER_TOKEN` and an identical `LOOP_GATEWAY_PEERS` JSON object on every node. Map stable instance IDs to direct internal HTTPS origins, for example `{"gw-a":"https://gw-a.internal","gw-b":"https://gw-b.internal"}`. Loopback HTTP is accepted for tests. Keep this network private. Membership and deployment identity are checked on peer requests. Redis stores short-lived routing metadata with hashed target or session keys. It contains no raw device ticket or executable argument. Sessions renew a 120-second lease. A missing route requires a new session.
 
-The durable journal shard is selected by rendezvous hashing over the user, workspace, device and fixed member IDs. Devices may move between ingress nodes while the journal stays on its persistent volume. Only that shard allocates session epochs and registers an action before any write. A lost route leaves earlier dispatch evidence intact. If the shard is unavailable, restore the same member and volume before resuming dispatch. Changing the member set can change shard ownership. Drain active work and migrate journal records before changing membership. Automatic journal replication and live resharding are outside this mode.
+The shared execution Redis assigns increasing session epochs and registers each action before delivery. A replica checks the durable session and route version before writing. Discovery loss can invalidate a route, while earlier dispatch evidence remains available to probes. The execution database and the optional gateway replay store serve independent purposes. Keep the durable endpoint stable when changing the replica set.
 
 ## Cutover and drain
 
-In a Go replica set, advance the device route version when switching authorities, including when rolling back to an earlier binary. Upgrade the journal shards to support this check before mixing versions on the ingress nodes. Each fixed shard remembers the highest admitted version per device, scoped to its account and workspace. A reconnect on an older ingress cannot replace an upgraded session, even after loss of the Redis discovery entry. A stale ingress also refuses new terminal opens. Existing receipt bindings stay readable by their original IDs. A stopped standalone gateway can reopen its own journal with the previous version because it has no competing ingress nodes.
+Advance the device route version when switching authorities, including when rolling back to an earlier binary. Redis remembers the highest admitted route version for each device, scoped to its account and workspace. A reconnect on an older ingress cannot replace an upgraded session, even after loss of the discovery entry. A stale ingress also refuses new terminal opens. Existing receipt bindings stay readable by their original IDs.
 
 1. Bring up the new gateway and verify `/healthz` and `/readyz`. Check the configured bridge role and route version using a synthetic operation. Keep the legacy ingress untouched.
-2. Pin new operations to their selected version. Send lookups and dispatches through the same route. Preserve the previous endpoint and journal for earlier probes and callbacks. Before moving an active device, retire its old dispatch authority and confirm that the new session epoch is current.
+2. Pin new operations to their selected version. Send lookups and dispatches through the same route. Preserve the previous endpoint and dispatch records for earlier probes and callbacks. Before moving an active device, retire its old dispatch authority and confirm that the new session epoch is current.
 3. On SIGTERM or interrupt, readiness fails and new sends are refused. The process gives active publishers and pending device actions up to 30 seconds. Closing an idle browser does not stop a task. Preserve any unresolved action for reconciliation by the original dispatch ID.
-4. During rollback keep earlier receipt mappings reachable. A read-only `Probe` carries the original user, workspace, device, operation, action, tool call, dispatch, session epoch and route version. It can read the same journal after a version change. A new route with a different store must reach the previous endpoint for outstanding probes. No executable arguments are required. A missing or mismatched registration stays unconfirmed. Never retry an uncertain write on another route. Treat unavailable history or lagging projections as a signal to fetch an authorized host snapshot.
+4. During rollback keep earlier receipt mappings reachable. A read-only `Probe` carries the original user, workspace, device, operation, action, tool call, dispatch, session epoch and route version. It can read the original records after a version change. A new route with a different store must reach the previous endpoint for outstanding probes. No executable arguments are required. A missing or mismatched registration stays unconfirmed. Never retry an uncertain write on another route. Treat unavailable history or lagging projections as a signal to fetch an authorized host snapshot.
 
 For revocation, the host calls `POST /internal/v1/revoke` with the Worker bearer and JSON containing `operationId` and `userId`. The cutoff fences old tickets. A shared owner window keeps unrelated subscriptions. Operation-scoped sockets close. A refreshed ticket must pass the host's current authorization check.
 
@@ -138,7 +138,7 @@ scripts/gateway-load.sh reconnect > reconnect.log 2>&1
 
 ### Reconnect and half-open sockets
 
-The load script requires a Linux Docker engine on amd64 or arm64. It builds a Linux test binary, mounts only that binary in a read-only container and disables external networking. It sets a four-CPU, 4 GiB limit and a container-local open-file limit. Set `LOOP_LOAD_IMAGE` to an available Linux image to override the default `alpine:3.22`. Both modes use 10,000 signed users by default. `LOOP_GATEWAY_LOAD` accepts 1 through 10,000.
+The load script requires a Linux Docker engine on amd64 or arm64. It builds a Linux test binary, mounts only that binary in a read-only container and disables external networking. It sets a four-CPU, 4 GiB limit and a container-local open-file limit. The default `redis:7-alpine` image includes a disposable Redis server. Any `LOOP_LOAD_IMAGE` override must also provide `redis-server` in the executable path. Both modes use 10,000 signed users by default. `LOOP_GATEWAY_LOAD` accepts 1 through 10,000.
 
 `idle` is the default mode and includes the HTTP and WebSocket transport comparison. Select `reconnect` separately. A small reconnect run still waits for the real 120-second device lease and 180-second browser idle timeout. Allow about four minutes. For a quick idle check and a small reconnect run, use
 
@@ -149,7 +149,7 @@ LOOP_GATEWAY_LOAD=1 scripts/gateway-load.sh reconnect
 
 The reconnect test opens a browser with one pending subscription and one device per user. It rotates loopback listeners on the same gateway to avoid exhausting the namespace's ephemeral ports. During each of three rounds the Worker runs four separate turns. Half of the client pairs disconnect abruptly, the rest open replacements first, then all restore their subscription and exchange heartbeats. The test checks the admission, model and commit totals, waits for the four dedicated publishing connections to close and observes HTTP pool expiry independently.
 
-After the third round, one tenth of the users (at least one) stop all traffic without closing TCP. The other users continue heartbeats. The test samples on both sides of each expiry boundary, reads the server-initiated disconnects before replacing the silent clients, then explicitly disconnects everyone. It checks the remaining browser slots, subscriptions, device sessions, Worker jobs, outbound pools, file descriptors and goroutines. Completed operations may still have bounded replay records.
+After the third round, one tenth of the users (at least one) stop all traffic without closing TCP. The other users continue heartbeats. The test samples on both sides of each expiry boundary, reads the server-initiated disconnects before replacing the silent clients, then explicitly disconnects everyone. It checks the remaining browser slots, subscriptions, device sessions, Worker jobs, outbound pools, file descriptors and goroutines. Completed operations may still have bounded replay records. The test checks the Redis connection budget separately and subtracts the measured pool size from the open-file count when comparing against cold startup.
 
 Each `reconnect` sample contains a JSON object in the verbose test log. `phase` identifies the stage and `elapsed_ms` is relative to the initial measurement. `gateway` counts users, sockets, subscriptions, publishers and pending work. `gateway_and_clients` measures the combined driver and gateway process. `worker` measures the child process and includes peer-side request counts. `worker_pool` counts the idle and newly opened HTTP connections seen by the two synthetic services. To collect JSON Lines from a saved log, run
 
@@ -195,30 +195,49 @@ The application test runs the browser subscription and projection code in Bun wi
 
 ### Local idle results
 
-One isolated Linux arm64 run used a four-CPU, 4 GiB container. A child process hosted a single Go Worker service, its HTTP listener, private transport pools, persistent journal and queue. The parent hosted the gateway, browser and device sockets, and two separate synthetic Connect servers for turn storage and the model adapter. At each nonzero level the clients crossed two idle 30-second heartbeat intervals and a third interval with four concurrent turns. Each turn received 25 model deltas and a terminal model frame. Including the transport comparison below and the final idle timeout, the run took 196.92 seconds.
+A local Linux arm64 run used a four-CPU, 4 GiB container and Redis 7 with
+AOF. A child process hosted the Go Worker with a single HTTP listener and
+a bounded Redis client. The parent hosted the gateway, synthetic browser
+and device connections and two Connect servers for the host and model.
+At each nonzero level the clients crossed two idle 30-second heartbeat
+intervals and a third interval with four concurrent turns. Each turn
+received 25 model deltas and a terminal model frame. Including the transport
+comparison and the final idle timeout, the run took 197.24 seconds.
 
 | Windows | Devices | Worker FDs idle / active / just committed | Worker goroutines idle / active / just committed | Worker heap bytes just committed | Active turns / journal jobs / dedicated streams after commit |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0 | 8 / 18 / 10 | 8 / 24 / 12 | 711,504 | 0 / 0 / 0 |
-| 1,000 | 1,000 | 8 / 16 / 10 | 8 / 20 / 12 | 723,184 | 0 / 0 / 0 |
-| 10,000 | 10,000 | 8 / 16 / 10 | 8 / 20 / 12 | 732,136 | 0 / 0 / 0 |
+| 0 | 0 | 9 / 22 / 16 | 10 / 34 / 18 | 1,584,128 | 0 / 0 / 0 |
+| 1,000 | 1,000 | 12 / 20 / 16 | 10 / 30 / 18 | 1,593,072 | 0 / 0 / 0 |
+| 10,000 | 10,000 | 12 / 20 / 16 | 10 / 30 / 18 | 1,593,552 | 0 / 0 / 0 |
 
-All twelve turns had exactly one acquire, model call and commit. No idle user triggered a request. The gateway observed four dedicated publish sockets during each active interval and zero after each release. The model peer observed four simultaneous streams, then zero. Immediately after each batch the host observed two idle HTTP connections and no active requests. Those two connections were also still present in the zero-window active sample because it had no heartbeat wait. The peer observed the last pool close 14.997 seconds after the final release. At that point the Worker had eight FDs, eight goroutines, 712,888 heap bytes and no outstanding jobs. No direct DO endpoints were configured in this standalone run.
+All twelve turns had one acquire, model call and commit. No idle user
+triggered a request. The gateway observed four dedicated publish sockets
+during each active interval and zero after each release. The last HTTP
+connections closed 14.972 seconds after final release. The Worker then
+had 12 FDs, 10 goroutines, 1,553,304 heap bytes and no outstanding jobs.
+Its Redis client held five connections, including the Pub/Sub listener,
+compared to two on cold startup. Redis pipelines share the main pool.
+The count of all other descriptors returned to seven.
 
 This measures the Go Worker service on its single-model execution path. The two synthetic servers exclude production TypeScript execution, database leases, external providers and Cloudflare billing. Separate tests cover lost notifications, stale publishers, scoped replay, device takeover, late receipts, read-only probes and terminal cleanup.
 
 ### Local reconnect results
 
-An isolated Linux arm64 run with the same four-CPU, 4 GiB limits and `LOOP_LOAD_IMAGE=alpine:3.20` took 250.36 seconds for 10,000 user pairs. Each of the three full reconnects kept four turns active. After each batch the dedicated publisher count returned to zero and the two idle HTTP connections expired within 15.2 seconds of the release sample. The host observed 12 acquires, 12 model calls and 12 commits, with no Worker retries.
+An isolated Linux arm64 run with the same four-CPU, 4 GiB limits and
+`LOOP_LOAD_IMAGE=redis:7-alpine` took 241.99 seconds for 10,000 user pairs.
+Each of three full reconnects kept four turns active. The dedicated publisher
+count returned to zero after each batch. HTTP connections expired within
+15.3 seconds of release. The host observed 12 acquires, 12 model calls and
+12 commits, with no Worker retries.
 
 | Sample | Browsers and subscriptions | Devices | Gateway and clients FDs / goroutines | Worker FDs / goroutines |
 | --- | ---: | ---: | ---: | ---: |
-| Cold | 0 | 0 | 20 / 16 | 8 / 8 |
-| Idle after round 3 | 10,000 | 10,000 | 40,020 / 30,016 | 8 / 8 |
-| 130 seconds without heartbeats for 1,000 pairs | 10,000 | 9,000 | 39,020 / 29,016 | 8 / 8 |
-| 190 seconds without heartbeats | 9,000 | 9,000 | 38,020 / 27,016 | 8 / 8 |
-| All clients rejoined | 10,000 | 10,000 | 40,020 / 30,016 | 8 / 8 |
-| Disconnected | 0 | 0 | 20 / 16 | 8 / 8 |
+| Cold | 0 | 0 | 21 / 16 | 9 / 10 |
+| Idle after round 3 | 10,000 | 10,000 | 40,024 / 30,016 | 12 / 10 |
+| 130 seconds without heartbeats for 1,000 pairs | 10,000 | 9,000 | 39,024 / 29,016 | 12 / 10 |
+| 190 seconds without heartbeats | 9,000 | 9,000 | 38,024 / 27,016 | 12 / 10 |
+| All clients rejoined | 10,000 | 10,000 | 40,024 / 30,016 | 12 / 10 |
+| Disconnected | 0 | 0 | 24 / 16 | 12 / 10 |
 
 All 2,000 silent sockets observed a remote disconnect before rejoining. The final sample had 12 bounded replay records and zero running operations. This measures connection lifetime with synthetic peers on loopback. Production capacity depends on traffic, infrastructure and network behavior.
 
@@ -228,10 +247,10 @@ The default `idle` mode runs the production Worker publisher and forwarding loop
 
 | Measured path | Requests | WS upgrades | TCP connections | TCP payload bytes, both ways | Cold open µs | First batch µs | Batch p50 / p95 µs | Terminal µs | Mean idle until peer close µs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Worker to gateway, HTTP downstream | 2 | 2 | 2 | 89,160 | 823 | 79 | 32 / 46 | 37 | 4 |
-| Gateway to HTTP receiver | 204 | 0 | 1 | 211,046 | 184 | 34 | 20 / 33 | 20 | 102,129 |
-| Worker to gateway, WS downstream | 2 | 2 | 2 | 89,160 | 371 | 861 | 23 / 43 | 38 | 7 |
-| Gateway to WS receiver | 2 | 2 | 2 | 129,368 | 186 | 104 | 12 / 26 | 21 | 100,529 |
+| Worker to gateway, HTTP downstream | 2 | 2 | 2 | 89,160 | 2,228 | 94 | 36 / 62 | 74 | 5 |
+| Gateway to HTTP receiver | 204 | 0 | 1 | 211,046 | 155 | 39 | 23 / 41 | 48 | 101,060 |
+| Worker to gateway, WS downstream | 2 | 2 | 2 | 89,160 | 627 | 59 | 44 / 75 | 50 | 6 |
+| Gateway to WS receiver | 2 | 2 | 2 | 129,386 | 374 | 32 | 24 / 42 | 22 | 100,355 |
 
 The Worker measures round trips through the downstream acknowledgement. The gateway measures its own nested exchange. Open, first and terminal values use the slower of the two targets. The HTTP connection served both targets serially at the same origin. Each WS peer reused its original upgrade for 100 batches and the terminal frame. Neither mode needed a reconnect. The receiver observed all TCP closes, including the two WS sockets after a test-only 100 ms idle limit.
 

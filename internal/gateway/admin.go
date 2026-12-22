@@ -66,7 +66,7 @@ func (s *Server) wireAdmin() {
 			http.Error(w, "gateway unavailable", 503)
 			return
 		}
-		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc"} {
+		for _, k := range []string{"users", "connections", "subscriptions", "running", "retained", "publishers", "devices", "terminals", "dispatches", "receipts", "device_redis_connections", "device_redis_idle_connections", "bridges", "forwarded", "tail_reads", "tail_repairs", "dropped_notices", "rejected", "slow_windows", "device_pending", "draining", "active_publish_streams", "active_rpc"} {
 			typ, suffix := "gauge", ""
 			if k == "dispatches" || k == "receipts" || k == "forwarded" || k == "tail_reads" || k == "tail_repairs" || k == "dropped_notices" || k == "rejected" || k == "slow_windows" {
 				typ, suffix = "counter", "_total"
@@ -228,6 +228,7 @@ func (s *Server) stats() map[string]uint64 {
 	}
 	if s.devices != nil {
 		stats := s.devices.Stats()
+		n["device_redis_connections"], n["device_redis_idle_connections"] = s.devices.RedisConnections()
 		n["device_pending"] = stats.Pending
 		n["devices"], n["terminals"], n["dispatches"], n["receipts"] = stats.Devices, stats.Terminals, stats.Dispatches, stats.Receipts
 	}

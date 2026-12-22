@@ -2,8 +2,8 @@
 
 The standalone worker, Agent Gateway and Device Hub run the native agent loop.
 The host owns conversation history, permissions, accounting, object storage
-and settlement. A worker negotiates capabilities before processing an execution
-plan. The original single-stream protocol remains available for older hosts.
+and settlement. Workers share a private Redis deployment for execution
+state. Run the host, worker and adapter with compatible protocol versions.
 Neither binary requires Cloudflare or direct database credentials.
 
 ## Run locally
@@ -23,24 +23,22 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_SERVICE_TOKEN` | Host, adapter, worker | Authorization for internal Connect calls |
 | `LOOP_GATEWAY_SERVICE_TOKEN` | Worker, gateway | Publish to this gateway only |
 | `LOOP_GATEWAY_JWT_SECRET` | Host, gateway | Short-lived browser tickets |
-| `LOOP_HOST_URL` | Worker | Host base URL, e.g. `http://127.0.0.1:3010` |
+| `LOOP_HOST_URL` | Worker, local device gateway | Host base URL, e.g. `http://127.0.0.1:3010` |
 | `LOOP_ADAPTER_URL` | Worker | Adapter base URL, defaults to the host |
 | `LOOP_GATEWAY_INTERNAL_URL` | Worker | Private gateway HTTP(S) base, e.g. `http://127.0.0.1:8081` |
 | `LOOP_WORKER_ADDR` | Worker | Listen address, defaults to `:8080` |
-| `LOOP_JOURNAL` | Worker | Private writable file, defaults to `data/dispatch.db` or `/journal/dispatch.db` in Docker |
 | `LOOP_CONCURRENCY` | Worker | Concurrent turns, defaults to 8 |
 | `LOOP_WORKER_METRICS_TOKEN` | Worker, monitoring | Optional dedicated read-only credential for private metrics |
 | `LOOP_GATEWAY_ADDR` | Gateway | Listen address, defaults to `:8081` |
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
 | `LOOP_WORKER_URL` | Host | Worker base URL |
-| `LOOP_DEPLOYMENT_ID` | Host, participating workers and replicated gateways | Stable deployment identity for pending work |
-| `LOOP_CHECKPOINT_REDIS_URL` | Worker | Durable execution Redis required for new turns, [cross-worker recovery](docs/worker.md#cross-worker-recovery), private Redis over TLS |
+| `LOOP_DEPLOYMENT_ID` | Host, workers, device gateways | Stable execution namespace shared by all replicas |
+| `LOOP_CHECKPOINT_REDIS_URL` | Workers, local device gateways | Required private durable Redis endpoint, TLS outside loopback |
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
-| `LOOP_DEVICE_JOURNAL` | Gateway | Private device journal, e.g. `/journal/devices.db` |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
 | `LOOP_DEVICE_GRANT_TOKEN` | Host, device gateway | Optional independent credential to check shared Workspace terminal grants |
 
@@ -55,8 +53,8 @@ go run ./cmd/gateway
 go run ./cmd/worker
 ```
 
-Each service exposes `GET /healthz` and `GET /readyz`. The worker accepts
-`POST /lobehub.loop.v1.DispatchService/Wake` privately. The gateway accepts
+Each service exposes `GET /healthz` and `GET /readyz`. Restrict worker
+Connect RPCs to the private network. The gateway accepts
 browser subscriptions on `/v2/ws` and authenticated worker connections on
 `/internal/v1/publish`. Do not log request queries containing tickets.
 
@@ -65,19 +63,13 @@ docker build --target gateway -t loop-gateway .
 docker build --target worker -t loop-worker .
 ```
 
-Run one worker per private persistent journal volume. To transfer work
-between workers, give each process a separate journal and configure the
-same checkpoint deployment and endpoint on every participating worker. The image runs as
-UID 65532. Mount a writable volume at `/journal` and protect it as sensitive
-data. The journal can contain uncommitted model output. Do not put it on an
-ephemeral container filesystem for a deployment. A wake is acknowledged after
-the job is durable. A lost commit response retries the same commit. Recovery
-from an uncertain model dispatch reports interruption rather than duplicating
-the call. A terminal gateway event follows host acknowledgement. The separate
-gateway keeps a bounded, in-memory replay window. After a gap or restart, the
-client must use the host's persisted conversation.
+The images run as UID 65532 with no writable volume. Protect the Redis
+database and backups as sensitive application data. They can contain
+uncommitted messages and tool results. A worker publishes a terminal event
+after the host acknowledges settlement. The separate gateway keeps a
+bounded replay window. A gap requires a fresh authorized host view.
 
-## Durable control and temporary projections
+## Durable execution
 
 Use a dedicated, private Redis 7+ with durable writes, no eviction and enough
 headroom for concurrent working sets. Use `rediss://` outside loopback. Keep
@@ -90,29 +82,44 @@ export LOOP_CHECKPOINT_REDIS_URL=redis://127.0.0.1:16388/0
 export LOOP_DEPLOYMENT_ID=local
 ```
 
-On a new turn the host requires `control.redis.v1`. The worker stores a
-ten-minute preparation with a scoped request digest. The host then commits
-the input, cursor and delivery together in Postgres. Only a matching delivery
-can advance the signed Redis head. A lost response retries that delivery.
-An expired preparation can be restored only from the current business head.
-The legacy single-stream protocol still works with Redis disabled.
+The host checks `execution.redis.v1` and calls `DispatchService.Start` with the
+plan, generation and request digest. The worker acknowledges after Redis
+records the turn and schedules it. A retry with the same identity returns
+the recorded acceptance. `Append` assigns command sequence numbers, `Inspect`
+exposes the lease, inbox cursor and accepted stop flag, and `Wake` hints at
+pending work.
+Every replica can find due jobs without a notification. Keep the deployment
+identity and Redis endpoint stable across restarts. The service fails closed
+when the store is unavailable. A lost Commit response retries the immutable
+request. An uncertain model dispatch ends in interruption without another
+provider call.
 
-The worker reads at most 32 consecutive signed commands on an inbox wake.
-Sync checks the exact generation, epoch, revision and sequence before using
-them. Missing commands, tool receipts and stale projections use the host
-read path. Park and Commit release the command copy. Control state expires
-after 30 minutes idle or 24 hours absolute. Neither this copy nor a debug
-trace is required for a user to see their messages or resolve an approval.
-Use `LOOP_TEST_REDIS_URL` with a disposable loopback database to include
-concurrency, isolation, crash recovery and cleanup tests in `scripts/check.sh`.
+For tests, set `LOOP_TEST_REDIS_URL` to a disposable loopback database.
+The test harness can also launch a temporary local `redis-server`.
+`scripts/check.sh` runs the integration suite against an isolated Redis 7
+container when neither the endpoint nor a local server executable is present.
+Use `LOOP_TEST_TRACE_OSS` to point at a compatible host checkout with its
+dependencies installed. The trace fixture then opens Go-generated archives
+with that checkout's TypeScript reader, including sparse model timing pages.
+
+The following opt-in checks run real process crashes with disposable Docker
+Redis instances or collect local synthetic timings. The timing fixture uses
+the same isolated Redis endpoint as the ordinary integration suite.
+
+```sh
+LOOP_TEST_REDIS_RESTART=1 go test -race -count=1 -v ./internal/worker ./internal/device \
+  -run '^(TestRedisDoubleRestart|TestGatewayProcessAndRedisRestart)$'
+LOOP_TEST_TOOL_TIMING=1 go test -count=1 -v ./internal/worker -run '^TestSequentialToolLatency$'
+```
 
 ## Tool execution and recovery
 
-Configure `LOOP_DEVICE_JOURNAL`, `LOOP_DEVICE_RECEIPT_TOKEN` and `LOOP_HOST_URL`
-on the gateway together to run the standalone device authority. Use a second
-persistent volume for the device journal. A connected device does not allocate
-a worker slot. The host issues short-lived device and terminal tickets. Publish
-the device routes only on the device-facing ingress. Keep `/internal/` private.
+For the standalone device authority, set `LOOP_DEVICE_RECEIPT_TOKEN`,
+`LOOP_HOST_URL`, `LOOP_DEPLOYMENT_ID` and `LOOP_CHECKPOINT_REDIS_URL` on the
+gateway. Redis records session epochs, dispatch identities and pending
+callbacks. A connected device does not allocate a worker slot. The host
+issues short-lived device and terminal tickets. Publish device routes only
+on the device-facing ingress. Keep `/internal/` private.
 
 The host records proposals, claims, approval decisions and receipts. A parked
 operation drops its publisher and yields its worker slot. Wake targets survive
@@ -121,17 +128,53 @@ the original history revision and accepted sequence. A grant stays inside the
 executor path. Restricted views receive only status and revision notifications
 and must reauthorize through the host to fetch persisted content.
 
-For full diagnostics enable tracing and private object storage on the host.
-The worker journals step records independently of the provider requests, then
-ships them to `TraceService`. Trace gaps remain explicit. No historical trace
-is read to resume a turn. Protect both journals as sensitive application data.
-See [worker metrics and trace profiling](docs/worker.md) for a local test,
-duration boundaries and backlog behavior.
+The worker keeps diagnostics separate from execution recovery. A missing
+trace cannot cause a provider request or tool write to run again.
+See [worker recovery and metrics](docs/worker.md) for operational details.
 
 Within a turn, `iterationNo` starts at 1. Trace JSON records the iteration
 in `loop.iterationNo` and the request identity in `loop.attemptId`. A model
 call, its tool call and the next model call have `stepIndex` values 0, 1, 2
 and iteration numbers 1, 1, 2.
+
+## Private trace storage
+
+Set these variables only on workers that participate in recording. An empty
+configuration disables recording. A partial configuration fails startup.
+Check the startup log or `loop_worker_trace_configured` on the private metrics
+endpoint to confirm the selected mode.
+
+| Worker environment | Value |
+| --- | --- |
+| `LOOP_TRACE_S3_ENDPOINT` | S3-compatible HTTPS origin. HTTP is limited to loopback. |
+| `LOOP_TRACE_S3_REGION` | Signing region |
+| `LOOP_TRACE_S3_BUCKET` | Private bucket also used by the host trace reader |
+| `LOOP_TRACE_S3_ACCESS_KEY_ID`, `LOOP_TRACE_S3_SECRET_ACCESS_KEY` | Dedicated worker credentials |
+| `LOOP_TRACE_S3_ENABLE_PATH_STYLE` | Optional. Set to `true` for stores that require path-style addressing. |
+
+Limit list, read, conditional write and delete privileges to
+`agent-traces/v1/`. Reusing broad host credentials also grants access to
+unrelated user files. Rotate credentials by granting both sets, restarting
+the workers and then revoking the old set. Configure lifecycle expiry as a
+backstop. Use a store with atomic `If-None-Match: *` writes and SHA-256
+checksums. Temporary storage failures delay archive delivery while turns
+continue running.
+
+The optional `TestTraceStorageLocalS3` integration test uses
+`LOOP_TEST_TRACE_S3_ENDPOINT`, `LOOP_TEST_TRACE_S3_ACCESS_KEY_ID` and
+`LOOP_TEST_TRACE_S3_SECRET_ACCESS_KEY` on a disposable loopback endpoint.
+The test creates and removes a random bucket, so its isolated test account
+needs bucket administration permissions in addition to object permissions.
+On that same disposable service, enable `LOOP_TEST_TRACE_PROCESS=1` and run
+`TestTraceProcessRecovery` to kill an uploader after a successful object
+write and exercise another worker's two-minute lease takeover.
+
+The first complete terminal export uses `snapshot.json.zst` within the
+operation prefix. Waiting states and subsequent signal revisions use
+`snapshot-<revision>.json.zst`. Retries verify the immutable object's bytes.
+The format-2 manifest indexes model attempts in pages of 128. Only timing
+observations, model identity and attempt status enter these pages. A missing
+observation leaves its original position empty.
 
 ## Optional bridge routes
 
@@ -147,7 +190,7 @@ and the short idle grace period.
 | Device | `LOOP_DEVICE_BRIDGE_URL` | `LOOP_DEVICE_BRIDGE_TOKEN` | `LOOP_DEVICE_BRIDGE_VERSION` |
 
 Point clients at the selected authority for each role. A device bridge owns
-device delivery, so leave the local device journal and receipt credential off
+device delivery, so leave the local device receipt credential off
 the Go gateway in that mode. A disconnected peer cannot switch a turn to a
 different authority. Keep the legacy gateway address unchanged.
 

@@ -21,10 +21,8 @@ import (
 const _ = connect.IsAtLeastVersion1_13_0
 
 const (
-	// ControlServiceName is the fully-qualified name of the ControlService service.
-	ControlServiceName = "lobehub.loop.v1.ControlService"
-	// RecoveryObjectServiceName is the fully-qualified name of the RecoveryObjectService service.
-	RecoveryObjectServiceName = "lobehub.loop.v1.RecoveryObjectService"
+	// ExecutionServiceName is the fully-qualified name of the ExecutionService service.
+	ExecutionServiceName = "lobehub.loop.v1.ExecutionService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -35,292 +33,132 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ControlServicePrepareProcedure is the fully-qualified name of the ControlService's Prepare RPC.
-	ControlServicePrepareProcedure = "/lobehub.loop.v1.ControlService/Prepare"
-	// ControlServicePublishProcedure is the fully-qualified name of the ControlService's Publish RPC.
-	ControlServicePublishProcedure = "/lobehub.loop.v1.ControlService/Publish"
-	// ControlServiceInspectProcedure is the fully-qualified name of the ControlService's Inspect RPC.
-	ControlServiceInspectProcedure = "/lobehub.loop.v1.ControlService/Inspect"
-	// ControlServiceClaimPendingProcedure is the fully-qualified name of the ControlService's
-	// ClaimPending RPC.
-	ControlServiceClaimPendingProcedure = "/lobehub.loop.v1.ControlService/ClaimPending"
-	// ControlServiceReleaseProcedure is the fully-qualified name of the ControlService's Release RPC.
-	ControlServiceReleaseProcedure = "/lobehub.loop.v1.ControlService/Release"
-	// RecoveryObjectServiceStoreProcedure is the fully-qualified name of the RecoveryObjectService's
-	// Store RPC.
-	RecoveryObjectServiceStoreProcedure = "/lobehub.loop.v1.RecoveryObjectService/Store"
-	// RecoveryObjectServiceFetchProcedure is the fully-qualified name of the RecoveryObjectService's
-	// Fetch RPC.
-	RecoveryObjectServiceFetchProcedure = "/lobehub.loop.v1.RecoveryObjectService/Fetch"
+	// ExecutionServiceReadProcedure is the fully-qualified name of the ExecutionService's Read RPC.
+	ExecutionServiceReadProcedure = "/lobehub.loop.v1.ExecutionService/Read"
+	// ExecutionServiceMutateProcedure is the fully-qualified name of the ExecutionService's Mutate RPC.
+	ExecutionServiceMutateProcedure = "/lobehub.loop.v1.ExecutionService/Mutate"
+	// ExecutionServiceRetireProcedure is the fully-qualified name of the ExecutionService's Retire RPC.
+	ExecutionServiceRetireProcedure = "/lobehub.loop.v1.ExecutionService/Retire"
 )
 
-// ControlServiceClient is a client for the lobehub.loop.v1.ControlService service.
-type ControlServiceClient interface {
-	Prepare(context.Context, *connect.Request[v1.ControlIntent]) (*connect.Response[v1.PreparedControl], error)
-	Publish(context.Context, *connect.Request[v1.ControlReceipt]) (*connect.Response[v1.ControlHead], error)
-	Inspect(context.Context, *connect.Request[v1.ControlLookup]) (*connect.Response[v1.ControlPage], error)
-	ClaimPending(context.Context, *connect.Request[v1.PendingRequest]) (*connect.Response[v1.PendingControls], error)
-	Release(context.Context, *connect.Request[v1.ControlRelease]) (*connect.Response[v1.ControlReleased], error)
+// ExecutionServiceClient is a client for the lobehub.loop.v1.ExecutionService service.
+type ExecutionServiceClient interface {
+	Read(context.Context, *connect.Request[v1.ExecutionRead]) (*connect.Response[v1.ExecutionPage], error)
+	Mutate(context.Context, *connect.Request[v1.ExecutionMutation]) (*connect.Response[v1.ExecutionPage], error)
+	Retire(context.Context, *connect.Request[v1.RetireExecution]) (*connect.Response[v1.ExecutionPage], error)
 }
 
-// NewControlServiceClient constructs a client for the lobehub.loop.v1.ControlService service. By
-// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
-// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
+// NewExecutionServiceClient constructs a client for the lobehub.loop.v1.ExecutionService service.
+// By default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped
+// responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
 // connect.WithGRPC() or connect.WithGRPCWeb() options.
 //
 // The URL supplied here should be the base URL for the Connect or gRPC server (for example,
 // http://api.acme.com or https://acme.com/grpc).
-func NewControlServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ControlServiceClient {
+func NewExecutionServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) ExecutionServiceClient {
 	baseURL = strings.TrimRight(baseURL, "/")
-	controlServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("ControlService").Methods()
-	return &controlServiceClient{
-		prepare: connect.NewClient[v1.ControlIntent, v1.PreparedControl](
+	executionServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("ExecutionService").Methods()
+	return &executionServiceClient{
+		read: connect.NewClient[v1.ExecutionRead, v1.ExecutionPage](
 			httpClient,
-			baseURL+ControlServicePrepareProcedure,
-			connect.WithSchema(controlServiceMethods.ByName("Prepare")),
+			baseURL+ExecutionServiceReadProcedure,
+			connect.WithSchema(executionServiceMethods.ByName("Read")),
 			connect.WithClientOptions(opts...),
 		),
-		publish: connect.NewClient[v1.ControlReceipt, v1.ControlHead](
+		mutate: connect.NewClient[v1.ExecutionMutation, v1.ExecutionPage](
 			httpClient,
-			baseURL+ControlServicePublishProcedure,
-			connect.WithSchema(controlServiceMethods.ByName("Publish")),
+			baseURL+ExecutionServiceMutateProcedure,
+			connect.WithSchema(executionServiceMethods.ByName("Mutate")),
 			connect.WithClientOptions(opts...),
 		),
-		inspect: connect.NewClient[v1.ControlLookup, v1.ControlPage](
+		retire: connect.NewClient[v1.RetireExecution, v1.ExecutionPage](
 			httpClient,
-			baseURL+ControlServiceInspectProcedure,
-			connect.WithSchema(controlServiceMethods.ByName("Inspect")),
-			connect.WithClientOptions(opts...),
-		),
-		claimPending: connect.NewClient[v1.PendingRequest, v1.PendingControls](
-			httpClient,
-			baseURL+ControlServiceClaimPendingProcedure,
-			connect.WithSchema(controlServiceMethods.ByName("ClaimPending")),
-			connect.WithClientOptions(opts...),
-		),
-		release: connect.NewClient[v1.ControlRelease, v1.ControlReleased](
-			httpClient,
-			baseURL+ControlServiceReleaseProcedure,
-			connect.WithSchema(controlServiceMethods.ByName("Release")),
+			baseURL+ExecutionServiceRetireProcedure,
+			connect.WithSchema(executionServiceMethods.ByName("Retire")),
 			connect.WithClientOptions(opts...),
 		),
 	}
 }
 
-// controlServiceClient implements ControlServiceClient.
-type controlServiceClient struct {
-	prepare      *connect.Client[v1.ControlIntent, v1.PreparedControl]
-	publish      *connect.Client[v1.ControlReceipt, v1.ControlHead]
-	inspect      *connect.Client[v1.ControlLookup, v1.ControlPage]
-	claimPending *connect.Client[v1.PendingRequest, v1.PendingControls]
-	release      *connect.Client[v1.ControlRelease, v1.ControlReleased]
+// executionServiceClient implements ExecutionServiceClient.
+type executionServiceClient struct {
+	read   *connect.Client[v1.ExecutionRead, v1.ExecutionPage]
+	mutate *connect.Client[v1.ExecutionMutation, v1.ExecutionPage]
+	retire *connect.Client[v1.RetireExecution, v1.ExecutionPage]
 }
 
-// Prepare calls lobehub.loop.v1.ControlService.Prepare.
-func (c *controlServiceClient) Prepare(ctx context.Context, req *connect.Request[v1.ControlIntent]) (*connect.Response[v1.PreparedControl], error) {
-	return c.prepare.CallUnary(ctx, req)
+// Read calls lobehub.loop.v1.ExecutionService.Read.
+func (c *executionServiceClient) Read(ctx context.Context, req *connect.Request[v1.ExecutionRead]) (*connect.Response[v1.ExecutionPage], error) {
+	return c.read.CallUnary(ctx, req)
 }
 
-// Publish calls lobehub.loop.v1.ControlService.Publish.
-func (c *controlServiceClient) Publish(ctx context.Context, req *connect.Request[v1.ControlReceipt]) (*connect.Response[v1.ControlHead], error) {
-	return c.publish.CallUnary(ctx, req)
+// Mutate calls lobehub.loop.v1.ExecutionService.Mutate.
+func (c *executionServiceClient) Mutate(ctx context.Context, req *connect.Request[v1.ExecutionMutation]) (*connect.Response[v1.ExecutionPage], error) {
+	return c.mutate.CallUnary(ctx, req)
 }
 
-// Inspect calls lobehub.loop.v1.ControlService.Inspect.
-func (c *controlServiceClient) Inspect(ctx context.Context, req *connect.Request[v1.ControlLookup]) (*connect.Response[v1.ControlPage], error) {
-	return c.inspect.CallUnary(ctx, req)
+// Retire calls lobehub.loop.v1.ExecutionService.Retire.
+func (c *executionServiceClient) Retire(ctx context.Context, req *connect.Request[v1.RetireExecution]) (*connect.Response[v1.ExecutionPage], error) {
+	return c.retire.CallUnary(ctx, req)
 }
 
-// ClaimPending calls lobehub.loop.v1.ControlService.ClaimPending.
-func (c *controlServiceClient) ClaimPending(ctx context.Context, req *connect.Request[v1.PendingRequest]) (*connect.Response[v1.PendingControls], error) {
-	return c.claimPending.CallUnary(ctx, req)
+// ExecutionServiceHandler is an implementation of the lobehub.loop.v1.ExecutionService service.
+type ExecutionServiceHandler interface {
+	Read(context.Context, *connect.Request[v1.ExecutionRead]) (*connect.Response[v1.ExecutionPage], error)
+	Mutate(context.Context, *connect.Request[v1.ExecutionMutation]) (*connect.Response[v1.ExecutionPage], error)
+	Retire(context.Context, *connect.Request[v1.RetireExecution]) (*connect.Response[v1.ExecutionPage], error)
 }
 
-// Release calls lobehub.loop.v1.ControlService.Release.
-func (c *controlServiceClient) Release(ctx context.Context, req *connect.Request[v1.ControlRelease]) (*connect.Response[v1.ControlReleased], error) {
-	return c.release.CallUnary(ctx, req)
-}
-
-// ControlServiceHandler is an implementation of the lobehub.loop.v1.ControlService service.
-type ControlServiceHandler interface {
-	Prepare(context.Context, *connect.Request[v1.ControlIntent]) (*connect.Response[v1.PreparedControl], error)
-	Publish(context.Context, *connect.Request[v1.ControlReceipt]) (*connect.Response[v1.ControlHead], error)
-	Inspect(context.Context, *connect.Request[v1.ControlLookup]) (*connect.Response[v1.ControlPage], error)
-	ClaimPending(context.Context, *connect.Request[v1.PendingRequest]) (*connect.Response[v1.PendingControls], error)
-	Release(context.Context, *connect.Request[v1.ControlRelease]) (*connect.Response[v1.ControlReleased], error)
-}
-
-// NewControlServiceHandler builds an HTTP handler from the service implementation. It returns the
+// NewExecutionServiceHandler builds an HTTP handler from the service implementation. It returns the
 // path on which to mount the handler and the handler itself.
 //
 // By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
 // and JSON codecs. They also support gzip compression.
-func NewControlServiceHandler(svc ControlServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	controlServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("ControlService").Methods()
-	controlServicePrepareHandler := connect.NewUnaryHandler(
-		ControlServicePrepareProcedure,
-		svc.Prepare,
-		connect.WithSchema(controlServiceMethods.ByName("Prepare")),
+func NewExecutionServiceHandler(svc ExecutionServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	executionServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("ExecutionService").Methods()
+	executionServiceReadHandler := connect.NewUnaryHandler(
+		ExecutionServiceReadProcedure,
+		svc.Read,
+		connect.WithSchema(executionServiceMethods.ByName("Read")),
 		connect.WithHandlerOptions(opts...),
 	)
-	controlServicePublishHandler := connect.NewUnaryHandler(
-		ControlServicePublishProcedure,
-		svc.Publish,
-		connect.WithSchema(controlServiceMethods.ByName("Publish")),
+	executionServiceMutateHandler := connect.NewUnaryHandler(
+		ExecutionServiceMutateProcedure,
+		svc.Mutate,
+		connect.WithSchema(executionServiceMethods.ByName("Mutate")),
 		connect.WithHandlerOptions(opts...),
 	)
-	controlServiceInspectHandler := connect.NewUnaryHandler(
-		ControlServiceInspectProcedure,
-		svc.Inspect,
-		connect.WithSchema(controlServiceMethods.ByName("Inspect")),
+	executionServiceRetireHandler := connect.NewUnaryHandler(
+		ExecutionServiceRetireProcedure,
+		svc.Retire,
+		connect.WithSchema(executionServiceMethods.ByName("Retire")),
 		connect.WithHandlerOptions(opts...),
 	)
-	controlServiceClaimPendingHandler := connect.NewUnaryHandler(
-		ControlServiceClaimPendingProcedure,
-		svc.ClaimPending,
-		connect.WithSchema(controlServiceMethods.ByName("ClaimPending")),
-		connect.WithHandlerOptions(opts...),
-	)
-	controlServiceReleaseHandler := connect.NewUnaryHandler(
-		ControlServiceReleaseProcedure,
-		svc.Release,
-		connect.WithSchema(controlServiceMethods.ByName("Release")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/lobehub.loop.v1.ControlService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return "/lobehub.loop.v1.ExecutionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case ControlServicePrepareProcedure:
-			controlServicePrepareHandler.ServeHTTP(w, r)
-		case ControlServicePublishProcedure:
-			controlServicePublishHandler.ServeHTTP(w, r)
-		case ControlServiceInspectProcedure:
-			controlServiceInspectHandler.ServeHTTP(w, r)
-		case ControlServiceClaimPendingProcedure:
-			controlServiceClaimPendingHandler.ServeHTTP(w, r)
-		case ControlServiceReleaseProcedure:
-			controlServiceReleaseHandler.ServeHTTP(w, r)
+		case ExecutionServiceReadProcedure:
+			executionServiceReadHandler.ServeHTTP(w, r)
+		case ExecutionServiceMutateProcedure:
+			executionServiceMutateHandler.ServeHTTP(w, r)
+		case ExecutionServiceRetireProcedure:
+			executionServiceRetireHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
 	})
 }
 
-// UnimplementedControlServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedControlServiceHandler struct{}
+// UnimplementedExecutionServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedExecutionServiceHandler struct{}
 
-func (UnimplementedControlServiceHandler) Prepare(context.Context, *connect.Request[v1.ControlIntent]) (*connect.Response[v1.PreparedControl], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ControlService.Prepare is not implemented"))
+func (UnimplementedExecutionServiceHandler) Read(context.Context, *connect.Request[v1.ExecutionRead]) (*connect.Response[v1.ExecutionPage], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ExecutionService.Read is not implemented"))
 }
 
-func (UnimplementedControlServiceHandler) Publish(context.Context, *connect.Request[v1.ControlReceipt]) (*connect.Response[v1.ControlHead], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ControlService.Publish is not implemented"))
+func (UnimplementedExecutionServiceHandler) Mutate(context.Context, *connect.Request[v1.ExecutionMutation]) (*connect.Response[v1.ExecutionPage], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ExecutionService.Mutate is not implemented"))
 }
 
-func (UnimplementedControlServiceHandler) Inspect(context.Context, *connect.Request[v1.ControlLookup]) (*connect.Response[v1.ControlPage], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ControlService.Inspect is not implemented"))
-}
-
-func (UnimplementedControlServiceHandler) ClaimPending(context.Context, *connect.Request[v1.PendingRequest]) (*connect.Response[v1.PendingControls], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ControlService.ClaimPending is not implemented"))
-}
-
-func (UnimplementedControlServiceHandler) Release(context.Context, *connect.Request[v1.ControlRelease]) (*connect.Response[v1.ControlReleased], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ControlService.Release is not implemented"))
-}
-
-// RecoveryObjectServiceClient is a client for the lobehub.loop.v1.RecoveryObjectService service.
-type RecoveryObjectServiceClient interface {
-	Store(context.Context, *connect.Request[v1.RecoveryObject]) (*connect.Response[v1.RecoveryObjectRef], error)
-	Fetch(context.Context, *connect.Request[v1.RecoveryObjectRef]) (*connect.Response[v1.RecoveryObject], error)
-}
-
-// NewRecoveryObjectServiceClient constructs a client for the lobehub.loop.v1.RecoveryObjectService
-// service. By default, it uses the Connect protocol with the binary Protobuf Codec, asks for
-// gzipped responses, and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply
-// the connect.WithGRPC() or connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewRecoveryObjectServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) RecoveryObjectServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	recoveryObjectServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("RecoveryObjectService").Methods()
-	return &recoveryObjectServiceClient{
-		store: connect.NewClient[v1.RecoveryObject, v1.RecoveryObjectRef](
-			httpClient,
-			baseURL+RecoveryObjectServiceStoreProcedure,
-			connect.WithSchema(recoveryObjectServiceMethods.ByName("Store")),
-			connect.WithClientOptions(opts...),
-		),
-		fetch: connect.NewClient[v1.RecoveryObjectRef, v1.RecoveryObject](
-			httpClient,
-			baseURL+RecoveryObjectServiceFetchProcedure,
-			connect.WithSchema(recoveryObjectServiceMethods.ByName("Fetch")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// recoveryObjectServiceClient implements RecoveryObjectServiceClient.
-type recoveryObjectServiceClient struct {
-	store *connect.Client[v1.RecoveryObject, v1.RecoveryObjectRef]
-	fetch *connect.Client[v1.RecoveryObjectRef, v1.RecoveryObject]
-}
-
-// Store calls lobehub.loop.v1.RecoveryObjectService.Store.
-func (c *recoveryObjectServiceClient) Store(ctx context.Context, req *connect.Request[v1.RecoveryObject]) (*connect.Response[v1.RecoveryObjectRef], error) {
-	return c.store.CallUnary(ctx, req)
-}
-
-// Fetch calls lobehub.loop.v1.RecoveryObjectService.Fetch.
-func (c *recoveryObjectServiceClient) Fetch(ctx context.Context, req *connect.Request[v1.RecoveryObjectRef]) (*connect.Response[v1.RecoveryObject], error) {
-	return c.fetch.CallUnary(ctx, req)
-}
-
-// RecoveryObjectServiceHandler is an implementation of the lobehub.loop.v1.RecoveryObjectService
-// service.
-type RecoveryObjectServiceHandler interface {
-	Store(context.Context, *connect.Request[v1.RecoveryObject]) (*connect.Response[v1.RecoveryObjectRef], error)
-	Fetch(context.Context, *connect.Request[v1.RecoveryObjectRef]) (*connect.Response[v1.RecoveryObject], error)
-}
-
-// NewRecoveryObjectServiceHandler builds an HTTP handler from the service implementation. It
-// returns the path on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewRecoveryObjectServiceHandler(svc RecoveryObjectServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	recoveryObjectServiceMethods := v1.File_lobehub_loop_v1_recovery_proto.Services().ByName("RecoveryObjectService").Methods()
-	recoveryObjectServiceStoreHandler := connect.NewUnaryHandler(
-		RecoveryObjectServiceStoreProcedure,
-		svc.Store,
-		connect.WithSchema(recoveryObjectServiceMethods.ByName("Store")),
-		connect.WithHandlerOptions(opts...),
-	)
-	recoveryObjectServiceFetchHandler := connect.NewUnaryHandler(
-		RecoveryObjectServiceFetchProcedure,
-		svc.Fetch,
-		connect.WithSchema(recoveryObjectServiceMethods.ByName("Fetch")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/lobehub.loop.v1.RecoveryObjectService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case RecoveryObjectServiceStoreProcedure:
-			recoveryObjectServiceStoreHandler.ServeHTTP(w, r)
-		case RecoveryObjectServiceFetchProcedure:
-			recoveryObjectServiceFetchHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-}
-
-// UnimplementedRecoveryObjectServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedRecoveryObjectServiceHandler struct{}
-
-func (UnimplementedRecoveryObjectServiceHandler) Store(context.Context, *connect.Request[v1.RecoveryObject]) (*connect.Response[v1.RecoveryObjectRef], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.RecoveryObjectService.Store is not implemented"))
-}
-
-func (UnimplementedRecoveryObjectServiceHandler) Fetch(context.Context, *connect.Request[v1.RecoveryObjectRef]) (*connect.Response[v1.RecoveryObject], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.RecoveryObjectService.Fetch is not implemented"))
+func (UnimplementedExecutionServiceHandler) Retire(context.Context, *connect.Request[v1.RetireExecution]) (*connect.Response[v1.ExecutionPage], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.ExecutionService.Retire is not implemented"))
 }

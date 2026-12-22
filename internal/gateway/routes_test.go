@@ -3,9 +3,10 @@ package gateway
 import (
 	"crypto/rand"
 	"encoding/json"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestInternalGatewayRoute(t *testing.T) {
 		t.Run(tc.want.AgentAuthority+"-"+tc.want.DeviceAuthority, func(t *testing.T) {
 			cfg := Config{ServiceToken: key(), JWTSecret: key(), AdminToken: key(), AgentBridge: tc.agent, DeviceBridge: tc.device}
 			if tc.want.DeviceAuthority == "go" {
-				cfg.DeviceJournal = filepath.Join(t.TempDir(), "device.db")
+				cfg.CheckpointRedisURL, cfg.DeploymentID = testredis.URL(t), rand.Text()
 				cfg.ReceiptToken = key()
 				cfg.HostURL = "http://127.0.0.1:1"
 			}

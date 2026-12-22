@@ -6,15 +6,26 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
+func enableEvidenceFixture(tr *turn) {
+	tr.diagnostics = newDiagnostics(tr.Service, nil)
+	tr.diagnostics.enabled.Store(true)
+	p := tr.input.Plan
+	p.TracePolicy = "full"
+	p.TracePrefix = traceRoot(tr.j.Workspace, tr.j.User, tr.j.Operation)
+	p.TraceExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
+	tr.bindTrace(tr.j, p)
+}
+
 func TestEvidenceSuffixes(t *testing.T) {
 	tr := localJournal(t)
-	tr.input.Plan.TracePolicy = "full"
+	enableEvidenceFixture(tr)
 	msgs := tr.input.Messages
 	const baseline = "baseline-never-repeated"
 	msgs[0].Content = baseline + strings.Repeat("x", 128<<10)
@@ -87,7 +98,7 @@ func TestEvidenceSuffixes(t *testing.T) {
 
 func TestRestoreEvidenceCursorAfterTool(t *testing.T) {
 	tr := localJournal(t)
-	tr.input.Plan.TracePolicy = "full"
+	enableEvidenceFixture(tr)
 	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "first", Messages: tr.input.Messages}
 	run := &v1.RunRecord{IterationNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant", Content: "next"}}
 	cursor := &v1.ProjectionCursor{RequestDigest: "first", Count: 1, ProjectionDigest: strings.Repeat("a", 64)}
@@ -116,7 +127,7 @@ func TestRestoreEvidenceCursorAfterTool(t *testing.T) {
 
 func TestForgetInvalidProjectionCursor(t *testing.T) {
 	tr := localJournal(t)
-	tr.input.Plan.TracePolicy = "full"
+	enableEvidenceFixture(tr)
 	tr.j.TraceSeq = 2
 	for _, seq := range []uint64{0, 1, 3} {
 		tr.state.EvidenceBase = &v1.ProjectionCursor{RequestDigest: "req", Count: 1, ProjectionDigest: strings.Repeat("1", 64)}
@@ -133,7 +144,7 @@ func TestForgetInvalidProjectionCursor(t *testing.T) {
 
 func TestNeverAttachAStaleEvidenceBase(t *testing.T) {
 	tr := localJournal(t)
-	tr.input.Plan.TracePolicy = "full"
+	enableEvidenceFixture(tr)
 	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "attempt", Messages: tr.input.Messages}
 	for _, e := range []*v1.RequestEvidence{
 		{Digest: "attempt", MessageBaseDigest: "other", RetainedMessages: 1, RequestJson: `{"messages":[]}`},
@@ -154,7 +165,7 @@ func TestNeverAttachAStaleEvidenceBase(t *testing.T) {
 
 func TestEvidenceToolBaselineHasOnlyModelFields(t *testing.T) {
 	tr := localJournal(t)
-	tr.input.Plan.TracePolicy = "full"
+	enableEvidenceFixture(tr)
 	def := &v1.ToolDefinition{
 		Name: "list_files", Description: "List files", SchemaJson: `{"type":"object","properties":{"dir":{"type":"string"}}}`,
 		Namespace: "internal-namespace", Executor: "device", Target: "private-device", Scopes: []string{"shared-scope"},

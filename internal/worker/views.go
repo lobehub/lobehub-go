@@ -12,7 +12,6 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"github.com/lobehub/lobehub-go/internal/control"
 	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
@@ -26,15 +25,11 @@ func features() []string {
 }
 
 func (s *Service) advertised(ctx context.Context) []string {
-	available := s.capabilities()
-	if s.control.Available(ctx) {
-		available = append(available, control.Feature)
-	}
-	return available
+	return s.capabilities()
 }
 
 func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
-	if !s.ready.Load() {
+	if !s.ready.Load() || s.store.db.Ping(ctx).Err() != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("worker draining"))
 	}
 	if r.Msg.Protocol != protocol || len(r.Msg.Required) > 128 {
@@ -149,7 +144,7 @@ func (t *turn) resumeViews() {
 	t.view.data.ViewSeq, t.view.publicSeq = t.j.ViewSeq, t.j.PublicSeq
 }
 
-func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) {
+func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) error {
 	scope := ""
 	if j.Scope == "visitor" {
 		scope = "visitor"
@@ -171,22 +166,24 @@ func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kin
 			j.PublicSeq++
 			v.publicSeq = j.PublicSeq
 			v.mu.Unlock()
-			emitScope(ctx, pub, j, scope, j.PublicSeq, kind, j.Turn, j.PublicSeq, restricted)
+			if err := emitScope(ctx, pub, j, scope, j.PublicSeq, kind, j.Turn, j.PublicSeq, restricted); err != nil {
+				return err
+			}
 		}
 	}
 	if scope == "visitor" {
-		return
+		return nil
 	}
 	v.mu.Lock()
 	j.ViewSeq++
 	v.data.ViewSeq = j.ViewSeq
 	v.mu.Unlock()
-	emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
+	return emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
 }
 
-func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) {
+func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) error {
 	if pub == nil {
-		return
+		return nil
 	}
 	key := fmt.Sprintf("v-%s-%s-%d-%d", scope, j.ClaimID, j.Epoch, seq)
 	body := map[string]any{"scope": scope, "turn": j.Turn, "generation": j.Generation, "epoch": j.Epoch, "viewSeq": seq, "eventId": key, "baseRev": j.Revision, "entity": entity, "entityVersion": version, "kind": kind, "payload": payload}
@@ -194,7 +191,7 @@ func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string
 	if j.Phase == notifying {
 		at = j.EventTime
 	}
-	_ = pub.Publish(ctx, key, event(j, "loop_view", body, at))
+	return pub.Publish(ctx, key, event(j, "loop_view", body, at))
 }
 
 func (v *liveView) status(ctx context.Context, pub *gateway.Publisher, j *job, status string) {

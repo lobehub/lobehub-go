@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
+
 	"runtime"
 	"strconv"
 	"strings"
@@ -28,6 +29,8 @@ import (
 type processSample struct {
 	WorkerFD, WorkerGoroutines, Active               int
 	WorkerHeapBytes                                  uint64
+	RedisFD                                          int `json:"redis_connections"`
+	RedisIdle                                        int `json:"redis_idle_connections"`
 	Jobs                                             int `json:"journal_jobs"`
 	Retries                                          int `json:"retries_total"`
 	Rejected                                         int `json:"journal_rejected_total"`
@@ -36,11 +39,22 @@ type processSample struct {
 	Acquires, Models, Commits                        int32
 }
 
+// Count each actual Redis socket independently of the HTTP reuse window.
+// At concurrency four there can be at most eight ordinary connections and
+// one Pub/Sub listener. No connected window or device owns a Redis socket.
+func (s processSample) appFD(t *testing.T) int {
+	t.Helper()
+	if s.RedisFD < 1 || s.RedisFD > 9 || s.RedisIdle < 0 || s.RedisIdle > 4 || s.RedisIdle > s.RedisFD {
+		t.Fatal("Redis connection pool exceeded its budget", s)
+	}
+	return s.WorkerFD - s.RedisFD
+}
+
 func (s processSample) pooled() int {
 	return s.HostIdle + s.HostNew + s.AdapterIdle + s.AdapterNew
 }
 
-func workerProcess(t *testing.T, url, token string) func(string) processSample {
+func workerProcess(t *testing.T, url, token, endpoint, deployment string) func(string) processSample {
 	h := newLoadHost(t)
 	exe, err := os.Executable()
 	if err != nil {
@@ -76,14 +90,14 @@ func workerProcess(t *testing.T, url, token string) func(string) processSample {
 		}
 	})
 	encoder, decoder := json.NewEncoder(in), json.NewDecoder(out)
-	if err := encoder.Encode(map[string]any{"GatewayURL": url, "GatewayToken": token, "ServiceToken": h.token, "HostURL": h.host.url, "AdapterURL": h.adapter.url, "MetricsToken": rand.Text() + rand.Text(), "Concurrency": 4}); err != nil {
+	if err := encoder.Encode(map[string]any{"CheckpointRedisURL": endpoint, "DeploymentID": deployment, "GatewayURL": url, "GatewayToken": token, "ServiceToken": h.token, "HostURL": h.host.url, "AdapterURL": h.adapter.url, "MetricsToken": rand.Text() + rand.Text(), "Concurrency": 4}); err != nil {
 		t.Fatal(err)
 	}
 	var address string
 	if err := decoder.Decode(&address); err != nil {
 		t.Fatal(err)
 	}
-	// Keep the driver's own four wake requests out of the measured pools.
+	// Keep the driver's own four admission requests out of the measured pools.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	t.Cleanup(client.CloseIdleConnections)
 	dispatch := rpc.NewDispatchServiceClient(client, address)
@@ -235,7 +249,7 @@ type loadHarness struct {
 
 func newLoadHarness(t *testing.T, count, listeners int) *loadHarness {
 	t.Helper()
-	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: rand.Text() + rand.Text(), DeviceJournal: filepath.Join(t.TempDir(), "devices.db"), ReceiptToken: rand.Text() + rand.Text(), HostURL: "http://127.0.0.1:1"}
+	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: rand.Text() + rand.Text(), CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text(), ReceiptToken: rand.Text() + rand.Text(), HostURL: "http://127.0.0.1:1"}
 	gw, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +266,7 @@ func newLoadHarness(t *testing.T, count, listeners int) *loadHarness {
 			t.Error(err)
 		}
 	})
-	h.step = workerProcess(t, h.listeners[0][0], cfg.ServiceToken)
+	h.step = workerProcess(t, h.listeners[0][0], cfg.ServiceToken, cfg.CheckpointRedisURL, cfg.DeploymentID)
 	t.Cleanup(func() { h.disconnect(t) })
 	return h
 }
@@ -409,7 +423,7 @@ func TestGatewayIdleScale(t *testing.T) {
 			// Idle HTTP sockets are deliberately reusable. Account for each
 			// observed socket and its read/write loops, then compare to cold.
 			n := sample.pooled()
-			if n > 8 || sample.WorkerFD > baseline.WorkerFD+n+1 || sample.WorkerGoroutines > baseline.WorkerGoroutines+2*n+2 || sample.Active != 0 || sample.Jobs != 0 || sample.Retries != 0 || sample.Rejected != 0 || sample.HostActive != 0 || sample.AdapterActive != 0 {
+			if n > 8 || sample.appFD(t) > baseline.appFD(t)+n+1 || sample.WorkerGoroutines > baseline.WorkerGoroutines+2*n+2 || sample.Active != 0 || sample.Jobs != 0 || sample.Retries != 0 || sample.Rejected != 0 || sample.HostActive != 0 || sample.AdapterActive != 0 {
 				t.Fatal("Worker resources increased", sample, baseline)
 			}
 		}
@@ -420,7 +434,7 @@ func TestGatewayIdleScale(t *testing.T) {
 		start := time.Now()
 		for {
 			last := step("sample")
-			if last.pooled() == 0 && last.WorkerFD <= baseline.WorkerFD && last.WorkerGoroutines <= baseline.WorkerGoroutines {
+			if last.pooled() == 0 && last.appFD(t) <= baseline.appFD(t) && last.WorkerGoroutines <= baseline.WorkerGoroutines {
 				t.Logf("peer observed all worker HTTP pools closed after %s, cold=%+v released=%+v", time.Since(start).Round(time.Millisecond), baseline, last)
 				break
 			}

@@ -33,16 +33,20 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// TraceServiceAppendProcedure is the fully-qualified name of the TraceService's Append RPC.
-	TraceServiceAppendProcedure = "/lobehub.loop.v1.TraceService/Append"
-	// TraceServiceSealProcedure is the fully-qualified name of the TraceService's Seal RPC.
-	TraceServiceSealProcedure = "/lobehub.loop.v1.TraceService/Seal"
+	// TraceServiceLookupProcedure is the fully-qualified name of the TraceService's Lookup RPC.
+	TraceServiceLookupProcedure = "/lobehub.loop.v1.TraceService/Lookup"
+	// TraceServiceAttachSignalsProcedure is the fully-qualified name of the TraceService's
+	// AttachSignals RPC.
+	TraceServiceAttachSignalsProcedure = "/lobehub.loop.v1.TraceService/AttachSignals"
+	// TraceServiceRetireProcedure is the fully-qualified name of the TraceService's Retire RPC.
+	TraceServiceRetireProcedure = "/lobehub.loop.v1.TraceService/Retire"
 )
 
 // TraceServiceClient is a client for the lobehub.loop.v1.TraceService service.
 type TraceServiceClient interface {
-	Append(context.Context, *connect.Request[v1.TraceBatch]) (*connect.Response[v1.TraceAck], error)
-	Seal(context.Context, *connect.Request[v1.TraceSeal]) (*connect.Response[v1.TraceAck], error)
+	Lookup(context.Context, *connect.Request[v1.TraceLookup]) (*connect.Response[v1.TracePublications], error)
+	AttachSignals(context.Context, *connect.Request[v1.TraceSignals]) (*connect.Response[v1.TraceAck], error)
+	Retire(context.Context, *connect.Request[v1.TraceRetirement]) (*connect.Response[v1.TraceAck], error)
 }
 
 // NewTraceServiceClient constructs a client for the lobehub.loop.v1.TraceService service. By
@@ -56,16 +60,22 @@ func NewTraceServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 	baseURL = strings.TrimRight(baseURL, "/")
 	traceServiceMethods := v1.File_lobehub_loop_v1_trace_proto.Services().ByName("TraceService").Methods()
 	return &traceServiceClient{
-		append: connect.NewClient[v1.TraceBatch, v1.TraceAck](
+		lookup: connect.NewClient[v1.TraceLookup, v1.TracePublications](
 			httpClient,
-			baseURL+TraceServiceAppendProcedure,
-			connect.WithSchema(traceServiceMethods.ByName("Append")),
+			baseURL+TraceServiceLookupProcedure,
+			connect.WithSchema(traceServiceMethods.ByName("Lookup")),
 			connect.WithClientOptions(opts...),
 		),
-		seal: connect.NewClient[v1.TraceSeal, v1.TraceAck](
+		attachSignals: connect.NewClient[v1.TraceSignals, v1.TraceAck](
 			httpClient,
-			baseURL+TraceServiceSealProcedure,
-			connect.WithSchema(traceServiceMethods.ByName("Seal")),
+			baseURL+TraceServiceAttachSignalsProcedure,
+			connect.WithSchema(traceServiceMethods.ByName("AttachSignals")),
+			connect.WithClientOptions(opts...),
+		),
+		retire: connect.NewClient[v1.TraceRetirement, v1.TraceAck](
+			httpClient,
+			baseURL+TraceServiceRetireProcedure,
+			connect.WithSchema(traceServiceMethods.ByName("Retire")),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -73,24 +83,31 @@ func NewTraceServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 
 // traceServiceClient implements TraceServiceClient.
 type traceServiceClient struct {
-	append *connect.Client[v1.TraceBatch, v1.TraceAck]
-	seal   *connect.Client[v1.TraceSeal, v1.TraceAck]
+	lookup        *connect.Client[v1.TraceLookup, v1.TracePublications]
+	attachSignals *connect.Client[v1.TraceSignals, v1.TraceAck]
+	retire        *connect.Client[v1.TraceRetirement, v1.TraceAck]
 }
 
-// Append calls lobehub.loop.v1.TraceService.Append.
-func (c *traceServiceClient) Append(ctx context.Context, req *connect.Request[v1.TraceBatch]) (*connect.Response[v1.TraceAck], error) {
-	return c.append.CallUnary(ctx, req)
+// Lookup calls lobehub.loop.v1.TraceService.Lookup.
+func (c *traceServiceClient) Lookup(ctx context.Context, req *connect.Request[v1.TraceLookup]) (*connect.Response[v1.TracePublications], error) {
+	return c.lookup.CallUnary(ctx, req)
 }
 
-// Seal calls lobehub.loop.v1.TraceService.Seal.
-func (c *traceServiceClient) Seal(ctx context.Context, req *connect.Request[v1.TraceSeal]) (*connect.Response[v1.TraceAck], error) {
-	return c.seal.CallUnary(ctx, req)
+// AttachSignals calls lobehub.loop.v1.TraceService.AttachSignals.
+func (c *traceServiceClient) AttachSignals(ctx context.Context, req *connect.Request[v1.TraceSignals]) (*connect.Response[v1.TraceAck], error) {
+	return c.attachSignals.CallUnary(ctx, req)
+}
+
+// Retire calls lobehub.loop.v1.TraceService.Retire.
+func (c *traceServiceClient) Retire(ctx context.Context, req *connect.Request[v1.TraceRetirement]) (*connect.Response[v1.TraceAck], error) {
+	return c.retire.CallUnary(ctx, req)
 }
 
 // TraceServiceHandler is an implementation of the lobehub.loop.v1.TraceService service.
 type TraceServiceHandler interface {
-	Append(context.Context, *connect.Request[v1.TraceBatch]) (*connect.Response[v1.TraceAck], error)
-	Seal(context.Context, *connect.Request[v1.TraceSeal]) (*connect.Response[v1.TraceAck], error)
+	Lookup(context.Context, *connect.Request[v1.TraceLookup]) (*connect.Response[v1.TracePublications], error)
+	AttachSignals(context.Context, *connect.Request[v1.TraceSignals]) (*connect.Response[v1.TraceAck], error)
+	Retire(context.Context, *connect.Request[v1.TraceRetirement]) (*connect.Response[v1.TraceAck], error)
 }
 
 // NewTraceServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -100,24 +117,32 @@ type TraceServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewTraceServiceHandler(svc TraceServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	traceServiceMethods := v1.File_lobehub_loop_v1_trace_proto.Services().ByName("TraceService").Methods()
-	traceServiceAppendHandler := connect.NewUnaryHandler(
-		TraceServiceAppendProcedure,
-		svc.Append,
-		connect.WithSchema(traceServiceMethods.ByName("Append")),
+	traceServiceLookupHandler := connect.NewUnaryHandler(
+		TraceServiceLookupProcedure,
+		svc.Lookup,
+		connect.WithSchema(traceServiceMethods.ByName("Lookup")),
 		connect.WithHandlerOptions(opts...),
 	)
-	traceServiceSealHandler := connect.NewUnaryHandler(
-		TraceServiceSealProcedure,
-		svc.Seal,
-		connect.WithSchema(traceServiceMethods.ByName("Seal")),
+	traceServiceAttachSignalsHandler := connect.NewUnaryHandler(
+		TraceServiceAttachSignalsProcedure,
+		svc.AttachSignals,
+		connect.WithSchema(traceServiceMethods.ByName("AttachSignals")),
+		connect.WithHandlerOptions(opts...),
+	)
+	traceServiceRetireHandler := connect.NewUnaryHandler(
+		TraceServiceRetireProcedure,
+		svc.Retire,
+		connect.WithSchema(traceServiceMethods.ByName("Retire")),
 		connect.WithHandlerOptions(opts...),
 	)
 	return "/lobehub.loop.v1.TraceService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case TraceServiceAppendProcedure:
-			traceServiceAppendHandler.ServeHTTP(w, r)
-		case TraceServiceSealProcedure:
-			traceServiceSealHandler.ServeHTTP(w, r)
+		case TraceServiceLookupProcedure:
+			traceServiceLookupHandler.ServeHTTP(w, r)
+		case TraceServiceAttachSignalsProcedure:
+			traceServiceAttachSignalsHandler.ServeHTTP(w, r)
+		case TraceServiceRetireProcedure:
+			traceServiceRetireHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -127,10 +152,14 @@ func NewTraceServiceHandler(svc TraceServiceHandler, opts ...connect.HandlerOpti
 // UnimplementedTraceServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedTraceServiceHandler struct{}
 
-func (UnimplementedTraceServiceHandler) Append(context.Context, *connect.Request[v1.TraceBatch]) (*connect.Response[v1.TraceAck], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TraceService.Append is not implemented"))
+func (UnimplementedTraceServiceHandler) Lookup(context.Context, *connect.Request[v1.TraceLookup]) (*connect.Response[v1.TracePublications], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TraceService.Lookup is not implemented"))
 }
 
-func (UnimplementedTraceServiceHandler) Seal(context.Context, *connect.Request[v1.TraceSeal]) (*connect.Response[v1.TraceAck], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TraceService.Seal is not implemented"))
+func (UnimplementedTraceServiceHandler) AttachSignals(context.Context, *connect.Request[v1.TraceSignals]) (*connect.Response[v1.TraceAck], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TraceService.AttachSignals is not implemented"))
+}
+
+func (UnimplementedTraceServiceHandler) Retire(context.Context, *connect.Request[v1.TraceRetirement]) (*connect.Response[v1.TraceAck], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TraceService.Retire is not implemented"))
 }

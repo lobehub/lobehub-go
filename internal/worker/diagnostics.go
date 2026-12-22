@@ -14,11 +14,6 @@ const (
 	traceLimit  = 64 << 20
 )
 
-var (
-	traceDue  = []byte("diagnostics.v1")
-	traceLoss = []byte("incomplete.v1")
-)
-
 // Match the model adapter's function projection. Never persist the execution
 // contract here, since it includes target, membership and grant identifiers.
 func traceToolset(defs []*v1.ToolDefinition) map[string]any {
@@ -37,7 +32,7 @@ func traceToolset(defs []*v1.ToolDefinition) map[string]any {
 }
 
 func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.RequestEvidence) {
-	if req.Plan.TracePolicy != "full" || t.input.Plan.TracePolicy != "full" {
+	if t.j.TracePrefix == "" || req.Plan.TracePolicy != "full" {
 		return
 	}
 	defer t.elapsed(mCapture, time.Now())
@@ -121,7 +116,7 @@ func validProjection(c *v1.ProjectionCursor) bool {
 func (t *turn) restoreProjection() {
 	d := t.state
 	t.traceList, t.traceDigest, t.traceCount, t.tracePool = "", "", 0, nil
-	if t.input.Plan.TracePolicy != "full" || t.j.TraceIncomplete ||
+	if t.j.TracePrefix == "" || t.j.TraceIncomplete ||
 		d.EvidenceSeq == 0 || d.EvidenceSeq > t.j.TraceSeq || !validProjection(d.EvidenceBase) {
 		d.EvidenceBase, d.EvidenceSeq = nil, 0
 		return
@@ -210,7 +205,7 @@ func (t *turn) contextEvidence(req *v1.StreamModelRequest, e *v1.RequestEvidence
 }
 
 func (t *turn) traceTool(a *v1.Action, m *v1.ModelMessage) {
-	if t.input.Plan.TracePolicy != "full" {
+	if t.j.TracePrefix == "" {
 		return
 	}
 	defer t.elapsed(mCapture, time.Now())
@@ -243,7 +238,7 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 	loop["iterationNo"], loop["attemptId"], loop["actionId"], loop["schema"] = step.IterationNo, step.AttemptId, step.ActionId, traceSchema
 	fields["stepIndex"], fields["stepType"], fields["startedAt"], fields["completedAt"], fields["executionTimeMs"], fields["loop"] = step.Seq-1, step.Type, step.StartMs, step.EndMs, step.EndMs-step.StartMs, loop
 	payload, err := json.Marshal(fields)
-	if err != nil || len(payload) > 8<<20 {
+	if err != nil || len(payload) > 8<<20 || !traceSafe(payload) {
 		j.TraceIncomplete = true
 		return
 	}
@@ -255,12 +250,16 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 		return
 	}
 	t.metrics.capturedBytes.Add(uint64(len(raw) + 1))
-	j.traceRecords = append(j.traceRecords, traceRecord{step.Seq, append([]byte{1}, raw...)})
+	record := traceRecord{seq: step.Seq, data: append([]byte{1}, raw...)}
+	if step.Type == "call_llm" {
+		record.attempt = step.AttemptId
+	}
+	j.traceRecords = append(j.traceRecords, record)
 }
 
 func (t *turn) finalize() error {
 	j := t.j
-	if t.input.Plan.TracePolicy == "full" {
+	if j.TracePrefix != "" {
 		seal := &v1.TraceSeal{OperationId: j.Operation, TurnId: j.Turn, Epoch: j.Epoch, ExpectedSeq: j.TraceSeq, Status: j.Reason, Incomplete: j.TraceIncomplete || j.TraceSeq == 0}
 		if seal.Incomplete {
 			seal.Reason = "incomplete diagnostic capture"
@@ -269,7 +268,7 @@ func (t *turn) finalize() error {
 		if err != nil {
 			return err
 		}
-		j.traceRecords = append(j.traceRecords, traceRecord{j.TraceSeq, append([]byte{2}, raw...)})
+		j.traceRecords = append(j.traceRecords, traceRecord{seq: j.TraceSeq, data: append([]byte{2}, raw...)})
 	}
 	return t.store.update(j, 0)
 }

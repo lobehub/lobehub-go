@@ -54,7 +54,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session unavailable", 503)
 		return
 	}
-	pending, err := h.journal(peerRequest{Method: "pending", Packet: packet{Request: Request{Target: s.Target, SessionEpoch: s.SessionEpoch}}})
+	pending, err := h.unresolved(s)
 	if err != nil {
 		h.mu.Lock()
 		h.remove(s)
@@ -62,7 +62,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "recovery unavailable", 503)
 		return
 	}
-	for _, rec := range pending.Pending {
+	for _, rec := range pending {
 		h.offer(s, rec, "probe")
 	}
 	answer(w, 201, map[string]any{"sessionId": s.id, "sessionEpoch": s.SessionEpoch, "heartbeatMs": lease.Milliseconds() / 3, "leaseMs": lease.Milliseconds()})

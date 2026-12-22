@@ -57,7 +57,7 @@ func TestChildContinuationAndReceiptRace(t *testing.T) {
 			done := proto.CloneOf(a)
 			done.Version++
 			done.Status = "completed"
-			done.Receipt = &v1.Receipt{Status: "completed", ResultJson: `{"answer":"completed task"}`}
+			done.Receipt = &v1.Receipt{Status: "completed", ResultJson: `{"content":"completed task"}`}
 			if err := tr.apply([]*v1.Command{{Seq: 2, Kind: "receipt", Action: done}}, 2); err != nil {
 				t.Fatal(err)
 			}

@@ -21,6 +21,404 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type TraceLookup struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	OperationIds []string               `protobuf:"bytes,1,rep,name=operation_ids,json=operationIds,proto3" json:"operation_ids,omitempty"`
+	// An ordered publication feed for an authorized batch consumer.
+	Cursor        string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Feed          bool   `protobuf:"varint,4,opt,name=feed,proto3" json:"feed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraceLookup) Reset() {
+	*x = TraceLookup{}
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraceLookup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraceLookup) ProtoMessage() {}
+
+func (x *TraceLookup) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraceLookup.ProtoReflect.Descriptor instead.
+func (*TraceLookup) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *TraceLookup) GetOperationIds() []string {
+	if x != nil {
+		return x.OperationIds
+	}
+	return nil
+}
+
+func (x *TraceLookup) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *TraceLookup) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *TraceLookup) GetFeed() bool {
+	if x != nil {
+		return x.Feed
+	}
+	return false
+}
+
+type TracePublication struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	OperationId      string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	Ref              string                 `protobuf:"bytes,2,opt,name=ref,proto3" json:"ref,omitempty"`
+	Revision         uint64                 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	State            string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
+	CoveredSeq       uint64                 `protobuf:"varint,5,opt,name=covered_seq,json=coveredSeq,proto3" json:"covered_seq,omitempty"`
+	AcceptedSeq      uint64                 `protobuf:"varint,6,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
+	ExpectedSeq      uint64                 `protobuf:"varint,7,opt,name=expected_seq,json=expectedSeq,proto3" json:"expected_seq,omitempty"`
+	ExpiresAtMs      int64                  `protobuf:"varint,8,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	Cursor           string                 `protobuf:"bytes,9,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	ExportKey        string                 `protobuf:"bytes,10,opt,name=export_key,json=exportKey,proto3" json:"export_key,omitempty"`
+	Reason           string                 `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
+	Root             string                 `protobuf:"bytes,12,opt,name=root,proto3" json:"root,omitempty"`
+	Version          string                 `protobuf:"bytes,13,opt,name=version,proto3" json:"version,omitempty"`
+	PublishedAtUs    int64                  `protobuf:"varint,14,opt,name=published_at_us,json=publishedAtUs,proto3" json:"published_at_us,omitempty"`
+	UnavailableSteps []uint32               `protobuf:"varint,15,rep,packed,name=unavailable_steps,json=unavailableSteps,proto3" json:"unavailable_steps,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *TracePublication) Reset() {
+	*x = TracePublication{}
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TracePublication) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TracePublication) ProtoMessage() {}
+
+func (x *TracePublication) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TracePublication.ProtoReflect.Descriptor instead.
+func (*TracePublication) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *TracePublication) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *TracePublication) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *TracePublication) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *TracePublication) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *TracePublication) GetCoveredSeq() uint64 {
+	if x != nil {
+		return x.CoveredSeq
+	}
+	return 0
+}
+
+func (x *TracePublication) GetAcceptedSeq() uint64 {
+	if x != nil {
+		return x.AcceptedSeq
+	}
+	return 0
+}
+
+func (x *TracePublication) GetExpectedSeq() uint64 {
+	if x != nil {
+		return x.ExpectedSeq
+	}
+	return 0
+}
+
+func (x *TracePublication) GetExpiresAtMs() int64 {
+	if x != nil {
+		return x.ExpiresAtMs
+	}
+	return 0
+}
+
+func (x *TracePublication) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *TracePublication) GetExportKey() string {
+	if x != nil {
+		return x.ExportKey
+	}
+	return ""
+}
+
+func (x *TracePublication) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *TracePublication) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *TracePublication) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *TracePublication) GetPublishedAtUs() int64 {
+	if x != nil {
+		return x.PublishedAtUs
+	}
+	return 0
+}
+
+func (x *TracePublication) GetUnavailableSteps() []uint32 {
+	if x != nil {
+		return x.UnavailableSteps
+	}
+	return nil
+}
+
+type TracePublications struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*TracePublication    `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	Cursor        string                 `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TracePublications) Reset() {
+	*x = TracePublications{}
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TracePublications) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TracePublications) ProtoMessage() {}
+
+func (x *TracePublications) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TracePublications.ProtoReflect.Descriptor instead.
+func (*TracePublications) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *TracePublications) GetItems() []*TracePublication {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *TracePublications) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type TraceSignals struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	EventId       string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Seq           uint64                 `protobuf:"varint,4,opt,name=seq,proto3" json:"seq,omitempty"`
+	ResultJson    []byte                 `protobuf:"bytes,5,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraceSignals) Reset() {
+	*x = TraceSignals{}
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraceSignals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraceSignals) ProtoMessage() {}
+
+func (x *TraceSignals) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraceSignals.ProtoReflect.Descriptor instead.
+func (*TraceSignals) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *TraceSignals) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *TraceSignals) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *TraceSignals) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *TraceSignals) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *TraceSignals) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
+type TraceRetirement struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TraceRetirement) Reset() {
+	*x = TraceRetirement{}
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TraceRetirement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TraceRetirement) ProtoMessage() {}
+
+func (x *TraceRetirement) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TraceRetirement.ProtoReflect.Descriptor instead.
+func (*TraceRetirement) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TraceRetirement) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+// Private Go diagnostic spool records.
 type TraceStep struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Seq         uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -40,7 +438,7 @@ type TraceStep struct {
 
 func (x *TraceStep) Reset() {
 	*x = TraceStep{}
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[0]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -52,7 +450,7 @@ func (x *TraceStep) String() string {
 func (*TraceStep) ProtoMessage() {}
 
 func (x *TraceStep) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[0]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -65,7 +463,7 @@ func (x *TraceStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceStep.ProtoReflect.Descriptor instead.
 func (*TraceStep) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{0}
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TraceStep) GetSeq() uint64 {
@@ -152,7 +550,7 @@ type TraceBatch struct {
 
 func (x *TraceBatch) Reset() {
 	*x = TraceBatch{}
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -164,7 +562,7 @@ func (x *TraceBatch) String() string {
 func (*TraceBatch) ProtoMessage() {}
 
 func (x *TraceBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -177,7 +575,7 @@ func (x *TraceBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceBatch.ProtoReflect.Descriptor instead.
 func (*TraceBatch) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{1}
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TraceBatch) GetOperationId() string {
@@ -237,7 +635,7 @@ type TraceSeal struct {
 
 func (x *TraceSeal) Reset() {
 	*x = TraceSeal{}
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -249,7 +647,7 @@ func (x *TraceSeal) String() string {
 func (*TraceSeal) ProtoMessage() {}
 
 func (x *TraceSeal) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -262,7 +660,7 @@ func (x *TraceSeal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceSeal.ProtoReflect.Descriptor instead.
 func (*TraceSeal) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{2}
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TraceSeal) GetOperationId() string {
@@ -326,7 +724,7 @@ type TraceAck struct {
 
 func (x *TraceAck) Reset() {
 	*x = TraceAck{}
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -338,7 +736,7 @@ func (x *TraceAck) String() string {
 func (*TraceAck) ProtoMessage() {}
 
 func (x *TraceAck) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_trace_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -351,7 +749,7 @@ func (x *TraceAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceAck.ProtoReflect.Descriptor instead.
 func (*TraceAck) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{3}
+	return file_lobehub_loop_v1_trace_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TraceAck) GetCoveredSeq() uint64 {
@@ -386,7 +784,43 @@ var File_lobehub_loop_v1_trace_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_trace_proto_rawDesc = "" +
 	"\n" +
-	"\x1blobehub/loop/v1/trace.proto\x12\x0flobehub.loop.v1\"\x98\x02\n" +
+	"\x1blobehub/loop/v1/trace.proto\x12\x0flobehub.loop.v1\"t\n" +
+	"\vTraceLookup\x12#\n" +
+	"\roperation_ids\x18\x01 \x03(\tR\foperationIds\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x12\n" +
+	"\x04feed\x18\x04 \x01(\bR\x04feed\"\xd6\x03\n" +
+	"\x10TracePublication\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x10\n" +
+	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x04R\brevision\x12\x14\n" +
+	"\x05state\x18\x04 \x01(\tR\x05state\x12\x1f\n" +
+	"\vcovered_seq\x18\x05 \x01(\x04R\n" +
+	"coveredSeq\x12!\n" +
+	"\faccepted_seq\x18\x06 \x01(\x04R\vacceptedSeq\x12!\n" +
+	"\fexpected_seq\x18\a \x01(\x04R\vexpectedSeq\x12\"\n" +
+	"\rexpires_at_ms\x18\b \x01(\x03R\vexpiresAtMs\x12\x16\n" +
+	"\x06cursor\x18\t \x01(\tR\x06cursor\x12\x1d\n" +
+	"\n" +
+	"export_key\x18\n" +
+	" \x01(\tR\texportKey\x12\x16\n" +
+	"\x06reason\x18\v \x01(\tR\x06reason\x12\x12\n" +
+	"\x04root\x18\f \x01(\tR\x04root\x12\x18\n" +
+	"\aversion\x18\r \x01(\tR\aversion\x12&\n" +
+	"\x0fpublished_at_us\x18\x0e \x01(\x03R\rpublishedAtUs\x12+\n" +
+	"\x11unavailable_steps\x18\x0f \x03(\rR\x10unavailableSteps\"d\n" +
+	"\x11TracePublications\x127\n" +
+	"\x05items\x18\x01 \x03(\v2!.lobehub.loop.v1.TracePublicationR\x05items\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"\x95\x01\n" +
+	"\fTraceSignals\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x19\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x14\n" +
+	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x10\n" +
+	"\x03seq\x18\x04 \x01(\x04R\x03seq\x12\x1f\n" +
+	"\vresult_json\x18\x05 \x01(\fR\n" +
+	"resultJson\"4\n" +
+	"\x0fTraceRetirement\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\"\x98\x02\n" +
 	"\tTraceStep\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12!\n" +
 	"\fiteration_no\x18\x02 \x01(\rR\viterationNo\x12\x12\n" +
@@ -423,10 +857,11 @@ const file_lobehub_loop_v1_trace_proto_rawDesc = "" +
 	"coveredSeq\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12!\n" +
-	"\faccepted_seq\x18\x04 \x01(\x04R\vacceptedSeq2\x8f\x01\n" +
-	"\fTraceService\x12@\n" +
-	"\x06Append\x12\x1b.lobehub.loop.v1.TraceBatch\x1a\x19.lobehub.loop.v1.TraceAck\x12=\n" +
-	"\x04Seal\x12\x1a.lobehub.loop.v1.TraceSeal\x1a\x19.lobehub.loop.v1.TraceAckB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"\faccepted_seq\x18\x04 \x01(\x04R\vacceptedSeq2\xec\x01\n" +
+	"\fTraceService\x12J\n" +
+	"\x06Lookup\x12\x1c.lobehub.loop.v1.TraceLookup\x1a\".lobehub.loop.v1.TracePublications\x12I\n" +
+	"\rAttachSignals\x12\x1d.lobehub.loop.v1.TraceSignals\x1a\x19.lobehub.loop.v1.TraceAck\x12E\n" +
+	"\x06Retire\x12 .lobehub.loop.v1.TraceRetirement\x1a\x19.lobehub.loop.v1.TraceAckB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_trace_proto_rawDescOnce sync.Once
@@ -440,24 +875,32 @@ func file_lobehub_loop_v1_trace_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_trace_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_trace_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_lobehub_loop_v1_trace_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_lobehub_loop_v1_trace_proto_goTypes = []any{
-	(*TraceStep)(nil),  // 0: lobehub.loop.v1.TraceStep
-	(*TraceBatch)(nil), // 1: lobehub.loop.v1.TraceBatch
-	(*TraceSeal)(nil),  // 2: lobehub.loop.v1.TraceSeal
-	(*TraceAck)(nil),   // 3: lobehub.loop.v1.TraceAck
+	(*TraceLookup)(nil),       // 0: lobehub.loop.v1.TraceLookup
+	(*TracePublication)(nil),  // 1: lobehub.loop.v1.TracePublication
+	(*TracePublications)(nil), // 2: lobehub.loop.v1.TracePublications
+	(*TraceSignals)(nil),      // 3: lobehub.loop.v1.TraceSignals
+	(*TraceRetirement)(nil),   // 4: lobehub.loop.v1.TraceRetirement
+	(*TraceStep)(nil),         // 5: lobehub.loop.v1.TraceStep
+	(*TraceBatch)(nil),        // 6: lobehub.loop.v1.TraceBatch
+	(*TraceSeal)(nil),         // 7: lobehub.loop.v1.TraceSeal
+	(*TraceAck)(nil),          // 8: lobehub.loop.v1.TraceAck
 }
 var file_lobehub_loop_v1_trace_proto_depIdxs = []int32{
-	0, // 0: lobehub.loop.v1.TraceBatch.steps:type_name -> lobehub.loop.v1.TraceStep
-	1, // 1: lobehub.loop.v1.TraceService.Append:input_type -> lobehub.loop.v1.TraceBatch
-	2, // 2: lobehub.loop.v1.TraceService.Seal:input_type -> lobehub.loop.v1.TraceSeal
-	3, // 3: lobehub.loop.v1.TraceService.Append:output_type -> lobehub.loop.v1.TraceAck
-	3, // 4: lobehub.loop.v1.TraceService.Seal:output_type -> lobehub.loop.v1.TraceAck
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	1, // 0: lobehub.loop.v1.TracePublications.items:type_name -> lobehub.loop.v1.TracePublication
+	5, // 1: lobehub.loop.v1.TraceBatch.steps:type_name -> lobehub.loop.v1.TraceStep
+	0, // 2: lobehub.loop.v1.TraceService.Lookup:input_type -> lobehub.loop.v1.TraceLookup
+	3, // 3: lobehub.loop.v1.TraceService.AttachSignals:input_type -> lobehub.loop.v1.TraceSignals
+	4, // 4: lobehub.loop.v1.TraceService.Retire:input_type -> lobehub.loop.v1.TraceRetirement
+	2, // 5: lobehub.loop.v1.TraceService.Lookup:output_type -> lobehub.loop.v1.TracePublications
+	8, // 6: lobehub.loop.v1.TraceService.AttachSignals:output_type -> lobehub.loop.v1.TraceAck
+	8, // 7: lobehub.loop.v1.TraceService.Retire:output_type -> lobehub.loop.v1.TraceAck
+	5, // [5:8] is the sub-list for method output_type
+	2, // [2:5] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_trace_proto_init() }
@@ -471,7 +914,7 @@ func file_lobehub_loop_v1_trace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_trace_proto_rawDesc), len(file_lobehub_loop_v1_trace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

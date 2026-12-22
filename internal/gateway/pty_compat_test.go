@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestDirectoryAndTerminalTransports(t *testing.T) {
 				cfg.DeviceBridge = startPeer(t, root, "device", `{"keys":[]}`, key)
 				endpoint = cfg.DeviceBridge.URL
 			} else {
-				cfg.DeviceJournal = filepath.Join(t.TempDir(), "devices.db")
+				cfg.CheckpointRedisURL, cfg.DeploymentID = testredis.URL(t), rand.Text()
 				cfg.HostURL = "http://127.0.0.1:1"
 				cfg.ReceiptToken = secret()
 			}

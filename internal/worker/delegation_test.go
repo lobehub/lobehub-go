@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +22,7 @@ import (
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
 	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 )
 
 const delegateArgs = `{"sessionId":"private-session","agentType":"test-agent","prompt":"private-prompt","cwd":"/scoped"}`
@@ -109,6 +109,9 @@ func (h *cliHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordR
 	if receipt.ActionId != h.action.Proposal.ActionId || receipt.DispatchId != h.action.Proposal.DispatchId {
 		h.t.Error("unbound CLI receipt")
 	}
+	if h.action.Receipt != nil {
+		return connect.NewResponse(&v1.RecordReceiptResponse{Version: h.action.Version, Duplicate: true}), nil
+	}
 	h.action.Receipt = receipt
 	h.action.Status = receipt.Status
 	h.action.Version++
@@ -123,7 +126,6 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 	mux.Handle(rpc.NewTurnServiceHandler(h))
 	mux.Handle(rpc.NewAdapterServiceHandler(h))
 	mux.Handle(rpc.NewActionServiceHandler(h))
-	mux.Handle(rpc.NewTraceServiceHandler(h))
 	mux.HandleFunc("POST /api/agent/device-tool-completion", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			OperationID, ActionID, DispatchID, ToolCallID string
@@ -144,7 +146,7 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 	host := httptest.NewServer(mux)
 	t.Cleanup(host.Close)
 	secret := strings.Repeat("k", 36)
-	gw, err := gateway.New(gateway.Config{JWTSecret: secret, ServiceToken: cfg.GatewayToken, DeviceRouteVersion: 5, DeviceJournal: filepath.Join(t.TempDir(), "device.db"), ReceiptToken: receiptToken, HostURL: host.URL})
+	gw, err := gateway.New(gateway.Config{JWTSecret: secret, ServiceToken: cfg.GatewayToken, DeviceRouteVersion: 5, CheckpointRedisURL: cfg.CheckpointRedisURL, DeploymentID: cfg.DeploymentID, ReceiptToken: receiptToken, HostURL: host.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,29 +173,20 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 		t.Fatalf("auth failed %s %v", ack.Type, err)
 	}
 	browser := subscribe(t, ctx, cfg, secret)
-	return ws, browser, func(generation uint64) {
-		cfg.Path = filepath.Join(t.TempDir(), "worker.db")
-		_, client := start(t, cfg)
-		q := wake()
-		q.TurnId = "op1"
-		q.Generation = generation
-		if generation > 1 {
-			q.Kind = "resume"
-			q.AcceptedSeq = 2
-			q.EventId = "resume"
-		}
-		if _, err := client.Wake(ctx, request(q, cfg.ServiceToken)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	h.endpoints = h
+	h.plan.TracePrefix = traceRoot("", "owner", "op1")
+	h.plan.TraceExpiresAtMs = time.Now().Add(24 * time.Hour).UnixMilli()
+	svc, client := start(t, cfg)
+	h.archive = captureTrace(t, svc)
+	return ws, browser, func(seq uint64) { h.submit(t, client, cfg, seq) }
 }
 
 func TestDelegatedCLIExecution(t *testing.T) {
 	for _, scenario := range []string{"immediate", "handoff", "stop", "lost", "registration", "error", "interrupted"} {
 		t.Run(scenario, func(t *testing.T) {
-			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{}), sealed: make(chan struct{})}}
+			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{})}}
 			h.plan.Gateway = &v1.GatewayRoute{Engine: "go-v1", Mode: "standalone", AgentAuthority: "go", AgentRouteVersion: 1, DeviceAuthority: "go", DeviceRouteVersion: 5}
-			cfg := Config{ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
+			cfg := Config{CheckpointRedisURL: testredis.URL(t), DeploymentID: newID(), ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
 			ws, browser, wake := launchCLI(t, h, cfg)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -222,11 +215,9 @@ func TestDelegatedCLIExecution(t *testing.T) {
 			if pending {
 				await(t, h.parked)
 				h.mu.Lock()
-				cp := &v1.RecoveryDelta{}
-				if proto.Unmarshal(h.waiting.Checkpoint, cp) != nil || len(cp.Runs) > 0 || len(cp.DeviceBindings) != 1 || cp.DeviceBindings[0].RouteVersion != 5 || bytes.Contains(h.waiting.Checkpoint, []byte("private-")) {
-					t.Error("park retained private input or lost cancellation binding")
+				if h.waiting.NextRun != 1 || bytes.Contains(h.waiting.Checkpoint, []byte("private-")) || len(h.waiting.Actions) > 0 {
+					t.Error("park leaked execution data to the host")
 				}
-				h.plan.Generation = 2
 				if scenario == "stop" {
 					h.commands = append(h.commands, &v1.Command{Kind: "stop", CommandId: "stop", Seq: 2})
 					expected = "interrupted"
@@ -250,7 +241,7 @@ func TestDelegatedCLIExecution(t *testing.T) {
 				}
 			}
 			await(t, h.done)
-			await(t, h.sealed)
+			h.awaitDiagnostics(t)
 			for {
 				_, b, err := browser.Read(ctx)
 				if err != nil {
@@ -286,7 +277,7 @@ func TestDelegatedCLIExecution(t *testing.T) {
 			if (out.ErrorMessage != "") != (expected == "error") {
 				t.Error("incorrect failure projection")
 			}
-			if out.FinishReason != expected || out.OutputText != "" || len(out.Runs) != 0 || len(out.Actions) != 0 || out.TraceSeq != 1 || !slices.Contains(features(), delegatedFeature) {
+			if out.FinishReason != expected || out.OutputText != "" || len(out.Runs) != 0 || len(out.Actions) != 0 || !slices.Contains(features(), delegatedFeature) {
 				t.Fatal("wrong external terminal projection")
 			}
 		})

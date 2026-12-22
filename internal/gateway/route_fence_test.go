@@ -2,9 +2,10 @@ package gateway
 
 import (
 	"crypto/rand"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 
 	"net/http"
-	"path/filepath"
+
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/device"
@@ -12,7 +13,7 @@ import (
 
 func TestRouteAdmissionFencesOldRoles(t *testing.T) {
 	key := func() string { return rand.Text() + rand.Text() }
-	cfg := Config{AgentRouteVersion: 9, DeviceRouteVersion: 4, JWTSecret: key(), ServiceToken: key(), HostURL: "http://127.0.0.1:1", ReceiptToken: key(), DeviceJournal: filepath.Join(t.TempDir(), "db")}
+	cfg := Config{AgentRouteVersion: 9, DeviceRouteVersion: 4, JWTSecret: key(), ServiceToken: key(), HostURL: "http://127.0.0.1:1", ReceiptToken: key(), CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text()}
 	s := replica(t, cfg)
 	r := s.routeDescriptor()
 	if r.AgentAuthority != "go" || r.DeviceAuthority != "go" || r.AgentRouteVersion != 9 || r.DeviceRouteVersion != 4 {

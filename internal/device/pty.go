@@ -249,8 +249,8 @@ func (h *Hub) signedRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.pty.end(q, id)
-	req := Request{Target: s.Target, RouteVersion: s.RouteVersion, DispatchID: c.ID, DeadlineMS: c.ExpiresAt.UnixMilli()}
-	if _, err = h.journal(peerRequest{Method: "pty", Packet: packet{Request: req}}); err != nil {
+	req := Request{Target: s.Target, RouteVersion: s.RouteVersion, SessionEpoch: s.SessionEpoch, DispatchID: c.ID, DeadlineMS: c.ExpiresAt.UnixMilli()}
+	if err = h.reservePTY(req); err != nil {
 		status = 503
 		if errors.Is(err, errConflict) {
 			status = 409

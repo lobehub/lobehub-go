@@ -48,7 +48,7 @@ func newReplicas(config *ClusterConfig) (*replicas, error) {
 	cfg := *config
 	if !validID(cfg.InstanceID) || cfg.Peers[cfg.InstanceID] == "" || len(cfg.Peers) > 64 ||
 		len(cfg.PeerToken) < 32 || strings.TrimSpace(cfg.PeerToken) != cfg.PeerToken || cfg.DB == nil || cfg.Namespace == "" {
-		return nil, errors.New("device replicas require fixed membership, service identity and Redis")
+		return nil, errors.New("device replicas require authenticated peers and Redis")
 	}
 	members := make(map[string]*url.URL, len(cfg.Peers))
 	unique := make(map[string]bool)
@@ -82,30 +82,12 @@ func (c *replicas) trusted(r *http.Request) bool {
 		r.Header.Get(peerSet) == c.identity
 }
 
-// The journal shard is stable across session moves. A failed shard is never
-// replaced implicitly by a new empty journal on another replica.
-func (c *replicas) journal(t Target) string {
-	best, owner := "", ""
-	for id := range c.members {
-		if rank := digest(indexKey(t, id)); rank > best {
-			best = rank
-			owner = id
-		}
-	}
-	return owner
-}
-
 type peerRequest struct {
-	Method string  `json:"method"`
-	Packet packet  `json:"packet"`
-	Record *record `json:"record,omitempty"`
+	Method string `json:"method"`
+	Packet packet `json:"packet"`
 }
 type peerReply struct {
-	Response response  `json:"response"`
-	Record   *record   `json:"record,omitempty"`
-	Fresh    bool      `json:"fresh,omitempty"`
-	Epoch    uint64    `json:"epoch,omitempty"`
-	Pending  []Request `json:"pending,omitempty"`
+	Response response `json:"response"`
 }
 
 func (c *replicas) request(parent context.Context, id string, input peerRequest) (peerReply, error) {
@@ -165,21 +147,7 @@ func (h *Hub) peer(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, peerReply{Response: h.local(r.Context(), msg.Packet)})
 		return
 	}
-	if c.journal(msg.Packet.Request.Target) != c.cfg.InstanceID {
-		http.Error(w, "wrong shard", 503)
-		return
-	}
-	out, err := h.ledger(msg)
-	switch {
-	case errors.Is(err, errMissing):
-		http.Error(w, "unregistered", 404)
-	case errors.Is(err, errConflict):
-		http.Error(w, "conflict", 409)
-	case err != nil:
-		http.Error(w, "journal unavailable", 503)
-	default:
-		answer(w, 200, out)
-	}
+	http.Error(w, "unsupported peer request", 400)
 }
 
 func (h *Hub) handle(ctx context.Context, p packet) response {

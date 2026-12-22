@@ -16,7 +16,7 @@ func TestCompactionVersionsReachTrace(t *testing.T) {
 	h.history = []*v1.ModelMessage{{Id: "covered", Role: "user", Content: strings.Repeat("history ", 4000)}}
 	wake(1)
 	await(t, h.done)
-	await(t, h.sealed)
+	h.awaitDiagnostics(t)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.input) != 1 || len(h.traces) != 1 || len(h.input[0].Messages) != 2 {

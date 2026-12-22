@@ -2,18 +2,14 @@ package worker
 
 import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"path/filepath"
 	"testing"
 )
 
 func TestFairQueueKeepsFIFOAndBorrowsIdleSlots(t *testing.T) {
-	s, err := openJournal(filepath.Join(t.TempDir(), "queue"), 16)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.db.Close()
+	s := testScheduler(t, Config{}).store
+	var err error
 	for _, id := range []string{"a1", "a2", "a3", "b1", "b2", "c1"} {
-		if err = s.enqueue(&v1.WakeRequest{TurnId: id, WorkspaceKey: id[:1], Generation: 1, AcceptedSeq: 1}); err != nil {
+		if err = s.start(t.Context(), &v1.WakeRequest{EventId: "admit", TurnId: id, WorkspaceKey: id[:1], Generation: 1, AcceptedSeq: 1}, dispatchPlan(), id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -25,9 +21,12 @@ func TestFairQueueKeepsFIFOAndBorrowsIdleSlots(t *testing.T) {
 		if err != nil || j == nil || j.Turn != want {
 			t.Fatalf("want %s, got %v, %v", want, j, err)
 		}
-		active[string(j.key())] = true
+		active[j.Turn] = true
 		last = j.WorkspaceKey
 		counts[last]++
+		if err = s.retry(j, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// A single slot should not drain a1..a3 before b1 gets to run.
 	j, err := s.nextFair(nil, nil, "a")

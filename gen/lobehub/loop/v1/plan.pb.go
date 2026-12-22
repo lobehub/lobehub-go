@@ -382,9 +382,11 @@ type ToolDefinition struct {
 	Ordered              bool   `protobuf:"varint,17,opt,name=ordered,proto3" json:"ordered,omitempty"`
 	// Calls sharing this argument's value across APIs in a namespace
 	// must preserve emission order. An empty field disables this constraint.
-	SerializeBy   string `protobuf:"bytes,18,opt,name=serialize_by,json=serializeBy,proto3" json:"serialize_by,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SerializeBy      string `protobuf:"bytes,18,opt,name=serialize_by,json=serializeBy,proto3" json:"serialize_by,omitempty"`
+	InterventionJson string `protobuf:"bytes,19,opt,name=intervention_json,json=interventionJson,proto3" json:"intervention_json,omitempty"`
+	SourceType       string `protobuf:"bytes,20,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ToolDefinition) Reset() {
@@ -539,6 +541,20 @@ func (x *ToolDefinition) GetOrdered() bool {
 func (x *ToolDefinition) GetSerializeBy() string {
 	if x != nil {
 		return x.SerializeBy
+	}
+	return ""
+}
+
+func (x *ToolDefinition) GetInterventionJson() string {
+	if x != nil {
+		return x.InterventionJson
+	}
+	return ""
+}
+
+func (x *ToolDefinition) GetSourceType() string {
+	if x != nil {
+		return x.SourceType
 	}
 	return ""
 }
@@ -868,8 +884,13 @@ type Plan struct {
 	// Inclusive end of an explicitly selected history prefix. Only applies
 	// to the authorized spine. The worker must rebuild extracts on each plan.
 	ManualCompactThrough string `protobuf:"bytes,16,opt,name=manual_compact_through,json=manualCompactThrough,proto3" json:"manual_compact_through,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	InterventionJson     string `protobuf:"bytes,17,opt,name=intervention_json,json=interventionJson,proto3" json:"intervention_json,omitempty"`
+	// No credentials or URLs. Empty when recording is disabled.
+	TracePrefix      string `protobuf:"bytes,18,opt,name=trace_prefix,json=tracePrefix,proto3" json:"trace_prefix,omitempty"`
+	TraceExpiresAtMs int64  `protobuf:"varint,19,opt,name=trace_expires_at_ms,json=traceExpiresAtMs,proto3" json:"trace_expires_at_ms,omitempty"`
+	ContextJson      string `protobuf:"bytes,21,opt,name=context_json,json=contextJson,proto3" json:"context_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -1010,6 +1031,34 @@ func (x *Plan) GetGateway() *GatewayRoute {
 func (x *Plan) GetManualCompactThrough() string {
 	if x != nil {
 		return x.ManualCompactThrough
+	}
+	return ""
+}
+
+func (x *Plan) GetInterventionJson() string {
+	if x != nil {
+		return x.InterventionJson
+	}
+	return ""
+}
+
+func (x *Plan) GetTracePrefix() string {
+	if x != nil {
+		return x.TracePrefix
+	}
+	return ""
+}
+
+func (x *Plan) GetTraceExpiresAtMs() int64 {
+	if x != nil {
+		return x.TraceExpiresAtMs
+	}
+	return 0
+}
+
+func (x *Plan) GetContextJson() string {
+	if x != nil {
+		return x.ContextJson
 	}
 	return ""
 }
@@ -1572,7 +1621,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\vparent_turn\x18\x05 \x01(\tR\n" +
 	"parentTurn\x12\x1b\n" +
 	"\tmax_depth\x18\x06 \x01(\rR\bmaxDepth\x12\x14\n" +
-	"\x05depth\x18\a \x01(\rR\x05depth\"\xe1\x04\n" +
+	"\x05depth\x18\a \x01(\rR\x05depth\"\xaf\x05\n" +
 	"\x0eToolDefinition\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1f\n" +
@@ -1595,7 +1644,10 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\x15device_grant_revision\x18\x0f \x01(\tR\x13deviceGrantRevision\x125\n" +
 	"\x17max_calls_per_operation\x18\x10 \x01(\rR\x14maxCallsPerOperation\x12\x18\n" +
 	"\aordered\x18\x11 \x01(\bR\aordered\x12!\n" +
-	"\fserialize_by\x18\x12 \x01(\tR\vserializeBy\"\xc5\x01\n" +
+	"\fserialize_by\x18\x12 \x01(\tR\vserializeBy\x12+\n" +
+	"\x11intervention_json\x18\x13 \x01(\tR\x10interventionJson\x12\x1f\n" +
+	"\vsource_type\x18\x14 \x01(\tR\n" +
+	"sourceType\"\xc5\x01\n" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
@@ -1626,7 +1678,7 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\x0fagent_authority\x18\x03 \x01(\tR\x0eagentAuthority\x12)\n" +
 	"\x10device_authority\x18\x04 \x01(\tR\x0fdeviceAuthority\x12.\n" +
 	"\x13agent_route_version\x18\x05 \x01(\x04R\x11agentRouteVersion\x120\n" +
-	"\x14device_route_version\x18\x06 \x01(\x04R\x12deviceRouteVersion\"\xd1\x05\n" +
+	"\x14device_route_version\x18\x06 \x01(\x04R\x12deviceRouteVersion\"\xf9\x06\n" +
 	"\x04Plan\x125\n" +
 	"\bversions\x18\x01 \x01(\v2\x19.lobehub.loop.v1.VersionsR\bversions\x12,\n" +
 	"\x05route\x18\x02 \x01(\v2\x16.lobehub.loop.v1.RouteR\x05route\x12/\n" +
@@ -1646,7 +1698,11 @@ const file_lobehub_loop_v1_plan_proto_rawDesc = "" +
 	"\tthread_id\x18\r \x01(\tR\bthreadId\x12@\n" +
 	"\x0edelegated_call\x18\x0e \x01(\v2\x19.lobehub.loop.v1.ToolCallR\rdelegatedCall\x127\n" +
 	"\agateway\x18\x0f \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\x124\n" +
-	"\x16manual_compact_through\x18\x10 \x01(\tR\x14manualCompactThrough\"|\n" +
+	"\x16manual_compact_through\x18\x10 \x01(\tR\x14manualCompactThrough\x12+\n" +
+	"\x11intervention_json\x18\x11 \x01(\tR\x10interventionJson\x12!\n" +
+	"\ftrace_prefix\x18\x12 \x01(\tR\vtracePrefix\x12-\n" +
+	"\x13trace_expires_at_ms\x18\x13 \x01(\x03R\x10traceExpiresAtMs\x12!\n" +
+	"\fcontext_json\x18\x15 \x01(\tR\vcontextJsonJ\x04\b\x14\x10\x15\"|\n" +
 	"\x10ProjectionCursor\x12%\n" +
 	"\x0erequest_digest\x18\x01 \x01(\tR\rrequestDigest\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12+\n" +

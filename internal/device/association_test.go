@@ -2,7 +2,7 @@ package device
 
 import (
 	"encoding/json"
-	"fmt"
+
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -47,15 +47,7 @@ func TestCompletionAloneReleasesPendingRPC(t *testing.T) {
 func TestReplicaDispatchResultBoundToTarget(t *testing.T) {
 	home, edge := pair(t, nil)
 	other := owner
-	for i := 0; i < 32; i++ {
-		other.WorkspaceID = fmt.Sprintf("scope%d", i)
-		if home.replicas.journal(other) != home.replicas.journal(owner) {
-			break
-		}
-	}
-	if home.replicas.journal(other) == home.replicas.journal(owner) {
-		t.Fatal("missing second shard")
-	}
+	other.WorkspaceID = "team"
 	a, first := edge.device(t)
 	b := edge.dial(t, "/ws?workspaceId="+other.WorkspaceID+"&deviceId=laptop", "")
 	if err := send(edge.ctx, b, envelope{Type: "auth", TokenType: "jwt", Token: edge.ticket(t, other, "")}); err != nil {
@@ -76,7 +68,7 @@ func TestReplicaDispatchResultBoundToTarget(t *testing.T) {
 	if got := <-done; string(got.Result) != string(reply.Result) {
 		t.Fatal(got)
 	}
-	// A different shard can already hold this dispatch ID under another
+	// A different device can already hold this dispatch ID under another
 	// principal. The late first result must not complete that caller's RPC.
 	go run(second)
 	edge.read(t, b, "tool_call_request")
@@ -120,7 +112,7 @@ func TestRollbackReadsOnlyOriginalDispatch(t *testing.T) {
 		t.Fatal(got)
 	}
 	first.close()
-	cfg.RouteVersion = 1
+	cfg.RouteVersion = 3
 	restarted := start(t, cfg)
 	reconnected, _ := restarted.device(t)
 	if _, err := restarted.Dispatch(restarted.ctx, r); err == nil {

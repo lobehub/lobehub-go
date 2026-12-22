@@ -62,12 +62,8 @@ func assertToolIterations(t *testing.T, h *planHost, output *v1.ModelResult) {
 		}
 	}
 	if h.waiting != nil {
-		var delta v1.RecoveryDelta
-		if err := proto.Unmarshal(h.waiting.Checkpoint, &delta); err != nil {
-			t.Fatal(err)
-		}
-		if len(delta.Runs) != 1 || delta.Runs[0].IterationNo != first.IterationNo || delta.Runs[0].AttemptId != first.AttemptId {
-			t.Fatal("park checkpoint lost the first iteration")
+		if h.waiting.NextRun != 2 || len(h.waiting.Checkpoint) == 0 || len(h.progress) == 0 || h.progress[0].Run.GetAttemptId() != first.AttemptId || h.progress[0].Run.IterationNo != first.IterationNo {
+			t.Fatal("park cursor lost the durable first iteration")
 		}
 	}
 	want := []*v1.RunRecord{first, first, second}

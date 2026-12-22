@@ -5,9 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"github.com/lobehub/lobehub-go/internal/testredis"
 	"net"
 	"net/http"
-	"path/filepath"
+
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,8 @@ func TestDrainReleasesNativeTaskStreamBeforeHTTPShutdown(t *testing.T) {
 	t.Setenv("LOOP_GATEWAY_ADDR", addr)
 	t.Setenv("LOOP_GATEWAY_SERVICE_TOKEN", secret())
 	t.Setenv("LOOP_GATEWAY_JWT_SECRET", key)
-	t.Setenv("LOOP_DEVICE_JOURNAL", filepath.Join(t.TempDir(), "devices.db"))
+	t.Setenv("LOOP_CHECKPOINT_REDIS_URL", testredis.URL(t))
+	t.Setenv("LOOP_DEPLOYMENT_ID", rand.Text())
 	t.Setenv("LOOP_DEVICE_RECEIPT_TOKEN", secret())
 	t.Setenv("LOOP_HOST_URL", "http://127.0.0.1:1")
 	ctx, cancel := context.WithCancel(t.Context())

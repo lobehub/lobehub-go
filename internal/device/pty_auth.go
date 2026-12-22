@@ -1,12 +1,10 @@
 package device
 
 import (
-	"encoding/binary"
 	"encoding/hex"
+	"github.com/redis/go-redis/v9"
 	"strings"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 const (
@@ -14,8 +12,6 @@ const (
 	ptyAudience = issuer + ":terminal-rpc"
 	ptyTimeout  = 15 * time.Second
 )
-
-var ptyNonces = []byte("device.terminal.nonces.v1")
 
 // Only the host signs each exact operation, after checking the current user,
 // enrollment and grant. Browser and binary exec tickets cannot name an RPC.
@@ -45,44 +41,26 @@ func (h *Hub) rpcClaims(raw, path string) (claims, bool) {
 	return c, true
 }
 
-// Consume before sending, on the same fixed journal owner across replicas.
-// A lost HTTP reply is never permission to create another shell or retype.
-// The nonce index contains only hashes and expiry times.
+// The token is bound to this specific session and route. No plaintext JWT or
+// command is stored, and the nonce expires at the original request deadline.
+var consumeNonce = redis.NewScript(redisNow + currentEpoch + `
+local expires = tonumber(ARGV[3])
+if expires <= now or expires > now + 30000 then return 0 end
+if redis.call('SET', KEYS[2], '1', 'NX', 'PXAT', expires) then return 1 end
+return 0
+`)
+
 func (h *Hub) reservePTY(req Request) error {
 	if !req.Target.valid() || !validID(req.DispatchID) {
 		return errConflict
 	}
-	return h.db.Batch(func(tx *bolt.Tx) error {
-		now := time.Now()
-		if req.DeadlineMS <= now.UnixMilli() || req.DeadlineMS > now.Add(30*time.Second).UnixMilli() {
-			return errConflict
-		}
-		if err := h.checkRoute(tx, req, false); err != nil {
-			return err
-		}
-		b := tx.Bucket(ptyNonces)
-		for range 16 {
-			k, v := b.Cursor().First()
-			if len(k) < 10 || k[0] != 'e' || binary.BigEndian.Uint64(k[1:]) > uint64(now.UnixMilli()) {
-				break
-			}
-			expiredKey := append([]byte(nil), k...)
-			if err := b.Delete(v); err != nil {
-				return err
-			}
-			if err := b.Delete(expiredKey); err != nil {
-				return err
-			}
-		}
-		key := []byte("n" + digest(indexKey(req.Target, req.DispatchID)))
-		if b.Get(key) != nil {
-			return errConflict
-		}
-		expiry := binary.BigEndian.AppendUint64([]byte{'e'}, uint64(req.DeadlineMS))
-		expiry = append(expiry, key...)
-		if err := b.Put(expiry, key); err != nil {
-			return err
-		}
-		return b.Put(key, []byte{1})
-	})
+	k := h.keys(req.Target)
+	ok, err := consumeNonce.Run(h.ctx, h.db, []string{k.base, k.base + ":nonce:" + digest([]byte(req.DispatchID))}, req.RouteVersion, req.SessionEpoch, req.DeadlineMS).Int()
+	if err != nil {
+		return err
+	}
+	if ok != 1 {
+		return errConflict
+	}
+	return nil
 }

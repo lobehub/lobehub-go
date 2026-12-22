@@ -20,7 +20,7 @@ func TestSuccessorHintsSurviveTerminalRetryAndStayOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr.j.Topic = "topic"
-	if err := tr.checkpoint(running); err != nil {
+	if err := tr.checkpoint(committing); err != nil {
 		t.Fatal(err)
 	}
 	base := tr.j.registration()

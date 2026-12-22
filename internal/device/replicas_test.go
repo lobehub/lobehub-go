@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,7 +49,7 @@ func configuredPair(t *testing.T, callback http.HandlerFunc, configure func(stri
 		config := shared
 		config.InstanceID = id
 		cfg.Cluster = &config
-		cfg.Journal = filepath.Join(t.TempDir(), id+".db")
+
 		if configure != nil {
 			configure(id, &cfg)
 		}
@@ -71,10 +71,7 @@ func configuredPair(t *testing.T, callback http.HandlerFunc, configure func(stri
 		}}
 		t.Cleanup(replicas[id].close)
 	}
-	if replicas["a"].replicas.journal(owner) == "a" {
-		return replicas["a"], replicas["b"]
-	}
-	return replicas["b"], replicas["a"]
+	return replicas["a"], replicas["b"]
 }
 
 func TestDeviceReplicasTakeoverWithLostRouteAndLateReceipt(t *testing.T) {
