@@ -30,38 +30,45 @@ func (a *localSDK) StreamModel(ctx context.Context, q *connect.Request[v1.Stream
 	return a.remote.StreamModel(ctx, q)
 }
 
-// Simulate a newly eligible tool immediately after recording the previous
-// call. The real worker must sync that revision before the next dispatch.
-type addAfterReceipt struct {
-	rpc.ActionServiceClient
+// A catalog activation publishes one invalidation before handing its receipt
+// to the worker. No other tool call should require a host Sync.
+type activateTool struct {
+	rpc.AdapterServiceClient
 	host *planHost
+	wake func(uint64)
 }
 
-func (a *addAfterReceipt) RecordReceipt(ctx context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
-	result, err := a.ActionServiceClient.RecordReceipt(ctx, r)
+func (a *activateTool) InvokeTool(ctx context.Context, r *connect.Request[v1.InvokeToolRequest]) (*connect.ServerStreamForClient[v1.InvokeToolResponse], error) {
+	stream, err := a.AdapterServiceClient.InvokeTool(ctx, r)
 	if err != nil {
 		return nil, err
 	}
 	a.host.mu.Lock()
-	defer a.host.mu.Unlock()
-	plan := a.host.plan
+	reviseDirectory(a.host.plan)
+	seq := uint64(len(a.host.commands) + 2)
+	a.host.commands = append(a.host.commands, &v1.Command{Seq: seq, CommandId: "activation-" + fingerprint([]byte(r.Msg.DispatchId)), Kind: "invalidate"})
+	a.host.mu.Unlock()
+	a.wake(seq)
+	return stream, nil
+}
+
+func reviseDirectory(plan *v1.Plan) {
 	switch plan.Route.RouteRef {
 	case "catalog":
 		plan.Versions.Instructions++
 		plan.Materials[2].Text += "\n" + `{"id":"document:b","filename":"guide-b.md"}`
 		plan.Materials[2].Version++
-		return result, nil
+		return
 	case "policy":
 		plan.Versions.Instructions++
 		plan.Materials = []*v1.Material{{Kind: "identity", Id: "identity", Text: "identity-v5", Version: 5, Required: true}}
-		return result, nil
+		return
 	}
 	plan.Versions.Tools++
 	plan.Tools[0].Version++
 	added := proto.CloneOf(plan.Tools[0])
 	added.Name, added.ApiName, added.Description = "read", "read", "Read an authorized entry."
 	plan.Tools = append(plan.Tools, added)
-	return result, nil
 }
 
 func TestNativeConnectRuntime(t *testing.T) {
@@ -110,7 +117,7 @@ func TestNativeConnectRuntime(t *testing.T) {
 				}
 				if delta || materials {
 					h.plan.Features = append(h.plan.Features, compiler.ToolAnchorFeature)
-					svc.actions = &addAfterReceipt{ActionServiceClient: svc.actions, host: h}
+					svc.adapter = &activateTool{AdapterServiceClient: svc.adapter, host: h, wake: wake}
 				}
 				actual := &localSDK{AdapterServiceClient: svc.adapter, remote: rpc.NewAdapterServiceClient(client, endpoint)}
 				svc.adapter = actual
