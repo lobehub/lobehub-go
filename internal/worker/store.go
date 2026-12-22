@@ -42,6 +42,7 @@ const (
 )
 
 type job struct {
+	MirrorStarted                              int64  `json:",omitempty"`
 	SharedID                                   string `json:",omitempty"`
 	TransferEpoch, TransferTrace               uint64 `json:",omitempty"`
 	MissingCheckpoint                          bool   `json:",omitempty"`

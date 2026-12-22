@@ -35,7 +35,7 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
 | `LOOP_WORKER_URL` | Host | Worker base URL |
 | `LOOP_DEPLOYMENT_ID` | Host, participating workers and replicated gateways | Stable deployment identity for pending work |
-| `LOOP_CHECKPOINT_REDIS_URL` | Worker | Optional [cross-worker recovery](docs/worker.md#cross-worker-recovery), private Redis over TLS |
+| `LOOP_CHECKPOINT_REDIS_URL` | Worker | Durable execution Redis required for new turns, [cross-worker recovery](docs/worker.md#cross-worker-recovery), private Redis over TLS |
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
@@ -76,6 +76,35 @@ from an uncertain model dispatch reports interruption rather than duplicating
 the call. A terminal gateway event follows host acknowledgement. The separate
 gateway keeps a bounded, in-memory replay window. After a gap or restart, the
 client must use the host's persisted conversation.
+
+## Durable control and temporary projections
+
+Use a dedicated, private Redis 7+ with durable writes, no eviction and enough
+headroom for concurrent working sets. Use `rediss://` outside loopback. Keep
+it separate from the legacy Upstash service. For a disposable local test:
+
+```sh
+docker run --rm -p 127.0.0.1:16388:6379 redis:7-alpine \\
+  redis-server --appendonly yes --appendfsync always --maxmemory-policy noeviction
+export LOOP_CHECKPOINT_REDIS_URL=redis://127.0.0.1:16388/0
+export LOOP_DEPLOYMENT_ID=local
+```
+
+On a new turn the host requires `control.redis.v1`. The worker stores a
+ten-minute preparation with a scoped request digest. The host then commits
+the input, cursor and delivery together in Postgres. Only a matching delivery
+can advance the signed Redis head. A lost response retries that delivery.
+An expired preparation can be restored only from the current business head.
+The legacy single-stream protocol still works with Redis disabled.
+
+The worker reads at most 32 consecutive signed commands on an inbox wake.
+Sync checks the exact generation, epoch, revision and sequence before using
+them. Missing commands, tool receipts and stale projections use the host
+read path. Park and Commit release the command copy. Control state expires
+after 30 minutes idle or 24 hours absolute. Neither this copy nor a debug
+trace is required for a user to see their messages or resolve an approval.
+Use `LOOP_TEST_REDIS_URL` with a disposable loopback database to include
+concurrency, isolation, crash recovery and cleanup tests in `scripts/check.sh`.
 
 ## Tool execution and recovery
 

@@ -17,10 +17,11 @@ history reads wait for this queue.
 
 ## Cross-worker recovery
 
-By default a restart reopens the local journal. For independent hosts in
-one deployment, set `LOOP_CHECKPOINT_REDIS_URL` on every worker and set
-`LOOP_DEPLOYMENT_ID` to the host's identifier. This opts the worker into
-`checkpoint.redis.v1` on acquisition. Configure Redis over `rediss://`
+New turns require a durable Redis 7+ instance for the control receipts.
+Set `LOOP_CHECKPOINT_REDIS_URL` on every worker and `LOOP_DEPLOYMENT_ID` to the
+host's identifier. These workers advertise `control.redis.v1` and
+`checkpoint.redis.v1`. Local journal replay still works after a restart.
+Use a separate instance from the legacy Upstash Redis. Use `rediss://`
 outside loopback, protect stored data, require private access, use a
 primary endpoint, and provision persistence and memory without eviction.
 Each worker still needs its own bbolt volume. Tokens must match across
@@ -37,11 +38,13 @@ The gateway replay store and the worker journal can be configured independently.
 2. The worker saves changed business segments to its journal, then mirrors
    the changed runs and cursor under a revision check before issuing the
    next effect. The signed head commits to the ordered run hashes, the
-   inbox cursor, subject, history revision, claim and prior dispatch.
+   inbox cursor, subject, history revision, claim, prior dispatch and action
+   versions. Each action part contains IDs, status, version and digests.
+   The host supplies current decisions, private arguments and receipts.
    A live, unexpired owner can rebuild a missing, rolled-back or truncated
    mirror from verified local segments. Check
    `loop_worker_checkpoint_repair_total` for this slow path. If the owner
-   is already gone, an invalid checkpoint can only produce an interruption.
+   is already gone, recovery can try the last verified private object.
    Host authorization and accounting remain mandatory. Redis hints carry
    only a job key and accepted sequence. One process subscription covers
    all active turns, and a missed hint is resolved by Sync or seal conflict.
@@ -62,10 +65,33 @@ The gateway replay store and the worker journal can be configured independently.
    reasoning. Draft writes are asynchronous, bounded and may drop under
    load. A lost or inconsistent checkpoint allows an interrupted outcome
    only. Check the host attempt ledger before considering a manual retry.
-5. Park, Commit and successful transfer schedule removal of superseded
-   checkpoints. An epoch fence and any missed cleanup expire after 24
-   hours. The shared store can contain conversation content. Limit access
-   and include it in the deployment's retention and deletion procedures.
+5. On Redis loss or corruption **after fencing**, the replacement worker
+   can ask the host for a private recovery object. The host checks the new
+   lease and selects the prior claim. The worker verifies the deployment,
+   turn, epoch, generation, claim, revision, scope, command/trace cursors,
+   run chain and actions. An older object cannot authorize another call
+   when the recorded dispatch is newer. No diagnostic trace is loaded.
+   A live Redis fence remains required, including on this fallback path.
+6. Park, Commit and acknowledged transfers retire the old checkpoints.
+   Mirror data expires after 30 minutes idle and at most 24 hours per
+   generation. Partial drafts inherit the remaining lifetime. The epoch
+   fence expires after 24 hours. Use a private bucket and include both
+   stores in deletion procedures.
+
+### Private recovery objects
+
+The host controls storage credentials. The worker uses the authenticated
+`RecoveryObjectService` only. Snapshots are offered after the first run,
+then on doubling the completed count or after five minutes of progress.
+Two slots bound queued and in-flight work together. Copies use at most
+12 MiB of input, 18 MiB of serialized data and 6 MiB of compressed,
+AES-GCM encrypted output. The service token derives the encryption key.
+Do not rotate it during an active handoff. The host checks the uploaded
+digest and registers a one-hour expiry. A later snapshot replaces the
+former one. Failed uploads and a full queue never block dispatch.
+Monitor `loop_worker_snapshot_saved_total`, `loop_worker_snapshot_dropped_total`,
+`loop_worker_snapshot_recovered_total` and `loop_worker_snapshot_miss_total`.
+The counters describe recovery only. The foreground UI reads live views.
 
 A foreground snapshot may reach a different replica from the one holding
 the turn. The host sends the current worker ID after authorizing the

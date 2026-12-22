@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/control"
 	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
@@ -22,6 +23,14 @@ const protocol = "lobehub.loop.v1"
 
 func features() []string {
 	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature, workspaceDeviceFeature, deviceDirectoryFeature, compiler.ToolAnchorFeature, compiler.ManualCompactionFeature}
+}
+
+func (s *Service) advertised(ctx context.Context) []string {
+	available := s.capabilities()
+	if s.control.Available(ctx) {
+		available = append(available, control.Feature)
+	}
+	return available
 }
 
 func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.CapabilitiesRequest]) (*connect.Response[v1.CapabilitiesResponse], error) {
@@ -35,7 +44,7 @@ func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.Capabi
 	if err != nil {
 		return nil, err
 	}
-	result := &v1.CapabilitiesResponse{Gateway: route, Supported: s.capabilities(), Version: 1, Protocol: protocol}
+	result := &v1.CapabilitiesResponse{Gateway: route, Supported: s.advertised(ctx), Version: 1, Protocol: protocol}
 	if route.DeviceAuthority == "disabled" {
 		result.Supported = slices.DeleteFunc(result.Supported, func(f string) bool {
 			return f == "device.v1" || f == "hetero.v1" || f == deviceDirectoryFeature || f == workspaceDeviceFeature || f == deviceMCPFeature

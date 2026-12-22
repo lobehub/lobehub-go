@@ -35,7 +35,9 @@ var writeDraft = redis.NewScript(`
 if redis.call("GET",KEYS[1]) ~= ARGV[1] or redis.call("HGET",KEYS[2],"revision") ~= ARGV[2] then return 0 end
 local now=redis.call("TIME")
 if tonumber(ARGV[3]) <= now[1]*1000+math.floor(now[2]/1000) then return 0 end
-redis.call("SET",KEYS[3],ARGV[4],"EX",ARGV[5])
+local ttl=redis.call("PTTL",KEYS[2])
+if ttl<=0 then return 0 end
+redis.call("SET",KEYS[3],ARGV[4],"PX",ttl)
 return 1
 `)
 var clearCheckpoint = redis.NewScript(`
@@ -92,7 +94,7 @@ func (s *sharedJournal) saveDraft(ctx context.Context, u draftUpdate) error {
 		return err
 	}
 	signed := s.signed(draftDomain(u.keys[2], u.revision), raw)
-	return writeDraft.Run(call, s.db, u.keys, u.owner, u.revision, u.lease, signed, ttl).Err()
+	return writeDraft.Run(call, s.db, u.keys, u.owner, u.revision, u.lease, signed).Err()
 }
 func (s *Service) writeDrafts(ctx context.Context) {
 	defer s.wg.Done()

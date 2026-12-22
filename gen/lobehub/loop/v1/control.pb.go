@@ -338,9 +338,13 @@ type SyncRequest struct {
 	HistoryRev  uint64                 `protobuf:"varint,5,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
 	WorkerId    string                 `protobuf:"bytes,6,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	// Acknowledge import before any new side effect can be reserved.
-	Transfer      *TransferReceipt `protobuf:"bytes,7,opt,name=transfer,proto3" json:"transfer,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Transfer *TransferReceipt `protobuf:"bytes,7,opt,name=transfer,proto3" json:"transfer,omitempty"`
+	// Supplied only for a verified, contiguous command cache. The host
+	// decides under the operation lock whether this exact prefix is current.
+	CachedControlRef string `protobuf:"bytes,8,opt,name=cached_control_ref,json=cachedControlRef,proto3" json:"cached_control_ref,omitempty"`
+	CachedThrough    uint64 `protobuf:"varint,9,opt,name=cached_through,json=cachedThrough,proto3" json:"cached_through,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SyncRequest) Reset() {
@@ -420,6 +424,20 @@ func (x *SyncRequest) GetTransfer() *TransferReceipt {
 		return x.Transfer
 	}
 	return nil
+}
+
+func (x *SyncRequest) GetCachedControlRef() string {
+	if x != nil {
+		return x.CachedControlRef
+	}
+	return ""
+}
+
+func (x *SyncRequest) GetCachedThrough() uint64 {
+	if x != nil {
+		return x.CachedThrough
+	}
+	return 0
 }
 
 type LeaseTransfer struct {
@@ -571,8 +589,10 @@ type SyncResponse struct {
 	InvalidateFrom string `protobuf:"bytes,5,opt,name=invalidate_from,json=invalidateFrom,proto3" json:"invalidate_from,omitempty"`
 	LeaseUntilMs   int64  `protobuf:"varint,6,opt,name=lease_until_ms,json=leaseUntilMs,proto3" json:"lease_until_ms,omitempty"`
 	Revoked        bool   `protobuf:"varint,7,opt,name=revoked,proto3" json:"revoked,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// On an empty or stale cache this stays false and commands are returned.
+	UseCachedCommands bool `protobuf:"varint,8,opt,name=use_cached_commands,json=useCachedCommands,proto3" json:"use_cached_commands,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SyncResponse) Reset() {
@@ -650,6 +670,13 @@ func (x *SyncResponse) GetLeaseUntilMs() int64 {
 func (x *SyncResponse) GetRevoked() bool {
 	if x != nil {
 		return x.Revoked
+	}
+	return false
+}
+
+func (x *SyncResponse) GetUseCachedCommands() bool {
+	if x != nil {
+		return x.UseCachedCommands
 	}
 	return false
 }
@@ -1334,7 +1361,7 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"message_id\x18\b \x01(\tR\tmessageId\x12$\n" +
 	"\x0eaccepted_at_ms\x18\t \x01(\x03R\facceptedAtMs\x12\x19\n" +
 	"\bactor_id\x18\n" +
-	" \x01(\tR\aactorId\"\x92\x02\n" +
+	" \x01(\tR\aactorId\"\xe7\x02\n" +
 	"\vSyncRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12!\n" +
@@ -1343,7 +1370,9 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\vhistory_rev\x18\x05 \x01(\x04R\n" +
 	"historyRev\x12\x1b\n" +
 	"\tworker_id\x18\x06 \x01(\tR\bworkerId\x12<\n" +
-	"\btransfer\x18\a \x01(\v2 .lobehub.loop.v1.TransferReceiptR\btransfer\"\xd9\x01\n" +
+	"\btransfer\x18\a \x01(\v2 .lobehub.loop.v1.TransferReceiptR\btransfer\x12,\n" +
+	"\x12cached_control_ref\x18\b \x01(\tR\x10cachedControlRef\x12%\n" +
+	"\x0ecached_through\x18\t \x01(\x04R\rcachedThrough\"\xd9\x01\n" +
 	"\rLeaseTransfer\x12.\n" +
 	"\x13checkpoint_store_id\x18\x01 \x01(\tR\x11checkpointStoreId\x12\x1f\n" +
 	"\vprior_epoch\x18\x02 \x01(\x04R\n" +
@@ -1355,7 +1384,7 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\vprior_epoch\x18\x01 \x01(\x04R\n" +
 	"priorEpoch\x12\x1b\n" +
 	"\ttrace_seq\x18\x02 \x01(\x04R\btraceSeq\x12\x1c\n" +
-	"\trecovered\x18\x03 \x01(\bR\trecovered\"\x9c\x02\n" +
+	"\trecovered\x18\x03 \x01(\bR\trecovered\"\xcc\x02\n" +
 	"\fSyncResponse\x12!\n" +
 	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\x124\n" +
 	"\bcommands\x18\x02 \x03(\v2\x18.lobehub.loop.v1.CommandR\bcommands\x12)\n" +
@@ -1364,7 +1393,8 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"historyRev\x12'\n" +
 	"\x0finvalidate_from\x18\x05 \x01(\tR\x0einvalidateFrom\x12$\n" +
 	"\x0elease_until_ms\x18\x06 \x01(\x03R\fleaseUntilMs\x12\x18\n" +
-	"\arevoked\x18\a \x01(\bR\arevoked\"\xc8\x02\n" +
+	"\arevoked\x18\a \x01(\bR\arevoked\x12.\n" +
+	"\x13use_cached_commands\x18\b \x01(\bR\x11useCachedCommands\"\xc8\x02\n" +
 	"\bRecovery\x12\x19\n" +
 	"\bnext_run\x18\x01 \x01(\rR\anextRun\x12!\n" +
 	"\flast_applied\x18\x02 \x01(\x04R\vlastApplied\x12\x1b\n" +

@@ -26,7 +26,9 @@ type checkpointHead struct {
 	Claim, Scope, Attempt                             string
 	Generation, Epoch, Revision, History, Seen, Trace uint64
 	Phase                                             phase
-	Runs                                              int
+	Runs, Actions                                     int
+	Started                                           int64  `json:",omitempty"`
+	ActionsRoot                                       []byte `json:",omitempty"`
 	Root, Delta                                       []byte
 	TraceIncomplete                                   bool
 	Devices                                           map[string]deviceBinding `json:",omitempty"`
@@ -56,7 +58,7 @@ type runRoots [][]byte
 // cursors always come from the local transaction.
 type inheritedRuns struct {
 	hash, signedHead string
-	count            int
+	count, actions   int
 	root             []byte
 }
 
@@ -108,25 +110,32 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if repair {
 		mode = "restore"
 		t.roots = nil
+		t.actionParts = nil
 	}
 	head := checkpointHead{
-		Claim: j.ClaimID, Scope: scopeDigest(t.input), Attempt: j.Attempt, Generation: j.Generation,
+		Started: j.MirrorStarted, Claim: j.ClaimID, Scope: scopeDigest(t.input), Attempt: j.Attempt, Generation: j.Generation,
 		Epoch: j.Epoch, History: j.Revision, Phase: j.Phase, TraceIncomplete: j.TraceIncomplete,
-		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Devices: w.head.Devices,
+		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Actions: w.head.Actions, Devices: w.head.Devices,
 	}
 	// Existing hashes contain a revision, a signed head, a cursor and one
-	// field per run. Pass the previous count before advancing the chain.
+	// field per run and redacted action. Check the prior count before appending.
 	expected := 0
 	if head.Revision > 1 {
-		expected = len(t.roots) + 3
+		expected = len(t.roots) + len(t.actionParts) + 3
 	}
 	prior := t.inherited
 	t.inherited = nil
-	if prior != nil && !repair && head.Revision == 1 && prior.count > 0 && prior.count <= head.Runs {
+	if prior != nil && !repair && head.Revision == 1 && prior.count > 0 && prior.count <= head.Runs && prior.actions <= head.Actions {
 		mode = "adopt"
-		expected = prior.count + 3
+		expected = prior.count + prior.actions + 3
 	}
-	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0, expected)
+	if len(t.actionParts) > head.Actions {
+		return errCorrupt
+	}
+	for len(t.actionParts) < head.Actions {
+		t.actionParts = append(t.actionParts, nil)
+	}
+	args := append(fenceArgs(j, w.head.Lease, mode), head.Revision, nil, 0, expected, head.Started, checkpointIdle.Milliseconds())
 	for _, p := range w.parts {
 		switch p.key[0] {
 		case 'r':
@@ -136,6 +145,13 @@ func (t *turn) replicate(w *changes, repair bool) error {
 			if mode == "adopt" && len(t.roots) <= prior.count {
 				continue
 			}
+		case 'a':
+			body, err := t.actionParts.project(p)
+			if err != nil {
+				return err
+			}
+			args = append(args, p.key, body)
+			continue
 		case 'd':
 			if len(p.value) < sha256.Size {
 				return errCorrupt
@@ -149,6 +165,11 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if head.Runs != len(t.roots) || len(head.Delta) == 0 {
 		return errCorrupt
 	}
+	actionsRoot, err := t.actionParts.root()
+	if err != nil {
+		return err
+	}
+	head.ActionsRoot = actionsRoot
 	head.Root = t.roots.root()
 	raw, err := json.Marshal(head)
 	if err != nil {
@@ -188,6 +209,9 @@ func (t *turn) replicate(w *changes, repair bool) error {
 	if result < 0 {
 		return staleLease()
 	}
+	if !repair && result > 0 && head.Phase == running && t.snapshots != nil && t.j.TransferEpoch == 0 {
+		t.offerSnapshot(head, args[5].([]byte))
+	}
 	if mode == "adopt" && result > 0 {
 		c.adopted.Add(1)
 	}
@@ -213,9 +237,14 @@ func (t *turn) restoreMirror(current []traceRecord) error {
 		if b == nil || json.Unmarshal(b.Get(manifestKey), &w.head) != nil || w.head.Claim != j.ClaimID || w.head.Revision != j.RecordRevision || w.head.Runs != len(t.state.Runs) {
 			return errCorrupt
 		}
-		for i := 0; i <= w.head.Runs; i++ {
+		if w.head.Actions != len(t.input.GetRecovery().GetActions()) {
+			return errCorrupt
+		}
+		for i := 0; i <= w.head.Runs+w.head.Actions; i++ {
 			key := partID('r', i)
-			if i == w.head.Runs {
+			if i > w.head.Runs {
+				key = partID('a', i-w.head.Runs-1)
+			} else if i == w.head.Runs {
 				key = partID('d', 0)
 			}
 			raw := b.Get(key)
@@ -246,12 +275,15 @@ func (t *turn) decodePrevious(blob map[string]string) (*checkpointHead, *v1.Reco
 	src := in.LeaseTransfer
 	data, valid := t.shared.verify("head", []byte(blob["head"]))
 	var h checkpointHead
-	if !valid || json.Unmarshal(data, &h) != nil || h.Claim != src.PriorClaimId || h.Scope != scopeDigest(in) ||
+	if !valid || json.Unmarshal(data, &h) != nil || (h.Started > 0 && time.Since(time.UnixMilli(h.Started)) >= checkpointTTL) || h.Claim != src.PriorClaimId || h.Scope != scopeDigest(in) ||
 		h.Generation != src.PriorGeneration || h.Epoch != src.PriorEpoch || h.History != j.Revision ||
 		h.Seen < max(1, in.GetRecovery().GetLastApplied()) || h.Seen > in.AcceptedSeq || h.Trace < in.GetRecovery().GetTraceSeq() ||
 		(h.Trace > 0 && in.GetPlan().GetTracePolicy() != "full") || h.Revision == 0 || strconv.FormatUint(h.Revision, 10) != blob["revision"] ||
-		h.Runs < 0 || h.Runs+3 != len(blob) || uint64(h.Runs) > uint64(in.GetPlan().GetBudget().GetMaxRuns()) {
+		h.Runs < 0 || h.Runs+h.Actions+3 != len(blob) || uint64(h.Runs) > uint64(in.GetPlan().GetBudget().GetMaxRuns()) {
 		return nil, nil, errCorrupt
+	}
+	if err := t.checkActions(&h, blob); err != nil {
+		return nil, nil, err
 	}
 	switch h.Phase {
 	case dispatched, running, parking, committing:
@@ -314,6 +346,17 @@ func (t *turn) importOwner() error {
 	r := in.Recovery
 	j.TransferEpoch = src.PriorEpoch
 	h, d, err := t.decodePrevious(blob)
+	redisPrefix := err == nil
+	// The old owner is already fenced by Redis and PG. A private checkpoint
+	// is optional, and cannot override a valid but ambiguous dispatch.
+	if err != nil && t.snapshots != nil {
+		if prior, recovered, e := t.loadSnapshot(); e == nil {
+			h, d, err = prior, recovered, nil
+			c.snapshotsLoaded.Add(1)
+		} else {
+			c.snapshotMisses.Add(1)
+		}
+	}
 	if err != nil {
 		j.MissingCheckpoint = true
 		j.TraceIncomplete = true
@@ -326,8 +369,8 @@ func (t *turn) importOwner() error {
 		r.NextRun = uint32(len(d.Runs) + 1)
 		j.Attempt, j.TraceIncomplete = h.Attempt, h.TraceIncomplete
 		t.devices = h.Devices
-		if h.Runs > 0 {
-			t.inherited = &inheritedRuns{hash: keys[1], signedHead: blob["head"], count: h.Runs, root: h.Root}
+		if redisPrefix && h.Runs > 0 {
+			t.inherited = &inheritedRuns{hash: keys[1], signedHead: blob["head"], count: h.Runs, actions: h.Actions, root: h.Root}
 		}
 	}
 	j.TransferTrace = r.TraceSeq

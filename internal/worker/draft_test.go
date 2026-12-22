@@ -32,6 +32,9 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 	if err := old.shared.saveDraft(ctx, item); err != nil {
 		t.Fatal(err)
 	}
+	if ttl, err := old.shared.db.PTTL(ctx, item.keys[2]).Result(); err != nil || ttl <= 0 || ttl > checkpointIdle {
+		t.Fatal("draft outlived checkpoint", ttl, err)
+	}
 	importTurn(t, next)
 	next.traceDraft()
 	if next.state.NextIntent != "interrupted" || next.partial == nil || len(next.state.Runs) != 1 || len(next.state.Pending) > 0 || len(next.state.Runs[0].Inputs) != 1 {

@@ -16,6 +16,13 @@ if ARGV[4] == 'freeze' then
   redis.call('SET', KEYS[1], candidate, 'EX', ttl)
   return 1
 end
+-- The owner fence outlives the data. Ordinary progress refreshes the
+-- idle window but cannot extend the maximum lifetime of this generation.
+local nowMs=now[1]*1000+math.floor(now[2]/1000)
+local started=tonumber(ARGV[9])
+if started==0 then started=nowMs end
+local expires=math.min(nowMs+tonumber(ARGV[10]),started+ttl*1000)
+if expires<=nowMs then return -1 end
 local lastKey = #KEYS
 local revision = tonumber(ARGV[5])
 local previous = tonumber(redis.call('HGET', KEYS[2], 'revision') or '0')
@@ -48,9 +55,9 @@ redis.call('SET', KEYS[1], candidate, 'EX', ttl)
 -- All reads see either the previous revision or the complete new one.
 -- Only the delta and changed run(s) cross the network on normal writes.
 local businessEnd = tonumber(ARGV[7])
-for i = 9, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
+for i = 11, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
 redis.call('HSET', KEYS[2], 'revision', ARGV[5], 'head', ARGV[6])
-redis.call('EXPIRE', KEYS[2], ttl)
+redis.call('PEXPIREAT', KEYS[2], expires)
 -- The diagnostic fallback has its own keys, budget and acknowledgements.
 -- A missing backup does not invalidate a business transition. The normal
 -- asynchronous sender still owns its durable local record.

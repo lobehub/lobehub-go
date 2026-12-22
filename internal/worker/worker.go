@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"github.com/lobehub/lobehub-go/internal/control"
 )
 
 type Config struct {
@@ -30,6 +31,8 @@ type Config struct {
 }
 
 type Service struct {
+	control      *control.Store
+	snapshots    rpc.RecoveryObjectServiceClient
 	shared       *sharedJournal
 	pools        rpcPools
 	metrics      workerMetrics
@@ -92,16 +95,21 @@ func New(cfg Config) (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
-		pools:   pools,
-		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
-		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
-		actions: rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
-		traces:  rpc.NewTraceServiceClient(pools.trace, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
+		snapshots: rpc.NewRecoveryObjectServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
+		pools:     pools,
+		host:      rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
+		adapter:   rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
+		actions:   rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
+		traces:    rpc.NewTraceServiceClient(pools.trace, cfg.HostURL, connect.WithReadMaxBytes(64<<10)),
+	}
+	if shared != nil {
+		s.control = control.Using(shared.db, cfg.DeploymentID, cfg.ServiceToken)
 	}
 	s.ready.Store(true)
 	s.wg.Add(1 + traceSenders)
 	if shared != nil {
-		s.wg.Add(3)
+		s.wg.Add(4)
+		go s.writeSnapshots(ctx)
 		go s.recoverDiagnostics(ctx)
 		go s.writeDrafts(ctx)
 		go s.listenHints(ctx)
@@ -134,6 +142,9 @@ func (s *Service) Handler() http.Handler {
 			}
 			h.ServeHTTP(w, r)
 		}))
+	}
+	if s.control != nil {
+		register(rpc.NewControlServiceHandler(s.control, connect.WithReadMaxBytes(128<<10)))
 	}
 	register(rpc.NewDispatchServiceHandler(s, connect.WithReadMaxBytes(16<<10)))
 	register(rpc.NewContextServiceHandler(s, connect.WithReadMaxBytes(16<<20)))

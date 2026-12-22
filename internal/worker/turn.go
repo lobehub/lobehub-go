@@ -25,6 +25,9 @@ type turn struct {
 	*Service
 	ctx          context.Context
 	roots        runRoots
+	actionParts  actionParts
+	snapshotRun  int
+	snapshotAt   time.Time
 	inherited    *inheritedRuns
 	partial      *v1.RunRecord
 	tracePool    map[string]bool
@@ -185,6 +188,8 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		switch {
 		case j.MissingCheckpoint || t.state.NextIntent == "interrupted":
 			err = t.seal(ctx)
+		case (input.Plan.DelegatedCall != nil || t.state.NextIntent == "model" || t.state.NextIntent == "actions") && t.control != nil && !t.control.Available(ctx):
+			return unavailable()
 		case input.Plan.DelegatedCall != nil:
 			err = t.delegate(ctx)
 		case t.state.NextIntent == "model":
@@ -320,6 +325,9 @@ func (t *turn) checkpoint(next phase) error {
 	j := t.j
 	t.state.ViewSeq, t.state.PublicViewSeq, t.state.ContextJson = j.ViewSeq, j.PublicSeq, t.contextJSON
 	t.input.AcceptedSeq = j.Seen
+	if j.SharedID != "" && j.MirrorStarted == 0 {
+		j.MirrorStarted = time.Now().UnixMilli()
+	}
 	writes, err := t.changes()
 	if err != nil {
 		return err
@@ -357,6 +365,10 @@ func (t *turn) sync(ctx context.Context) error {
 	if j.TransferEpoch != 0 {
 		req.Transfer = &v1.TransferReceipt{PriorEpoch: j.TransferEpoch, TraceSeq: j.TransferTrace, Recovered: !j.MissingCheckpoint}
 	}
+	var cached []*v1.Command
+	if t.control != nil && t.store.target(j) > j.Seen {
+		cached = t.cachedCommands(call, req)
+	}
 	response, err := t.host.Sync(call, request(req, t.cfg.ServiceToken))
 	t.elapsed(mSync, started)
 	if err != nil {
@@ -375,6 +387,12 @@ func (t *turn) sync(ctx context.Context) error {
 			return t.accessLost
 		}
 		return nil
+	}
+	if res.UseCachedCommands {
+		if len(cached) == 0 || res.AcceptedSeq != req.CachedThrough || len(res.Commands) != 0 {
+			return invalid("invalid control acknowledgement")
+		}
+		res.Commands = cached
 	}
 	if res.HistoryRev != j.Revision {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))

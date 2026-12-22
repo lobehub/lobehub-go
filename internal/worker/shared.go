@@ -21,16 +21,20 @@ const (
 	sharedFeature     = "checkpoint.redis.v1"
 	checkpointTimeout = 3 * time.Second
 	checkpointTTL     = 24 * time.Hour
+	checkpointIdle    = 30 * time.Minute
 )
 
 type sharedJournal struct {
-	peers                                              peerViews
-	missedBackups, recoveredBackups, repaired, adopted atomic.Uint64
-	drafts                                             chan draftUpdate
-	dropped                                            atomic.Uint64
-	db                                                 *redis.Client
-	deployment, prefix                                 string
-	signingKey                                         []byte
+	snapshotsSaved, snapshotsDropped, snapshotsLoaded, snapshotMisses atomic.Uint64
+	pendingSnapshots                                                  chan snapshotWork
+	snapshotSlots                                                     chan struct{}
+	peers                                                             peerViews
+	missedBackups, recoveredBackups, repaired, adopted                atomic.Uint64
+	drafts                                                            chan draftUpdate
+	dropped                                                           atomic.Uint64
+	db                                                                *redis.Client
+	deployment, prefix                                                string
+	signingKey                                                        []byte
 }
 
 func openShared(cfg Config) (*sharedJournal, error) {
@@ -68,7 +72,7 @@ func openShared(cfg Config) (*sharedJournal, error) {
 	}
 	mac := hmac.New(sha256.New, []byte(cfg.ServiceToken))
 	mac.Write([]byte("lobehub.loop.checkpoint.v1\x00" + cfg.DeploymentID))
-	return &sharedJournal{db: db, drafts: make(chan draftUpdate, 128), deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: mac.Sum(nil)}, nil
+	return &sharedJournal{db: db, pendingSnapshots: make(chan snapshotWork, 2), snapshotSlots: make(chan struct{}, 2), drafts: make(chan draftUpdate, 128), deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: mac.Sum(nil)}, nil
 }
 func (s *Service) capabilities() []string {
 	flags := features()
