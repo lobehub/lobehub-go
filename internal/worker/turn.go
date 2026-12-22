@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"github.com/lobehub/lobehub-go/internal/gateway"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
@@ -36,7 +35,7 @@ type turn struct {
 	input          *v1.AcquireResponse
 	state          *v1.RecoveryDelta
 	signal         chan struct{}
-	pub            *gateway.Publisher
+	pub            *relay
 	view           *liveView
 	contextJSON    string
 	prefix         []*v1.ModelMessage
@@ -69,11 +68,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	s.signals.Store(key, t.signal)
 	defer s.signals.Delete(key)
 	defer t.stopTools()
-	defer func() {
-		if t.pub != nil {
-			_ = t.pub.Close()
-		}
-	}()
+	defer func() { t.pub.close() }()
 	if j.Phase == notifying {
 		return t.notifyEnd(ctx)
 	}
@@ -154,10 +149,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 	}
 	var err error
-	t.pub, err = s.open(ctx, j)
-	if err != nil {
-		return err
-	}
+	t.pub = t.connect(ctx)
 	t.view.status(ctx, t.pub, j, "running")
 	for _, a := range input.Recovery.Actions {
 		t.view.action(ctx, t.pub, j, a)
@@ -166,6 +158,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if err = ctx.Err(); err != nil {
 			return err
 		}
+		t.resumeLive(ctx)
 		if j.Reconcile || s.store.target(j) > j.Seen || t.nextRenewal() <= 0 {
 			if err = t.sync(ctx); err != nil {
 				return err
@@ -596,12 +589,16 @@ func (t *turn) notifyEnd(ctx context.Context) error {
 	// when the publisher has already accepted one or both of them.
 	terminalJob := *t.j
 	j := &terminalJob
-	if t.pub == nil {
-		pub, err := t.open(ctx, j)
+	// Only this final delivery needs the gateway. The result is already
+	// committed, and the job stays in this phase until all of it is accepted.
+	if !t.pub.online() {
+		t.pub.close()
+		t.pub = t.relay(ctx, j)
+		conn, err := t.pub.dial(ctx)
 		if err != nil {
 			return err
 		}
-		t.pub = pub
+		t.pub.conn = conn
 	}
 	if t.view == nil {
 		t.view = &liveView{data: &v1.SnapshotResponse{}}

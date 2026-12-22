@@ -442,6 +442,8 @@ func (t *turn) waitTools(ctx context.Context) error {
 				}
 				timer.Reset(t.nextRenewal())
 			}
+		case conn := <-t.pub.reopened():
+			t.relive(ctx, conn)
 		case update := <-w.updates:
 			t.toolProgress(ctx, update)
 		case err := <-w.done:

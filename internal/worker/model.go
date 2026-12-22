@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -80,7 +79,7 @@ func (t *turn) model(ctx context.Context) error {
 	t.inflightInputs, d.Pending = run.Inputs, nil
 	t.view.text(j.Attempt, "")
 	if j.Scope != "visitor" {
-		_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now))
+		t.publishStart(ctx, &outbound{j.Attempt + "-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now)})
 	}
 	t.contextPanel(ctx, req, run, "prepared")
 	evidence := t.streamAttempt(ctx, req, run)
@@ -194,30 +193,14 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	j := t.j
 	var content, reasoning strings.Builder
 	var draft draftProgress
-	var seq, chunk uint64
+	var seq uint64
 	var evidence *v1.RequestEvidence
 	host := t.attend()
 	defer host.timer.Stop()
-	last := time.Time{}
-	sent := 0
-	connected := j.Scope != "visitor"
-	flush := func() {
-		for connected && sent < content.Len() {
-			end := min(content.Len(), sent+maxChunkBytes)
-			for end < content.Len() && !utf8.RuneStart(content.String()[end]) {
-				end--
-			}
-			chunk++
-			msg := event(j, "stream_chunk", map[string]any{"attemptId": j.Attempt, "textOffset": sent, "chunkType": "text", "content": content.String()[sent:end], "messageId": j.Assistant}, time.Now().UnixMilli())
-			if t.pub.Publish(ctx, fmt.Sprintf("%s-%d", j.Attempt, chunk), msg) != nil {
-				connected = false
-			}
-			sent = end
-			last = time.Now()
-		}
-	}
+	live := &textStream{turn: t}
 	defer func() {
-		flush()
+		t.resumeLive(ctx)
+		live.flush(ctx, content.String())
 		run.Response.Content = content.String()
 		run.Response.Reasoning = reasoning.String()
 		t.view.text(j.Attempt, run.Response.Content)
@@ -233,6 +216,9 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			return evidence
 		case update := <-t.updates():
 			t.toolProgress(ctx, update)
+		case conn := <-t.pub.reopened():
+			t.relive(ctx, conn)
+			live.flush(ctx, content.String())
 		case <-t.signal:
 			if t.store.target(j) > j.Seen && !host.refresh(ctx, parent) {
 				return evidence
@@ -316,8 +302,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			reasoning.WriteString(f.ReasoningDelta)
 			if f.TextDelta != "" {
 				t.view.text(j.Attempt, content.String())
-				if time.Since(last) >= 24*time.Millisecond || content.Len()-sent >= maxChunkBytes {
-					flush()
+				if time.Since(live.last) >= 24*time.Millisecond || content.Len()-live.sent >= maxChunkBytes {
+					live.flush(ctx, content.String())
 				}
 			}
 			if f.ErrorMessage != "" {

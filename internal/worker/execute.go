@@ -20,9 +20,9 @@ const (
 	maxChunkBytes  = 16 << 10
 )
 
-func (s *Service) open(ctx context.Context, j *job) (*gateway.Publisher, error) {
+func (s *Service) publisher(ctx context.Context, reg gateway.Init) (*gateway.Publisher, error) {
 	defer s.elapsed(mGateway, time.Now())
-	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, j.registration())
+	return gateway.Open(ctx, s.cfg.GatewayURL, s.cfg.GatewayToken, reg)
 }
 
 func (j *job) registration() gateway.Init {

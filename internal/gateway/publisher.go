@@ -42,6 +42,9 @@ type response struct {
 	Code    string `json:"code,omitempty"`
 }
 
+// ErrRejected marks an explicit refusal. Repeating the same event cannot help.
+var ErrRejected = errors.New("gateway rejected")
+
 type Publisher struct {
 	mu sync.Mutex
 	ws *websocket.Conn
@@ -98,7 +101,7 @@ func (p *Publisher) exchange(ctx context.Context, f frame) error {
 		return fmt.Errorf("gateway receive: %w", err)
 	}
 	if reply.Type == "reject" {
-		return fmt.Errorf("gateway rejected %s: %s", f.Type, reply.Code)
+		return fmt.Errorf("%w %s: %s", ErrRejected, f.Type, reply.Code)
 	}
 	if reply.Type != "ack" || reply.EventID != f.EventID {
 		return errors.New("gateway reply mismatch")
