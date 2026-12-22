@@ -326,6 +326,9 @@ type InspectResponse struct {
 	SeenSeq       uint64                 `protobuf:"varint,13,opt,name=seen_seq,json=seenSeq,proto3" json:"seen_seq,omitempty"`
 	Digest        string                 `protobuf:"bytes,14,opt,name=digest,proto3" json:"digest,omitempty"`
 	StopRequested bool                   `protobuf:"varint,15,opt,name=stop_requested,json=stopRequested,proto3" json:"stop_requested,omitempty"`
+	// Latest accepted route intent. Survives a lost Append response and later
+	// unrelated commands without replaying the entire inbox on every request.
+	LatestSwitch  *Command `protobuf:"bytes,16,opt,name=latest_switch,json=latestSwitch,proto3" json:"latest_switch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -463,6 +466,13 @@ func (x *InspectResponse) GetStopRequested() bool {
 		return x.StopRequested
 	}
 	return false
+}
+
+func (x *InspectResponse) GetLatestSwitch() *Command {
+	if x != nil {
+		return x.LatestSwitch
+	}
+	return nil
 }
 
 type ScheduleRequest struct {
@@ -1276,7 +1286,7 @@ const file_lobehub_loop_v1_dispatch_proto_rawDesc = "" +
 	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x04 \x01(\tR\tcommandId\x12!\n" +
-	"\finclude_plan\x18\x05 \x01(\bR\vincludePlan\"\xea\x03\n" +
+	"\finclude_plan\x18\x05 \x01(\bR\vincludePlan\"\xa9\x04\n" +
 	"\x0fInspectResponse\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x1e\n" +
 	"\n" +
@@ -1295,7 +1305,8 @@ const file_lobehub_loop_v1_dispatch_proto_rawDesc = "" +
 	"\tcommit_id\x18\f \x01(\tR\bcommitId\x12\x19\n" +
 	"\bseen_seq\x18\r \x01(\x04R\aseenSeq\x12\x16\n" +
 	"\x06digest\x18\x0e \x01(\tR\x06digest\x12%\n" +
-	"\x0estop_requested\x18\x0f \x01(\bR\rstopRequested\"\xbf\x01\n" +
+	"\x0estop_requested\x18\x0f \x01(\bR\rstopRequested\x12=\n" +
+	"\rlatest_switch\x18\x10 \x01(\v2\x18.lobehub.loop.v1.CommandR\flatestSwitch\"\xbf\x01\n" +
 	"\x0fScheduleRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\tR\x05queue\x12\x0e\n" +
@@ -1430,44 +1441,45 @@ var file_lobehub_loop_v1_dispatch_proto_depIdxs = []int32{
 	17, // 2: lobehub.loop.v1.AppendRequest.command:type_name -> lobehub.loop.v1.Command
 	17, // 3: lobehub.loop.v1.InspectResponse.commands:type_name -> lobehub.loop.v1.Command
 	16, // 4: lobehub.loop.v1.InspectResponse.plan:type_name -> lobehub.loop.v1.Plan
-	5,  // 5: lobehub.loop.v1.DueResponse.items:type_name -> lobehub.loop.v1.ScheduleRequest
-	18, // 6: lobehub.loop.v1.AdoptFollowUpsResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
-	19, // 7: lobehub.loop.v1.SaveProgressRequest.run:type_name -> lobehub.loop.v1.RunRecord
-	20, // 8: lobehub.loop.v1.SaveProgressRequest.actions:type_name -> lobehub.loop.v1.Action
-	21, // 9: lobehub.loop.v1.SaveProgressRequest.proposals:type_name -> lobehub.loop.v1.Proposal
-	22, // 10: lobehub.loop.v1.SaveProgressRequest.versions:type_name -> lobehub.loop.v1.Versions
-	20, // 11: lobehub.loop.v1.SaveProgressResponse.actions:type_name -> lobehub.loop.v1.Action
-	0,  // 12: lobehub.loop.v1.DispatchService.Start:input_type -> lobehub.loop.v1.StartRequest
-	1,  // 13: lobehub.loop.v1.DispatchService.Append:input_type -> lobehub.loop.v1.AppendRequest
-	3,  // 14: lobehub.loop.v1.DispatchService.Inspect:input_type -> lobehub.loop.v1.InspectRequest
-	5,  // 15: lobehub.loop.v1.DispatchService.Schedule:input_type -> lobehub.loop.v1.ScheduleRequest
-	6,  // 16: lobehub.loop.v1.DispatchService.Cancel:input_type -> lobehub.loop.v1.CancelRequest
-	8,  // 17: lobehub.loop.v1.DispatchService.Due:input_type -> lobehub.loop.v1.DueRequest
-	14, // 18: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
-	23, // 19: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
-	24, // 20: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
-	12, // 21: lobehub.loop.v1.TurnService.SaveProgress:input_type -> lobehub.loop.v1.SaveProgressRequest
-	10, // 22: lobehub.loop.v1.TurnService.AdoptFollowUps:input_type -> lobehub.loop.v1.AdoptFollowUpsRequest
-	25, // 23: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
-	26, // 24: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
-	15, // 25: lobehub.loop.v1.DispatchService.Start:output_type -> lobehub.loop.v1.WakeResponse
-	2,  // 26: lobehub.loop.v1.DispatchService.Append:output_type -> lobehub.loop.v1.AppendResponse
-	4,  // 27: lobehub.loop.v1.DispatchService.Inspect:output_type -> lobehub.loop.v1.InspectResponse
-	7,  // 28: lobehub.loop.v1.DispatchService.Schedule:output_type -> lobehub.loop.v1.Scheduled
-	7,  // 29: lobehub.loop.v1.DispatchService.Cancel:output_type -> lobehub.loop.v1.Scheduled
-	9,  // 30: lobehub.loop.v1.DispatchService.Due:output_type -> lobehub.loop.v1.DueResponse
-	15, // 31: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
-	27, // 32: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
-	28, // 33: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
-	13, // 34: lobehub.loop.v1.TurnService.SaveProgress:output_type -> lobehub.loop.v1.SaveProgressResponse
-	11, // 35: lobehub.loop.v1.TurnService.AdoptFollowUps:output_type -> lobehub.loop.v1.AdoptFollowUpsResponse
-	29, // 36: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
-	30, // 37: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
-	25, // [25:38] is the sub-list for method output_type
-	12, // [12:25] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	17, // 5: lobehub.loop.v1.InspectResponse.latest_switch:type_name -> lobehub.loop.v1.Command
+	5,  // 6: lobehub.loop.v1.DueResponse.items:type_name -> lobehub.loop.v1.ScheduleRequest
+	18, // 7: lobehub.loop.v1.AdoptFollowUpsResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
+	19, // 8: lobehub.loop.v1.SaveProgressRequest.run:type_name -> lobehub.loop.v1.RunRecord
+	20, // 9: lobehub.loop.v1.SaveProgressRequest.actions:type_name -> lobehub.loop.v1.Action
+	21, // 10: lobehub.loop.v1.SaveProgressRequest.proposals:type_name -> lobehub.loop.v1.Proposal
+	22, // 11: lobehub.loop.v1.SaveProgressRequest.versions:type_name -> lobehub.loop.v1.Versions
+	20, // 12: lobehub.loop.v1.SaveProgressResponse.actions:type_name -> lobehub.loop.v1.Action
+	0,  // 13: lobehub.loop.v1.DispatchService.Start:input_type -> lobehub.loop.v1.StartRequest
+	1,  // 14: lobehub.loop.v1.DispatchService.Append:input_type -> lobehub.loop.v1.AppendRequest
+	3,  // 15: lobehub.loop.v1.DispatchService.Inspect:input_type -> lobehub.loop.v1.InspectRequest
+	5,  // 16: lobehub.loop.v1.DispatchService.Schedule:input_type -> lobehub.loop.v1.ScheduleRequest
+	6,  // 17: lobehub.loop.v1.DispatchService.Cancel:input_type -> lobehub.loop.v1.CancelRequest
+	8,  // 18: lobehub.loop.v1.DispatchService.Due:input_type -> lobehub.loop.v1.DueRequest
+	14, // 19: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
+	23, // 20: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
+	24, // 21: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
+	12, // 22: lobehub.loop.v1.TurnService.SaveProgress:input_type -> lobehub.loop.v1.SaveProgressRequest
+	10, // 23: lobehub.loop.v1.TurnService.AdoptFollowUps:input_type -> lobehub.loop.v1.AdoptFollowUpsRequest
+	25, // 24: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
+	26, // 25: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
+	15, // 26: lobehub.loop.v1.DispatchService.Start:output_type -> lobehub.loop.v1.WakeResponse
+	2,  // 27: lobehub.loop.v1.DispatchService.Append:output_type -> lobehub.loop.v1.AppendResponse
+	4,  // 28: lobehub.loop.v1.DispatchService.Inspect:output_type -> lobehub.loop.v1.InspectResponse
+	7,  // 29: lobehub.loop.v1.DispatchService.Schedule:output_type -> lobehub.loop.v1.Scheduled
+	7,  // 30: lobehub.loop.v1.DispatchService.Cancel:output_type -> lobehub.loop.v1.Scheduled
+	9,  // 31: lobehub.loop.v1.DispatchService.Due:output_type -> lobehub.loop.v1.DueResponse
+	15, // 32: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
+	27, // 33: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
+	28, // 34: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
+	13, // 35: lobehub.loop.v1.TurnService.SaveProgress:output_type -> lobehub.loop.v1.SaveProgressResponse
+	11, // 36: lobehub.loop.v1.TurnService.AdoptFollowUps:output_type -> lobehub.loop.v1.AdoptFollowUpsResponse
+	29, // 37: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
+	30, // 38: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
+	26, // [26:39] is the sub-list for method output_type
+	13, // [13:26] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_dispatch_proto_init() }

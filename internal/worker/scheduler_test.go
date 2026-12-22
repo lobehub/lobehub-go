@@ -313,3 +313,19 @@ func TestRedisFailureBeforeDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectPreservesOnlyLatestAcceptedRoute(t *testing.T) {
+	old, next := sharedFixture(t)
+	first := &v1.Command{Kind: "switch", CommandId: "first", Provider: "provider", Model: "m1"}
+	last := &v1.Command{Kind: "switch", CommandId: "last", Provider: "provider", Model: "m2"}
+	appendInbox(t, old.Service, first)
+	appendInbox(t, next.Service, last)
+	appendInbox(t, old.Service, &v1.Command{Kind: "followUps", CommandId: "pending"})
+	if !appendInbox(t, old.Service, first).Duplicate {
+		t.Fatal("duplicate changed route")
+	}
+	head, err := next.store.inspect(t.Context(), &v1.InspectRequest{TurnId: old.j.Turn})
+	if err != nil || head.GetLatestSwitch().GetCommandId() != "last" || head.GetLatestSwitch().GetModel() != "m2" || head.AcceptedSeq != 4 || len(head.Commands) != 0 {
+		t.Fatal("lost route after replay", err)
+	}
+}

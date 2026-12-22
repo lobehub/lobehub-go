@@ -49,7 +49,7 @@ if op == "inspect" then
   local high = number("acceptedSeq")
   local reply = {"ok",phase,number("epoch"),number("generation"),high,number("leaseUntilMs"),
     get("workerId") or "",get("claimId") or "",get("commitId") or "",number("seenSeq"),
-    get("digest") or "",ARGV[5]=="1" and get("plan") or "",0,number("stopSeq")}
+    get("digest") or "",ARGV[5]=="1" and get("plan") or "",0,number("stopSeq"),get("latestSwitch") or ""}
   local first = tonumber(ARGV[2])+1
   local last = math.min(high,first+tonumber(ARGV[3])-1)
   if ARGV[4] ~= "" then
@@ -109,6 +109,7 @@ if op=="append" then
     if phase=="parked" then due(now) end
   end
   if ARGV[8]=="stop" then set("stopSeq",nextSeq) end
+  if ARGV[8]=="switch" then set("latestSwitch",ARGV[6]) end
   set("acceptedSeq",nextSeq)
   return {"ok",nextSeq,phase,number("generation")}
 end
