@@ -77,7 +77,7 @@ headroom for concurrent working sets. Use `rediss://` outside loopback. Keep
 it separate from the legacy Upstash service. For a disposable local test:
 
 ```sh
-docker run --rm -p 127.0.0.1:16388:6379 redis:7-alpine \\
+docker run --rm -p 127.0.0.1:16388:6379 redis:7-alpine \
   redis-server --appendonly yes --appendfsync always --maxmemory-policy noeviction
 export LOOP_CHECKPOINT_REDIS_URL=redis://127.0.0.1:16388/0
 export LOOP_DEPLOYMENT_ID=local
