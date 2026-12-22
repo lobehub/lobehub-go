@@ -59,8 +59,13 @@ The gateway replay store and the worker journal can be configured independently.
    under the same fence. See `loop_worker_checkpoint_adopt_total`. A Sync
    receipt must be recorded before effects resume. If the destination dies
    before receipt, the next owner imports the original source.
-4. If a dispatched attempt has no confirmed result, the worker preserves
-   an authenticated draft when available and interrupts. Up to 64 KiB of
+4. A dispatch intent is persisted before sending a model request. After
+   fencing the old epoch, a host watermark matching the signed last
+   completed run proves a distinct next intent never reached admission.
+   The new owner can continue that input under a fresh attempt ID and
+   retains the consumed dispatch sequence. A missing watermark cannot
+   prove this. If an admitted attempt has no confirmed result, the worker
+   preserves an authenticated draft when available and interrupts. Up to 64 KiB of
    visible UTF-8 text is retained, excluding tool arguments, signatures and
    reasoning. Draft writes are asynchronous, bounded and may drop under
    load. A lost or inconsistent checkpoint allows an interrupted outcome

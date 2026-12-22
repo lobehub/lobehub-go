@@ -307,6 +307,18 @@ func (t *turn) decodePrevious(blob map[string]string) (*checkpointHead, *v1.Reco
 	if !bytes.Equal(h.Root, roots.root()) {
 		return nil, nil, errCorrupt
 	}
+	// The worker journals its dispatch intent before sending the request.
+	// After fencing the old epoch the host's last accepted attempt is final.
+	// Resume only when it matches the signed, completed prefix and a distinct
+	// next intent could not have passed admission. Keep its sequence consumed.
+	if h.Phase == dispatched && d.NextIntent == "model" && d.DispatchSeq > 0 &&
+		h.Attempt == modelAttemptID(src.PriorClaimId, d.DispatchSeq) &&
+		src.LastAttemptId != "" && src.LastAttemptId != h.Attempt && len(d.Runs) > 0 {
+		last := d.Runs[len(d.Runs)-1]
+		if last.Response != nil && last.AttemptId == src.LastAttemptId {
+			h.Phase, h.Attempt = running, src.LastAttemptId
+		}
+	}
 	// A crash beyond the stored cursor or before the result was journaled
 	// cannot be retried, even after a Redis failover to a stale replica.
 	if h.Phase == dispatched || src.LastAttemptId != "" && src.LastAttemptId != h.Attempt {

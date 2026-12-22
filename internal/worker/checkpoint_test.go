@@ -214,6 +214,52 @@ func TestSharedCheckpointRejectsClockExpiryAndRecoversUnavailableMirror(t *testi
 	}
 }
 
+func TestFencedTransportLossAfterCompletedRun(t *testing.T) {
+	for _, tc := range []string{"before-host", "admitted", "unproven", "unrelated", "wrong-claim", "no-intent"} {
+		t.Run(tc, func(t *testing.T) {
+			old, next := sharedFixture(t)
+			old.j.Attempt = "model-1"
+			addLocalRun(old, 256)
+			if err := old.checkpoint(running); err != nil {
+				t.Fatal(err)
+			}
+			old.state.Pending = []*v1.ModelMessage{{Role: "user", Content: "continue"}}
+			old.state.DispatchSeq++
+			old.j.Attempt = "attempt-" + old.j.ClaimID + "-2"
+			next.input.LeaseTransfer.LastAttemptId = "model-1"
+			switch tc {
+			case "admitted":
+				next.input.LeaseTransfer.LastAttemptId = old.j.Attempt
+			case "unproven":
+				next.input.LeaseTransfer.LastAttemptId = ""
+			case "unrelated":
+				next.input.LeaseTransfer.LastAttemptId = "different"
+			case "wrong-claim":
+				old.j.Attempt = "attempt-other-2"
+			case "no-intent":
+				old.state.NextIntent = "stopped"
+			}
+			if err := old.checkpoint(dispatched); err != nil {
+				t.Fatal(err)
+			}
+			importTurn(t, next)
+			if tc != "before-host" {
+				if next.state.NextIntent != "interrupted" {
+					t.Fatal("ambiguous attempt resumed")
+				}
+				return
+			}
+			if next.j.MissingCheckpoint || next.j.Attempt != "model-1" || next.state.NextIntent != "model" || len(next.state.Runs) != 1 ||
+				len(next.state.Pending) != 1 || next.state.Pending[0].Content != "continue" || next.state.DispatchSeq != 2 {
+				t.Fatal("unaccepted dispatch did not preserve the completed run and pending input")
+			}
+			if err := next.checkpoint(running); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestSharedConfiguration(t *testing.T) {
 	if c, err := openShared(Config{DeploymentID: "foo"}); err != nil || c != nil {
 		t.Fatal("not opt-in")

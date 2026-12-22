@@ -89,6 +89,10 @@ func (t *turn) compile(in compiler.Input) (*compiler.Compiled, error) {
 	return out, err
 }
 
+func modelAttemptID(claimID string, seq uint64) string {
+	return fmt.Sprintf("attempt-%s-%d", claimID, seq)
+}
+
 // A logical run can have several physical attempts only when the adapter
 // positively rules out an accepted invocation. Every dispatch is fenced
 // before I/O and appears separately in the diagnostic log and cost ledger.
@@ -122,7 +126,7 @@ func (t *turn) model(ctx context.Context) error {
 		t.compiled = out
 		route := out.Plan.Route
 		d.DispatchSeq++
-		j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, d.DispatchSeq)
+		j.Attempt = modelAttemptID(j.ClaimID, d.DispatchSeq)
 		key := fmt.Sprintf("%s/%d/%d", j.Turn, no, d.DispatchSeq)
 		req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: out.System, Messages: out.Messages, RunNo: no, Plan: out.Plan, RequestKey: key, PlanDigest: fingerprint([]byte(out.Digest + "/" + key))}
 		run := &v1.RunRecord{RunNo: no, Provider: route.Provider, Model: route.Model, AttemptId: j.Attempt, RequestKey: key, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
