@@ -119,6 +119,11 @@ The worker journals step records independently of the provider requests, then
 ships them to `TraceService`. Trace gaps remain explicit. No historical trace
 is read to resume a turn. Protect both journals as sensitive application data.
 
+Within a turn, `iterationNo` starts at 1. Trace JSON records the iteration
+in `loop.iterationNo` and the request identity in `loop.attemptId`. A model
+call, its tool call and the next model call have `stepIndex` values 0, 1, 2
+and iteration numbers 1, 1, 2.
+
 ## Optional bridge routes
 
 Omit all bridge settings for a standalone installation. Either role can instead

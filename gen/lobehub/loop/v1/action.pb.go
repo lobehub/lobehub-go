@@ -32,7 +32,7 @@ type Proposal struct {
 	DispatchId        string                 `protobuf:"bytes,7,opt,name=dispatch_id,json=dispatchId,proto3" json:"dispatch_id,omitempty"`
 	DefinitionVersion uint64                 `protobuf:"varint,8,opt,name=definition_version,json=definitionVersion,proto3" json:"definition_version,omitempty"`
 	DeadlineMs        int64                  `protobuf:"varint,9,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
-	RunNo             uint32                 `protobuf:"varint,10,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	IterationNo       uint32                 `protobuf:"varint,10,opt,name=iteration_no,json=iterationNo,proto3" json:"iteration_no,omitempty"`
 	AttemptId         string                 `protobuf:"bytes,11,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	// Verified against the frozen definition and the live workspace grant.
 	// The original actor and the device owner remain distinct.
@@ -134,9 +134,9 @@ func (x *Proposal) GetDeadlineMs() int64 {
 	return 0
 }
 
-func (x *Proposal) GetRunNo() uint32 {
+func (x *Proposal) GetIterationNo() uint32 {
 	if x != nil {
-		return x.RunNo
+		return x.IterationNo
 	}
 	return 0
 }
@@ -1018,7 +1018,7 @@ var File_lobehub_loop_v1_action_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\n" +
-	"\x1clobehub/loop/v1/action.proto\x12\x0flobehub.loop.v1\x1a\x1alobehub/loop/v1/plan.proto\"\x9e\x03\n" +
+	"\x1clobehub/loop/v1/action.proto\x12\x0flobehub.loop.v1\x1a\x1alobehub/loop/v1/plan.proto\"\xaa\x03\n" +
 	"\bProposal\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1f\n" +
 	"\vorigin_turn\x18\x02 \x01(\tR\n" +
@@ -1033,9 +1033,9 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"dispatchId\x12-\n" +
 	"\x12definition_version\x18\b \x01(\x04R\x11definitionVersion\x12\x1f\n" +
 	"\vdeadline_ms\x18\t \x01(\x03R\n" +
-	"deadlineMs\x12\x15\n" +
-	"\x06run_no\x18\n" +
-	" \x01(\rR\x05runNo\x12\x1d\n" +
+	"deadlineMs\x12!\n" +
+	"\fiteration_no\x18\n" +
+	" \x01(\rR\viterationNo\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\v \x01(\tR\tattemptId\x12&\n" +
 	"\x0fdevice_owner_id\x18\f \x01(\tR\rdeviceOwnerId\"\xe3\x01\n" +

@@ -42,7 +42,7 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 		if maxTime := t.input.Plan.Budget.DeadlineMs; maxTime > 0 {
 			deadline = min(deadline, maxTime)
 		}
-		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: "act_" + key, OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
+		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: "act_" + key, OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, IterationNo: run.IterationNo, AttemptId: run.AttemptId})
 	}
 	response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
 	if err != nil {

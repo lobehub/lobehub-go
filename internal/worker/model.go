@@ -61,16 +61,16 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		return t.checkpoint(running)
 	}
-	no := uint32(len(d.Runs) + 1)
-	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, no)
-	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: system, Messages: messages, RunNo: no, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, no)}
+	iterationNo := uint32(len(d.Runs) + 1)
+	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, iterationNo)
+	req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: system, Messages: messages, IterationNo: iterationNo, Plan: plan, RequestKey: fmt.Sprintf("%s/%d", j.Turn, iterationNo)}
 	raw, err := wire.Marshal(req)
 	if err != nil {
 		return err
 	}
 	req.PlanDigest = fingerprint(raw)
 	now := time.Now().UnixMilli()
-	run := &v1.RunRecord{RunNo: no, Provider: route.Provider, Model: route.Model, StartedAtMs: now, AttemptId: j.Attempt, RequestKey: req.RequestKey, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
+	run := &v1.RunRecord{IterationNo: iterationNo, Provider: route.Provider, Model: route.Model, StartedAtMs: now, AttemptId: j.Attempt, RequestKey: req.RequestKey, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
 	if err = t.checkpoint(dispatched); err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	// Copy scalars via a shallow message with no shared protobuf state.
 	out.TurnId, out.Epoch, out.AttemptId = req.TurnId, req.Epoch, req.AttemptId
 	out.Provider, out.Model, out.SystemRole = req.Provider, req.Model, req.SystemRole
-	out.RunNo, out.RequestKey, out.PlanDigest = req.RunNo, req.RequestKey, req.PlanDigest
+	out.IterationNo, out.RequestKey, out.PlanDigest = req.IterationNo, req.RequestKey, req.PlanDigest
 	out.Messages, out.Plan = req.Messages[n:], req.Plan
 	out.BaseDigest, out.RetainPrefix = t.prefixDigest, uint32(n)
 	return out

@@ -31,7 +31,7 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	if t.input.Plan.TracePolicy != "full" {
 		return
 	}
-	step := &v1.TraceStep{RunNo: run.RunNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
+	step := &v1.TraceStep{IterationNo: run.IterationNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
 	loop := map[string]any{"requestKey": run.RequestKey, "digest": run.Digest, "provider": run.Provider, "model": run.Model, "finishReason": run.FinishReason, "errorClass": run.ErrorClass, "route": req.Plan.Route.RouteRef}
 	fields := map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": run.Model, "provider": run.Provider}},
 		"content": run.Response.Content, "reasoning": run.Response.Reasoning, "messagesDelta": []*v1.ModelMessage{run.Response}, "inputTokens": run.Usage.GetInputTokens(), "outputTokens": run.Usage.GetOutputTokens(),
@@ -129,7 +129,7 @@ func (t *turn) traceTool(a *v1.Action, m *v1.ModelMessage) {
 	}
 	end = max(start, end)
 	d := t.definition(p.Call.Name)
-	step := &v1.TraceStep{RunNo: max(1, p.RunNo), Type: "call_tool", AttemptId: p.AttemptId, ActionId: p.ActionId, StartMs: start, EndMs: end, Dependencies: p.Call.DependsOn}
+	step := &v1.TraceStep{IterationNo: max(1, p.IterationNo), Type: "call_tool", AttemptId: p.AttemptId, ActionId: p.ActionId, StartMs: start, EndMs: end, Dependencies: p.Call.DependsOn}
 	result := map[string]any{"identifier": d.GetNamespace(), "apiName": d.GetApiName(), "executionTimeMs": end - start, "output": m.Content, "isSuccess": a.Status == "completed"}
 	if a.Executor == "device" {
 		var metrics struct {
@@ -148,7 +148,7 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 	j.TraceSeq++
 	step.Seq = j.TraceSeq
 	t.captureStepSources(step, fields)
-	loop["runNo"], loop["attemptId"], loop["actionId"], loop["schema"] = step.RunNo, step.AttemptId, step.ActionId, traceSchema
+	loop["iterationNo"], loop["attemptId"], loop["actionId"], loop["schema"] = step.IterationNo, step.AttemptId, step.ActionId, traceSchema
 	fields["stepIndex"], fields["stepType"], fields["startedAt"], fields["completedAt"], fields["executionTimeMs"], fields["loop"] = step.Seq-1, step.Type, step.StartMs, step.EndMs, step.EndMs-step.StartMs, loop
 	payload, err := json.Marshal(fields)
 	if err != nil || len(payload) > 8<<20 {
