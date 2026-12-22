@@ -115,6 +115,20 @@ func SupportsMCP(raw json.RawMessage) bool {
 	return string(capabilityFields(raw)["loopMcpV1"]) == "true"
 }
 
+// A script dispatch is private to a capable device. Its command and
+// optional archive grants must come from the host's single-use claim.
+func ValidSkillArguments(api string, args, capabilities json.RawMessage) bool {
+	fields := capabilityFields(capabilities)
+	if api != "runCommand" || string(fields["loopDirectoryV1"]) != "true" || string(fields["loopSkillV1"]) != "true" || !ValidLocalArguments(api, args, capabilities) {
+		return false
+	}
+	var v struct {
+		Command  string            `json:"command"`
+		Archives []json.RawMessage `json:"__loopSkill"`
+	}
+	return json.Unmarshal(args, &v) == nil && v.Command != "" && v.Archives != nil && len(v.Archives) <= 32
+}
+
 // ValidLocalArguments is checked on the claimed arguments and at handoff
 // to the current session. Only the endpoint can validate physical paths.
 func ValidLocalArguments(api string, args, capabilities json.RawMessage) bool {
@@ -154,6 +168,7 @@ func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage 
 	var caps struct {
 		Directory   bool   `json:"loopDirectoryV1,omitempty"`
 		FileVersion bool   `json:"loopFileVersionV1,omitempty"`
+		Skill       bool   `json:"loopSkillV1,omitempty"`
 		MCP         bool   `json:"loopMcpV1,omitempty"`
 		PTY         string `json:"loopPtyV1,omitempty"`
 		Streaming   *struct {
@@ -164,6 +179,7 @@ func PublicCapabilities(raw json.RawMessage, channel ...string) json.RawMessage 
 	fields := capabilityFields(raw)
 	caps.Directory = string(fields["loopDirectoryV1"]) == "true"
 	caps.FileVersion = caps.Directory && string(fields["loopFileVersionV1"]) == "true"
+	caps.Skill = caps.Directory && string(fields["loopSkillV1"]) == "true"
 	caps.MCP = string(fields["loopMcpV1"]) == "true"
 	if raw := fields["streaming"]; raw != nil && json.Unmarshal(raw, &caps.Streaming) != nil {
 		caps.Streaming = nil

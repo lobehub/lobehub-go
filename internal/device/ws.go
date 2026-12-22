@@ -257,6 +257,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		return response{Error: "stale_session"}
 	}
 	if r.Identifier == "lobe-device-mcp" && (r.ToolName != "execute" || !SupportsMCP(s.Capabilities)) ||
+		r.Identifier == "lobe-device-skill" && !ValidSkillArguments(r.ToolName, r.Arguments, s.Capabilities) ||
 		r.Identifier == "lobe-local-system" && !ValidLocalArguments(r.ToolName, r.Arguments, s.Capabilities) {
 		return response{Error: "unsupported_capability"}
 	}

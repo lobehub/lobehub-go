@@ -22,6 +22,7 @@ type deviceBinding struct {
 }
 
 const workspaceDeviceFeature = "workspace-device.v1"
+const deviceSkillFeature = "skill.device.v1"
 const deviceDirectoryFeature = "device-directory.v1"
 
 // The host authorizes a named workspace machine. Its enrollment subject
@@ -85,6 +86,17 @@ func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Re
 // successful claim supplies the private, directory-bound wire arguments.
 // Never copy them to proposals, traces, view updates or the journal.
 func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimResponse, directoryAware bool, capabilities json.RawMessage) (json.RawMessage, bool) {
+	if def.Namespace == "builtin-skills" && def.ApiName == "execScript" && !isDeviceMCP(def) {
+		if !directoryAware || def.Executor != "device" || !def.ApprovalRequired || def.DeviceOwnerId != "" || def.DeviceGrantRevision != "" ||
+			!slices.Equal(def.Scopes, []string{"builtin", "builtin", deviceSkillFeature}) {
+			return nil, false
+		}
+		args := json.RawMessage(grant.GetDeviceArgumentsJson())
+		if !device.ValidSkillArguments("runCommand", args, capabilities) {
+			return nil, false
+		}
+		return args, true
+	}
 	if def.Namespace != "lobe-local-system" || isDeviceMCP(def) {
 		return json.RawMessage(call.ArgumentsJson), grant.DeviceArgumentsJson == nil
 	}
@@ -108,6 +120,10 @@ func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, 
 	client := t.deviceClient()
 	req.CapabilitiesHash, req.ToolName, req.Identifier = info.CapabilitiesHash, def.ApiName, def.Namespace
 	args, ok := boundDeviceArgs(def, p.Call, claim, directoryAware, info.Capabilities)
+	if def.Namespace == "builtin-skills" && def.ApiName == "execScript" && !isDeviceMCP(def) {
+		ok = ok && slices.Contains(t.input.GetPlan().GetFeatures(), deviceSkillFeature)
+		req.Identifier, req.ToolName = "lobe-device-skill", "runCommand"
+	}
 	if !ok {
 		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"The authorized device context is unavailable."}`)})
 	}

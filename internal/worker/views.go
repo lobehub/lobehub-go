@@ -22,7 +22,7 @@ import (
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, delegatedFeature, workspaceDeviceFeature, deviceDirectoryFeature, compiler.ToolAnchorFeature, compiler.ManualCompactionFeature}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, deviceSkillFeature, delegatedFeature, workspaceDeviceFeature, deviceDirectoryFeature, compiler.ToolAnchorFeature, compiler.ManualCompactionFeature}
 }
 
 func (s *Service) advertised(ctx context.Context) []string {
@@ -47,7 +47,7 @@ func (s *Service) Capabilities(ctx context.Context, r *connect.Request[v1.Capabi
 	result := &v1.CapabilitiesResponse{Gateway: route, Supported: s.advertised(ctx), Version: 1, Protocol: protocol}
 	if route.DeviceAuthority == "disabled" {
 		result.Supported = slices.DeleteFunc(result.Supported, func(f string) bool {
-			return f == "device.v1" || f == "hetero.v1" || f == deviceDirectoryFeature || f == workspaceDeviceFeature || f == deviceMCPFeature
+			return f == "device.v1" || f == "hetero.v1" || f == deviceDirectoryFeature || f == workspaceDeviceFeature || f == deviceMCPFeature || f == deviceSkillFeature
 		})
 	}
 	for _, flag := range r.Msg.Required {

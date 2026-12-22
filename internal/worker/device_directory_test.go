@@ -79,3 +79,31 @@ func TestWriteRequiresFrozenFileVersion(t *testing.T) {
 		t.Fatal("approved version did not reach endpoint")
 	}
 }
+
+func TestDeviceScriptUsesOnlyTheApprovedCommand(t *testing.T) {
+	def := &v1.ToolDefinition{Namespace: "builtin-skills", ApiName: "execScript", Executor: "device", ApprovalRequired: true, Scopes: []string{"builtin", "builtin", "skill.device.v1"}}
+	call := &v1.ToolCall{ArgumentsJson: `{"command":"pwd","description":"Show the directory"}`}
+	final := `{"command":"pwd","cwd":"/checked","__loopDirectory":{"root":"/checked","path":"/checked"},"__loopSkill":[]}`
+	approved := &v1.ClaimResponse{DeviceArgumentsJson: &final}
+	caps := []byte(`{"loopDirectoryV1":true,"loopSkillV1":true}`)
+	if args, ok := boundDeviceArgs(def, call, approved, true, caps); !ok || string(args) != final {
+		t.Fatal("missing approved skill command")
+	}
+	for _, capability := range []string{`{}`, `{"loopDirectoryV1":true}`, `{"loopSkillV1":true}`} {
+		if _, ok := boundDeviceArgs(def, call, approved, true, []byte(capability)); ok {
+			t.Fatal("device lost support")
+		}
+	}
+	if _, ok := boundDeviceArgs(def, call, &v1.ClaimResponse{}, true, caps); ok {
+		t.Fatal("a repeated claim became a dispatch")
+	}
+	for _, raw := range []string{`{"command":"x"}`, `{"command":"x","__loopSkill":null}`, `{"command":"x","__loopSkill":[],"__loopDirectory":{}}`} {
+		if _, ok := boundDeviceArgs(def, call, &v1.ClaimResponse{DeviceArgumentsJson: &raw}, true, caps); ok {
+			t.Fatal("malformed skill grant")
+		}
+	}
+	def.DeviceOwnerId = "other"
+	if _, ok := boundDeviceArgs(def, call, approved, true, caps); ok {
+		t.Fatal("a shared device received a private skill")
+	}
+}
