@@ -196,8 +196,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	var draft draftProgress
 	var seq, chunk uint64
 	var evidence *v1.RequestEvidence
-	timer := time.NewTimer(t.nextRenewal())
-	defer timer.Stop()
+	host := t.attend()
+	defer host.timer.Stop()
 	last := time.Time{}
 	sent := 0
 	connected := j.Scope != "visitor"
@@ -234,19 +234,13 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 		case update := <-t.updates():
 			t.toolProgress(ctx, update)
 		case <-t.signal:
-			if t.store.target(j) > j.Seen {
-				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
-					return evidence
-				}
-				if err := t.startApproved(parent); err != nil && !errors.Is(err, errInboxAhead) {
-					return evidence
-				}
-			}
-		case <-timer.C:
-			if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+			if t.store.target(j) > j.Seen && !host.refresh(ctx, parent) {
 				return evidence
 			}
-			timer.Reset(t.nextRenewal())
+		case <-host.timer.C:
+			if !host.refresh(ctx, parent) {
+				return evidence
+			}
 		case frame, ok := <-frames:
 			if !ok {
 				if miss {
@@ -274,10 +268,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
-			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && t.store != nil && t.store.db != nil && j.token != "" {
-				if _, err := t.store.execute(ctx, j.Turn, "first", j.token, j.Epoch, j.Attempt, j.AttemptDigest); err != nil {
-					return evidence
-				}
+			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && !host.mark(ctx) {
+				return evidence
 			}
 			if proto.Size(f)-len(f.Evidence.GetRequestJson()) <= maxOutputBytes {
 				if f.MetadataJson != "" && json.Valid([]byte(f.MetadataJson)) {

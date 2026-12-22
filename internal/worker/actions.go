@@ -301,7 +301,12 @@ func (t *turn) startApproved(ctx context.Context) error {
 	if err != nil || len(batch) == 0 {
 		return nil
 	}
-	return t.launch(ctx, batch)
+	err = t.launch(ctx, batch)
+	if err != nil && t.early != nil && t.early.remaining == 0 {
+		// Nothing left this process, so the same batch can be tried again.
+		t.stopTools()
+	}
+	return err
 }
 
 func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {

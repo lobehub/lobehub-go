@@ -26,6 +26,7 @@ type Config struct {
 	Concurrency                      int
 	QueueLimit                       int
 	TurnTimeout                      time.Duration
+	renewal                          time.Duration // tests shorten the host authorization interval
 }
 
 type Service struct {

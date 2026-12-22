@@ -31,6 +31,7 @@ type planHost struct {
 	progress                      []*v1.SaveProgressRequest
 	adoptions                     []*v1.AdoptFollowUpsRequest
 	adopt                         func(*v1.AdoptFollowUpsRequest) (*v1.AdoptFollowUpsResponse, error)
+	syncHook                      func() (*v1.SyncResponse, error)
 	failReceipt                   bool
 	failProgress                  bool
 	rawCommits                    []*v1.CommitRequest
@@ -204,6 +205,14 @@ func (h *planHost) Sync(_ context.Context, r *connect.Request[v1.SyncRequest]) (
 	defer h.mu.Unlock()
 	if r.Msg.WorkerId == "" || r.Msg.HistoryRev != 3 || r.Msg.Epoch == 0 {
 		h.t.Error("bad sync identity")
+	}
+	if h.syncHook != nil {
+		if res, err := h.syncHook(); res != nil || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			return connect.NewResponse(res), nil
+		}
 	}
 	res := &v1.SyncResponse{HistoryRev: 3, AcceptedSeq: uint64(len(h.commands) + 1), Commands: h.commands[min(len(h.commands), int(r.Msg.LastApplied)-1):]}
 	if !proto.Equal(r.Msg.Versions, h.plan.Versions) {

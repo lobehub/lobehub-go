@@ -94,7 +94,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		j.TraceIncomplete = true
 		t.restoreDraft(t.state, j.priorEpoch, j.RecordRevision, j.Attempt)
 	}
-	t.renewBy = time.Now().Add(renewInterval)
+	t.renewBy = time.Now().Add(s.renewEvery())
 	if input.Plan.GetDelegatedCall() != nil {
 		return invalid("unsupported delegation")
 	}
@@ -338,6 +338,13 @@ func (t *turn) checkpoint(next phase) error {
 // Redis leases are renewed independently by keepLease. This interval
 // limits the cost of refreshing host authorization for a long-lived call.
 const renewInterval = 90 * time.Second
+
+func (s *Service) renewEvery() time.Duration {
+	if s.cfg.renewal > 0 {
+		return s.cfg.renewal
+	}
+	return renewInterval
+}
 
 func (t *turn) nextRenewal() time.Duration { return time.Until(t.renewBy) }
 
