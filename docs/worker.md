@@ -94,6 +94,12 @@ AES-GCM encrypted output. The service token derives the encryption key.
 Do not rotate it during an active handoff. The host checks the uploaded
 digest and registers a one-hour expiry. A later snapshot replaces the
 former one. Failed uploads and a full queue never block dispatch.
+The host stores these objects under the private prefix `agent-recovery/v1/`.
+It revokes a superseded read before deleting the object and retries cleanup
+of interrupted writes. Configure a one-day expiry on this prefix as a
+backstop, including noncurrent versions and unfinished uploads. Trace
+recordings have their own independent retention policy.
+
 Monitor `loop_worker_snapshot_saved_total`, `loop_worker_snapshot_dropped_total`,
 `loop_worker_snapshot_recovered_total` and `loop_worker_snapshot_miss_total`.
 The counters describe recovery only. The foreground UI reads live views.

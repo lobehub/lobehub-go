@@ -56,6 +56,16 @@ The device socket uses `/ws?engine=go-v1&deviceId=…` with either `userId` or `
 
 A synchronous tool reply normally returns to the waiting Worker. If cancellation, timeout or disconnection takes that Worker away, the journal owner forwards an actual late reply to the same authenticated receipt endpoint. The journal keeps a retry index until final acknowledgement, definitive rejection or registration expiry. A restart retries outstanding receipts, and a running replica sweeps them every 15 seconds. In hybrid mode the original Device DO owns the index and uses its alarm to retry after 30 seconds. Neither path resends a tool call. A progress marker, cancellation or timeout alone leaves the outcome unconfirmed. The host deduplicates under the original dispatch ID and retains late evidence for a stopped turn without waking it again.
 
+### Personal device skills
+
+The worker advertises `skill.device.v1`. Only a personal device advertising both
+`loopSkillV1` and `loopDirectoryV1` may receive an approved script. The host
+binds the command to the selected device and working directory. It signs the
+required archives for 120 seconds on the first claim. Do not log the task
+arguments. The gateway journals a digest and dispatch identity. On an unknown
+outcome, recover the original receipt and never issue a fresh command.
+A shared terminal grant alone cannot authorize a private skill.
+
 ### File approvals
 
 For `writeFile`, `editFile` and `moveFiles` the application obtains a fresh device fingerprint before showing an approval. Only authenticated `engine=go-v1` sockets declaring both `loopDirectoryV1: true` and `loopFileVersionV1: true` support these mutations. The host sends a signed POST to `/loop/v1/file-version` using audience `urn:lobehub:loop:file-version`. The one-time ticket binds the exact body, device, actor and grant with a 30-second maximum lifetime. It cannot be used on the terminal endpoint.
