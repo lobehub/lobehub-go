@@ -19,7 +19,7 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
-// Only the bounded private delta and immutable run parts are portable.
+// Only the bounded private delta and immutable iteration records are portable.
 // There is no plan, static history, authority token or diagnostic data here.
 const (
 	snapshotBytes    = 6 << 20
@@ -43,7 +43,7 @@ func (t *turn) recoveryRef() *v1.RecoveryObjectRef {
 }
 
 // The common path performs no object IO. At most two bounded copies can
-// be outstanding per worker. Snapshot at the first completed run, then
+// be outstanding per worker. Snapshot at the first completed iteration, then
 // geometrically or after five minutes of progress on a long turn.
 func (t *turn) offerSnapshot(h checkpointHead, signed []byte) {
 	if h.Runs < 1 || (t.snapshotRun > 0 && h.Runs < t.snapshotRun*2 && time.Since(t.snapshotAt) < 5*time.Minute) {

@@ -53,7 +53,7 @@ elseif previous + 1 ~= revision or redis.call('HLEN', KEYS[2]) ~= tonumber(ARGV[
 end
 redis.call('SET', KEYS[1], candidate, 'EX', ttl)
 -- All reads see either the previous revision or the complete new one.
--- Only the delta and changed run(s) cross the network on normal writes.
+-- Only the delta and changed iteration records cross the network on normal writes.
 local businessEnd = tonumber(ARGV[7])
 for i = 11, businessEnd, 2 do redis.call('HSET', KEYS[2], ARGV[i], ARGV[i+1]) end
 redis.call('HSET', KEYS[2], 'revision', ARGV[5], 'head', ARGV[6])

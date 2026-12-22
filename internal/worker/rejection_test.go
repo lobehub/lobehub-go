@@ -92,7 +92,7 @@ func TestRetryRequiresBoundFinalRejection(t *testing.T) {
 			defer h.mu.Unlock()
 			result := h.submitted[0].GetResult()
 			if len(result.Runs) != 1 || h.grants != 0 || h.invoked != 0 {
-				t.Fatal("unexpected action or run")
+				t.Fatal("unexpected action or iteration")
 			}
 			if mode == "valid" {
 				if len(h.input) != 2 || result.FinishReason != "stop" || len(h.input[1].Plan.Tools) > 0 {

@@ -617,7 +617,7 @@ func (t *turn) boundary(ctx context.Context) error {
 		return err
 	}
 	// A locally resumed boundary skipped the mirror until the host had
-	// resolved the previous Park/Commit. Prime its run-chain before
+	// resolved the previous Park/Commit. Restore its iteration hashes before
 	// appending commands that beat the seal.
 	if j.SharedID != "" && len(t.roots) != len(t.state.Runs) {
 		if err = t.repairMirror(); err != nil {

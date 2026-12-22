@@ -40,7 +40,7 @@ func TestEvidenceSuffixes(t *testing.T) {
 		}
 		e.RequestJson = `{"temperature":0,"model":"model","messages":[` + suffix + `]}`
 		tr.prefix, tr.prefixDigest = msgs, digest
-		run := &v1.RunRecord{RunNo: uint32(i), AttemptId: digest, Response: &v1.ModelMessage{Role: "assistant", Content: fmt.Sprint("value-", i+1)}}
+		run := &v1.RunRecord{IterationNo: uint32(i), AttemptId: digest, Response: &v1.ModelMessage{Role: "assistant", Content: fmt.Sprint("value-", i+1)}}
 		tr.traceModel(req, run, e)
 		if tr.j.TraceIncomplete || len(tr.j.traceRecords) != 1 {
 			t.Fatal("lost capture", i)
@@ -89,11 +89,11 @@ func TestRestoreEvidenceCursorAfterTool(t *testing.T) {
 	tr := localJournal(t)
 	tr.input.Plan.TracePolicy = "full"
 	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "first", Messages: tr.input.Messages}
-	run := &v1.RunRecord{RunNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant", Content: "next"}}
+	run := &v1.RunRecord{IterationNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant", Content: "next"}}
 	cursor := &v1.ProjectionCursor{RequestDigest: "first", Count: 1, ProjectionDigest: strings.Repeat("a", 64)}
 	tr.traceModel(req, run, &v1.RequestEvidence{Digest: "first", RequestJson: `{"messages":[{"role":"user","content":"one"}]}`, ProjectionCursor: cursor})
 	tr.state.Runs = append(tr.state.Runs, run)
-	tr.traceTool(&v1.Action{Proposal: &v1.Proposal{Call: &v1.ToolCall{Name: "tool"}, ActionId: "action", RunNo: 1}}, &v1.ModelMessage{Role: "tool", Content: "result"})
+	tr.traceTool(&v1.Action{Proposal: &v1.Proposal{Call: &v1.ToolCall{Name: "tool"}, ActionId: "action", IterationNo: 1}}, &v1.ModelMessage{Role: "tool", Content: "result"})
 	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRestoreEvidenceCursorAfterTool(t *testing.T) {
 		t.Fatal("handoff must send the full business input and separate cursor")
 	}
 	e := &v1.RequestEvidence{Digest: "second", RequestJson: `{"messages":[{"role":"assistant","content":"next"}]}`, RetainedMessages: 1, MessageBaseDigest: "first"}
-	cold.traceModel(next, &v1.RunRecord{RunNo: 2, Response: &v1.ModelMessage{}}, e)
+	cold.traceModel(next, &v1.RunRecord{IterationNo: 2, Response: &v1.ModelMessage{}}, e)
 	if cold.j.TraceIncomplete || cold.state.EvidenceBase != nil || cold.traceList != "list-3" ||
 		len(cold.j.traceRecords) != 1 || !bytes.Contains(cold.j.traceRecords[0].data, []byte(`"base":"list-1"`)) {
 		t.Fatal("wrong base across intervening tool or unconfirmed cursor reused")
@@ -145,7 +145,7 @@ func TestNeverAttachAStaleEvidenceBase(t *testing.T) {
 	} {
 		tr.traceDigest, tr.traceCount, tr.traceList = "base", 1, "list-0"
 		tr.j.TraceIncomplete = false
-		tr.traceModel(req, &v1.RunRecord{RunNo: 1, Response: &v1.ModelMessage{}}, e)
+		tr.traceModel(req, &v1.RunRecord{IterationNo: 1, Response: &v1.ModelMessage{}}, e)
 		if !tr.j.TraceIncomplete || tr.traceDigest != "" || tr.traceList != "" {
 			t.Error("stale evidence accepted")
 		}
@@ -163,7 +163,7 @@ func TestEvidenceToolBaselineHasOnlyModelFields(t *testing.T) {
 	tr.input.Plan.Tools = []*v1.ToolDefinition{def}
 	before := proto.CloneOf(tr.input.Plan)
 	req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: "first", Messages: tr.input.Messages}
-	tr.traceModel(req, &v1.RunRecord{RunNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant"}}, nil)
+	tr.traceModel(req, &v1.RunRecord{IterationNo: 1, AttemptId: "first", Response: &v1.ModelMessage{Role: "assistant"}}, nil)
 	if tr.j.TraceIncomplete || len(tr.j.traceRecords) != 1 || !proto.Equal(before, tr.input.Plan) {
 		t.Fatal("tool projection changed the plan or lost a valid step")
 	}

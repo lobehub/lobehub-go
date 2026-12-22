@@ -143,7 +143,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 		}
 		messages := tr.history()
 		id := fmt.Sprintf("request-%d", i)
-		req := &v1.StreamModelRequest{Plan: tr.input.Plan, PlanDigest: id, Messages: messages}
+		req := &v1.StreamModelRequest{IterationNo: uint32(i), Plan: tr.input.Plan, PlanDigest: id, Messages: messages}
 		if meter != nil {
 			tr.j.Attempt = id
 			before := time.Now()
@@ -166,7 +166,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 		}
 		out.Projection = append(out.Projection, projection)
 		tr.prefix, tr.prefixDigest = messages, id
-		run := &v1.RunRecord{RunNo: uint32(i), AttemptId: id, RequestKey: id, Provider: "p", Model: "m", Digest: id, Response: &v1.ModelMessage{Id: id, Role: "assistant", Content: fmt.Sprintf("%08d%s", i, padding)}, FinishReason: "stop", StartedAtMs: int64(i) * 100, FinishedAtMs: int64(i)*100 + 5}
+		run := &v1.RunRecord{IterationNo: req.IterationNo, AttemptId: id, RequestKey: id, Provider: "p", Model: "m", Digest: id, Response: &v1.ModelMessage{Id: id, Role: "assistant", Content: fmt.Sprintf("%08d%s", i, padding)}, FinishReason: "stop", StartedAtMs: int64(i) * 100, FinishedAtMs: int64(i)*100 + 5}
 		start := time.Now()
 		tr.traceModel(req, run, e)
 		out.Capture = append(out.Capture, time.Since(start).Nanoseconds())
@@ -212,7 +212,7 @@ func TestTraceWorkerProcess(t *testing.T) {
 			}
 			for _, s := range b.Steps {
 				out.Steps++
-				if s.Seq != uint64(in.Start+out.Steps) || !bytes.Equal(sum(s.Payload), s.Digest) {
+				if s.Seq != uint64(in.Start+out.Steps) || s.IterationNo != uint32(in.Start+out.Steps) || !bytes.Equal(sum(s.Payload), s.Digest) {
 					t.Fatal("wrong payload or sequence")
 				}
 				if s.Seq > 1 && !bytes.Contains(s.Payload, []byte(fmt.Sprintf(`"base":"list-%d"`, s.Seq-1))) {

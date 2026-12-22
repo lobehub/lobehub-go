@@ -48,14 +48,14 @@ func fenceArgs(j *job, lease int64, mode string) []any {
 	return []any{ownerID(j), lease, int64(checkpointTTL / time.Second), mode}
 }
 
-// Each signed root commits to every completed run in order. A later append
-// may finish binding the most recent run's actions. Keep prefix digests so
-// that changing that tail does not hash the entire history again.
+// Each signed root commits to every completed iteration in order. Retain
+// prefix digests so binding the latest iteration's actions in a later
+// append does not require hashing the entire history again.
 type runRoots [][]byte
 
 // An optimization for the first mirror of a freshly verified takeover.
-// Only the exact prior run prefix is eligible. New records and mutable
-// cursors always come from the local transaction.
+// Only an unchanged prefix of iteration records is eligible. New records
+// and mutable cursors always come from the local transaction.
 type inheritedRuns struct {
 	hash, signedHead string
 	count, actions   int
@@ -118,7 +118,7 @@ func (t *turn) replicate(w *changes, repair bool) error {
 		Revision: w.head.Revision, Seen: w.head.Seen, Trace: w.head.Trace, Runs: w.head.Runs, Actions: w.head.Actions, Devices: w.head.Devices,
 	}
 	// Existing hashes contain a revision, a signed head, a cursor and one
-	// field per run and redacted action. Check the prior count before appending.
+	// field per iteration and redacted action. Check the count before appending.
 	expected := 0
 	if head.Revision > 1 {
 		expected = len(t.roots) + len(t.actionParts) + 3
@@ -299,7 +299,7 @@ func (t *turn) decodePrevious(blob map[string]string) (*checkpointHead, *v1.Reco
 	for i := 0; i < h.Runs; i++ {
 		item := new(v1.RunRecord)
 		run, e := decodeSharedPart(blob, 'r', i, item)
-		if e != nil || item.RunNo != uint32(i+1) || roots.add(run.key, run.value) != nil {
+		if e != nil || item.IterationNo != uint32(i+1) || roots.add(run.key, run.value) != nil {
 			return nil, nil, errCorrupt
 		}
 		d.Runs = append(d.Runs, item)

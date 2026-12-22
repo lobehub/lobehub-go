@@ -72,7 +72,7 @@ func addLocalRun(tr *turn, size int) {
 	i := len(tr.state.Runs) + 1
 	id := fmt.Sprintf("model-%d", i)
 	tr.state.DispatchSeq++
-	tr.state.Runs = append(tr.state.Runs, &v1.RunRecord{RunNo: uint32(i), Inputs: tr.state.Pending, AttemptId: id, Response: &v1.ModelMessage{Id: id, Role: "assistant", Content: strings.Repeat("x", size)}})
+	tr.state.Runs = append(tr.state.Runs, &v1.RunRecord{IterationNo: uint32(i), Inputs: tr.state.Pending, AttemptId: id, Response: &v1.ModelMessage{Id: id, Role: "assistant", Content: strings.Repeat("x", size)}})
 	tr.state.Pending = nil
 	tr.j.TraceSeq++
 	tr.j.ViewSeq += 3
@@ -97,7 +97,7 @@ func TestSegmentsPersistWithFenceAndCleanOnCommit(t *testing.T) {
 		t.Fatal("stale owner deleted checkpoint", err)
 	}
 	tr.state.Runs[0].ActionIds = []string{"a1"}
-	a := &v1.Action{Proposal: &v1.Proposal{ActionId: "a1", Call: &v1.ToolCall{Name: "lookup", Id: "call"}}, Status: "pending", Version: 1}
+	a := &v1.Action{Proposal: &v1.Proposal{ActionId: "a1", IterationNo: 1, Call: &v1.ToolCall{Name: "lookup", Id: "call"}}, Status: "pending", Version: 1}
 	tr.action(a)
 	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestSegmentsPersistWithFenceAndCleanOnCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr = reopenLocal(t, tr)
-	if tr.input.Plan.Route.Model != "new" || tr.state.Runs[1].Inputs[0].Content != "steer" {
+	if tr.input.Plan.Route.Model != "new" || tr.state.Runs[1].IterationNo != 2 || tr.state.Runs[1].Inputs[0].Content != "steer" {
 		t.Fatal("missed plan revision or pending input")
 	}
 	tr.j.Phase = notifying
@@ -224,5 +224,5 @@ func TestLongRunJournal(t *testing.T) {
 	}
 	slices.Sort(latencies)
 	size, _ := wire.Marshal(tr.state)
-	t.Logf("runs=816 reopens=13 payload=4096B writes=%dB final_recovery=%dB checkpoint p50=%s p95=%s p99=%s", staged, len(size), latencies[len(latencies)/2], latencies[len(latencies)*95/100], latencies[len(latencies)*99/100])
+	t.Logf("iterations=816 reopens=13 payload=4096B writes=%dB final_recovery=%dB checkpoint p50=%s p95=%s p99=%s", staged, len(size), latencies[len(latencies)/2], latencies[len(latencies)*95/100], latencies[len(latencies)*99/100])
 }

@@ -47,7 +47,7 @@ var errShort = errors.New("short ack")
 func traceSteps(t testing.TB, tr *turn, start, n int) {
 	t.Helper()
 	for i := start; i < start+n; i++ {
-		tr.capture(&v1.TraceStep{Type: "call_tool", RunNo: uint32(i), AttemptId: fmt.Sprint("attempt-", i)}, map[string]any{"result": i}, map[string]any{})
+		tr.capture(&v1.TraceStep{Type: "call_tool", IterationNo: uint32(i), AttemptId: fmt.Sprint("attempt-", i)}, map[string]any{"result": i}, map[string]any{})
 	}
 	if err := tr.checkpoint(running); err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestArchiveCapAllowsCommitAndReportsLostCapture(t *testing.T) {
 func TestDeliveryUpgradesPendingV1WithoutHistoryScan(t *testing.T) {
 	tr := localJournal(t)
 	for i := 1; i <= 4; i++ {
-		tr.capture(&v1.TraceStep{RunNo: 1, Type: "call_llm"}, map[string]any{"iteration": i}, map[string]any{})
+		tr.capture(&v1.TraceStep{IterationNo: 1, Type: "call_llm"}, map[string]any{"iteration": i}, map[string]any{})
 	}
 	if err := tr.store.db.Update(func(tx *bolt.Tx) error {
 		old := tx.Bucket(traceDue)

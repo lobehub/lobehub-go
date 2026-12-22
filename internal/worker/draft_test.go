@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/proto"
+
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
@@ -18,7 +20,7 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.input.LeaseTransfer.LastAttemptId = old.j.Attempt
-	run := &v1.RunRecord{Model: "m", Provider: "p", AttemptId: old.j.Attempt, RunNo: 1, StartedAtMs: time.Now().UnixMilli(),
+	run := &v1.RunRecord{Model: "m", Provider: "p", AttemptId: old.j.Attempt, IterationNo: 1, StartedAtMs: time.Now().UnixMilli(),
 		Response: &v1.ModelMessage{Role: "assistant", Reasoning: "never forwarded", Signature: "private", ToolCalls: []*v1.ToolCall{{Name: "write", ArgumentsJson: "{"}}}}
 	var p draftProgress
 	content := strings.Repeat("单", draftBytes)
@@ -47,6 +49,11 @@ func TestSharedDraftRetainsVisiblePrefixOnly(t *testing.T) {
 	if !next.j.TraceIncomplete || next.j.TraceSeq != 1 || next.j.TransferTrace != 0 || len(next.j.traceRecords) != 1 {
 		t.Fatal("invalid evidence cursor")
 	}
+	var batch v1.TraceBatch
+	if err := proto.Unmarshal(next.j.traceRecords[0].data[1:], &batch); err != nil || len(batch.Steps) != 1 {
+		t.Fatalf("invalid draft trace batch: %v", err)
+	}
+	assertTraceIteration(t, batch.Steps[0], run.IterationNo, run.AttemptId)
 	if err := next.checkpoint(running); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +78,7 @@ func TestSharedDraftRejectsStaleRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p draftProgress
-	p.stage(tr, &v1.RunRecord{RunNo: 1, AttemptId: "prior", Response: &v1.ModelMessage{}}, "old output")
+	p.stage(tr, &v1.RunRecord{IterationNo: 1, AttemptId: "prior", Response: &v1.ModelMessage{}}, "old output")
 	if err := tr.shared.saveDraft(context.Background(), <-tr.shared.drafts); err != nil {
 		t.Fatal(err)
 	}

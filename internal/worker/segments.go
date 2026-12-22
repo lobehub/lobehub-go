@@ -13,7 +13,7 @@ import (
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
-// One bbolt transaction advances the dispatch fence, new run records,
+// One bbolt transaction advances the dispatch fence, new iteration records,
 // changed action versions, input cursor and diagnostic outbox. Only an
 // explicit handoff serializes a full portable recovery checkpoint.
 var (
@@ -216,7 +216,7 @@ func (t *turn) reload() error {
 		in.Recovery = r
 		for i := 0; i < head.Runs; i++ {
 			item := new(v1.RunRecord)
-			if readPart(b, 'r', i, item) != nil || item.RunNo != uint32(i+1) {
+			if readPart(b, 'r', i, item) != nil || item.IterationNo != uint32(i+1) {
 				return errCorrupt
 			}
 			t.state.Runs = append(t.state.Runs, item)

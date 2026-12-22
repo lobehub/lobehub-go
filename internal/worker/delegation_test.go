@@ -272,6 +272,10 @@ func TestDelegatedCLIExecution(t *testing.T) {
 			if h.registrations != registrations || h.grants != 1 || h.invoked != 0 || len(h.input) != 0 || len(h.traces) != 1 || h.traces[0].Type != "call_tool" {
 				t.Fatal("duplicated dispatch or synthetic model call")
 			}
+			if h.action.GetProposal().GetIterationNo() != 1 {
+				t.Fatal("delegation did not start in the first iteration")
+			}
+			assertTraceIteration(t, h.traces[0], 1, h.action.Proposal.AttemptId)
 			if bytes.Contains(h.traces[0].Payload, []byte("private-")) {
 				t.Fatal("private values leaked to trace")
 			}

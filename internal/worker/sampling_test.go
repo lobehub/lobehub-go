@@ -63,7 +63,7 @@ func TestSamplingDowngradeThroughPhysicalAttempts(t *testing.T) {
 				if err := json.Unmarshal([]byte(b.Plan.Route.OptionsJson), &retained); err != nil || len(retained) != 3 || retained["top_p"] != 0.75 || retained["max_tokens"] != float64(64) || retained["deploymentName"] != "chosen" {
 					t.Fatal("changed additional options")
 				}
-				if len(b.Plan.Tools) != 1 || !proto.Equal(a.Plan.Tools[0], b.Plan.Tools[0]) || !proto.Equal(a.Plan.Versions, b.Plan.Versions) || a.AttemptId == b.AttemptId || a.RunNo != b.RunNo {
+				if len(b.Plan.Tools) != 1 || !proto.Equal(a.Plan.Tools[0], b.Plan.Tools[0]) || !proto.Equal(a.Plan.Versions, b.Plan.Versions) || a.AttemptId == b.AttemptId || a.IterationNo != b.IterationNo {
 					t.Fatal("lost tools, authorization, or attempt identity")
 				}
 				if !strings.Contains(string(h.traces[1].Payload), `"source":"temperature"`) {

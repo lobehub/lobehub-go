@@ -12,10 +12,10 @@ import (
 func TestSignalSourcesSurroundRealStepEvents(t *testing.T) {
 	j := &job{Turn: "op_a", Operation: "op_a", Topic: "tpc_a", Epoch: 1}
 	owner := &turn{Service: &Service{}, j: j, input: &v1.AcquireResponse{Plan: &v1.Plan{TracePolicy: "full", Features: []string{"trace.v1", "agent_signal.v1"}}}}
-	model := &v1.TraceStep{Type: "call_llm", StartMs: 10, EndMs: 51, RunNo: 1}
+	model := &v1.TraceStep{Type: "call_llm", StartMs: 10, EndMs: 51, IterationNo: 1}
 	event := map[string]any{"type": "stream_end", "finishReason": "tool_calls"}
 	owner.capture(model, map[string]any{"events": []any{event}}, map[string]any{})
-	tool := &v1.TraceStep{Type: "call_tool", StartMs: 56, EndMs: 65, RunNo: 1, ActionId: "tool_a"}
+	tool := &v1.TraceStep{Type: "call_tool", StartMs: 56, EndMs: 65, IterationNo: 1, ActionId: "tool_a"}
 	owner.capture(tool, map[string]any{}, map[string]any{})
 	source := func(name, id string, at float64) any {
 		return map[string]any{"type": "agent_signal.source", "timestamp": at, "data": map[string]any{
@@ -56,7 +56,7 @@ func TestSignalSourcesRequireOptInAndNonVisitor(t *testing.T) {
 		{"", "off", []string{"agent_signal.v1"}},
 	} {
 		owner := &turn{Service: &Service{}, j: &job{Scope: tc.scope, Operation: "op_a", Topic: "topic"}, input: &v1.AcquireResponse{Plan: &v1.Plan{TracePolicy: tc.policy, Features: tc.flags}}}
-		step := &v1.TraceStep{Type: "call_tool", RunNo: 1}
+		step := &v1.TraceStep{Type: "call_tool", IterationNo: 1}
 		owner.capture(step, map[string]any{}, map[string]any{})
 		var decoded struct{ Events []any }
 		if err := json.Unmarshal(step.Payload, &decoded); err != nil || len(decoded.Events) != 0 {

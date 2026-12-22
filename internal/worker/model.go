@@ -93,16 +93,16 @@ func modelAttemptID(claimID string, seq uint64) string {
 	return fmt.Sprintf("attempt-%s-%d", claimID, seq)
 }
 
-// A logical run can have several physical attempts only when the adapter
+// An iteration can have several model attempts only when the adapter
 // positively rules out an accepted invocation. Every dispatch is fenced
 // before I/O and appears separately in the diagnostic log and cost ledger.
 func (t *turn) model(ctx context.Context) error {
 	j, d := t.j, t.state
-	// Retry ceilings apply across the whole run. Fallbacks and provider
+	// Retry ceilings apply across the entire iteration. Fallbacks and provider
 	// limits are valid only on the plan that rejected the request.
 	var policy loop.Policy
 	var retry compiler.Input
-	no := uint32(len(d.Runs) + 1)
+	iterationNo := uint32(len(d.Runs) + 1)
 	t.actionChange = false
 	for {
 		authorized := t.input.Plan
@@ -127,9 +127,9 @@ func (t *turn) model(ctx context.Context) error {
 		route := out.Plan.Route
 		d.DispatchSeq++
 		j.Attempt = modelAttemptID(j.ClaimID, d.DispatchSeq)
-		key := fmt.Sprintf("%s/%d/%d", j.Turn, no, d.DispatchSeq)
-		req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: out.System, Messages: out.Messages, RunNo: no, Plan: out.Plan, RequestKey: key, PlanDigest: fingerprint([]byte(out.Digest + "/" + key))}
-		run := &v1.RunRecord{RunNo: no, Provider: route.Provider, Model: route.Model, AttemptId: j.Attempt, RequestKey: key, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
+		key := fmt.Sprintf("%s/%d/%d", j.Turn, iterationNo, d.DispatchSeq)
+		req := &v1.StreamModelRequest{TurnId: j.Turn, Epoch: j.Epoch, AttemptId: j.Attempt, Provider: route.Provider, Model: route.Model, SystemRole: out.System, Messages: out.Messages, IterationNo: iterationNo, Plan: out.Plan, RequestKey: key, PlanDigest: fingerprint([]byte(out.Digest + "/" + key))}
+		run := &v1.RunRecord{IterationNo: iterationNo, Provider: route.Provider, Model: route.Model, AttemptId: j.Attempt, RequestKey: key, Digest: req.PlanDigest, Inputs: d.Pending, Response: &v1.ModelMessage{Role: "assistant", Id: j.Attempt, Provider: route.Provider, RouteRef: route.RouteRef}}
 		if err = t.checkpoint(dispatched); err != nil {
 			return err
 		}
@@ -360,7 +360,7 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 	// Copy scalars via a shallow message with no shared protobuf state.
 	out.TurnId, out.Epoch, out.AttemptId = req.TurnId, req.Epoch, req.AttemptId
 	out.Provider, out.Model, out.SystemRole = req.Provider, req.Model, req.SystemRole
-	out.RunNo, out.RequestKey, out.PlanDigest = req.RunNo, req.RequestKey, req.PlanDigest
+	out.IterationNo, out.RequestKey, out.PlanDigest = req.IterationNo, req.RequestKey, req.PlanDigest
 	out.Messages, out.Plan = req.Messages[n:], req.Plan
 	out.BaseDigest, out.RetainPrefix = t.prefixDigest, uint32(n)
 	out.EvidenceBase = req.EvidenceBase
@@ -615,7 +615,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 					return evidence
 				}
 				// A contradictory trailer must not leave an executable tool
-				// in the run, even if a transport error races the final frame.
+				// in the response, even if a transport error races the final frame.
 				if len(f.ToolCalls) > 0 {
 					pendingTool = f
 					run.ErrorClass, run.FinishReason = "unconfirmed_tool_call", "error"

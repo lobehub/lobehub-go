@@ -100,7 +100,7 @@ func (t *turn) register(ctx context.Context, run *v1.RunRecord) error {
 		if def.ApprovalRequired {
 			pending[keys[i]] = ids[i]
 		}
-		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DeviceOwnerId: def.DeviceOwnerId, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, RunNo: run.RunNo, AttemptId: run.AttemptId})
+		batch.Proposals = append(batch.Proposals, &v1.Proposal{ActionId: ids[i], OriginTurn: j.Turn, OwnerTurn: j.Turn, Call: call, ArgsDigest: sum([]byte(call.ArgumentsJson)), Target: def.Target, DeviceOwnerId: def.DeviceOwnerId, DispatchId: "dispatch_" + key, DefinitionVersion: def.Version, DeadlineMs: deadline, IterationNo: run.IterationNo, AttemptId: run.AttemptId})
 	}
 	if len(batch.Proposals) > 0 {
 		response, err := t.actions.Register(ctx, request(batch, t.cfg.ServiceToken))
@@ -132,7 +132,7 @@ func (t *turn) actionsStep(ctx context.Context) error {
 		run = d.Runs[n-1]
 		if len(run.Response.GetToolCalls()) > 0 && len(run.ActionIds) == 0 {
 			// Do not offer a new approval or reserve an action after reaching
-			// the run cap. No dispatch would be legal at this point.
+			// the iteration limit. No dispatch would be legal at this point.
 			if reason := loop.Limit(t.input.Plan.Budget, d, time.Now().UnixMilli()); reason != "" {
 				d.NextIntent = reason
 				return nil
@@ -463,7 +463,7 @@ func (t *turn) invokeBatch(ctx context.Context, batch []*v1.Action) error {
 		return err
 	}
 	// A Host adapter may commit before sending its final frame. Only the
-	// authoritative sync can confirm that exact receipt for the next run.
+	// authoritative sync can confirm that exact receipt for the next iteration.
 	if t.state.NextIntent != "stopped" {
 		for _, r := range acknowledged {
 			i, ok := t.actionIndex[r.ActionId]

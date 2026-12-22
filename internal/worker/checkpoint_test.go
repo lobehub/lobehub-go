@@ -96,7 +96,8 @@ func TestSharedCheckpointIndependentOwners(t *testing.T) {
 	next.input.Plan.Route.Model = "new-authorized-model"
 	importTurn(t, next)
 	if next.j.MissingCheckpoint || next.j.TransferEpoch != 1 || next.j.TransferTrace != 2 || next.j.Seen != 2 || next.state.NextIntent != "model" ||
-		len(next.state.Runs) != 2 || len(next.state.Runs[0].ActionIds) != 1 || next.input.Plan.Route.Model != "new-authorized-model" ||
+		len(next.state.Runs) != 2 || next.state.Runs[0].IterationNo != 1 || next.state.Runs[1].IterationNo != 2 ||
+		len(next.state.Runs[0].ActionIds) != 1 || next.input.Plan.Route.Model != "new-authorized-model" ||
 		len(next.state.Pending) != 1 || next.state.Pending[0].Content != "more" {
 		t.Fatal("invalid import")
 	}
@@ -115,7 +116,7 @@ func TestSharedCheckpointIndependentOwners(t *testing.T) {
 	}
 }
 func TestSharedCheckpointFailClosed(t *testing.T) {
-	for _, tc := range []string{"redis empty", "truncated run", "changed index", "forged head", "wrong user", "wrong epoch", "newer durable attempt", "unconfirmed model", "wrong claim", "stale history", "wrong deployment", "invalid receipt key", "two run versions"} {
+	for _, tc := range []string{"redis empty", "truncated iteration record", "changed index", "forged head", "wrong user", "wrong epoch", "newer durable attempt", "unconfirmed model", "wrong claim", "stale history", "wrong deployment", "invalid receipt key", "two versions of one iteration"} {
 		t.Run(tc, func(t *testing.T) {
 			old, next := sharedFixture(t)
 			old.j.Attempt = "model-1"
@@ -133,7 +134,7 @@ func TestSharedCheckpointFailClosed(t *testing.T) {
 			switch tc {
 			case "redis empty":
 				db.Del(ctx, k)
-			case "truncated run":
+			case "truncated iteration record":
 				db.HDel(ctx, k, string(partID('r', 0)))
 			case "changed index":
 				db.HSet(ctx, k, "revision", 15)
@@ -154,7 +155,7 @@ func TestSharedCheckpointFailClosed(t *testing.T) {
 				next.shared.signingKey = []byte(newID())
 			case "newer durable attempt":
 				next.input.LeaseTransfer.LastAttemptId = "model-2"
-			case "two run versions":
+			case "two versions of one iteration":
 				raw, err := db.HGet(ctx, k, string(partID('r', 0))).Bytes()
 				if err != nil {
 					t.Fatal(err)
@@ -251,7 +252,7 @@ func TestFencedTransportLossAfterCompletedRun(t *testing.T) {
 			}
 			if next.j.MissingCheckpoint || next.j.Attempt != "model-1" || next.state.NextIntent != "model" || len(next.state.Runs) != 1 ||
 				len(next.state.Pending) != 1 || next.state.Pending[0].Content != "continue" || next.state.DispatchSeq != 2 {
-				t.Fatal("unaccepted dispatch did not preserve the completed run and pending input")
+				t.Fatal("unaccepted dispatch did not preserve the completed iteration and pending input")
 			}
 			if err := next.checkpoint(running); err != nil {
 				t.Fatal(err)

@@ -714,7 +714,7 @@ type StreamModelRequest struct {
 	Messages     []*ModelMessage        `protobuf:"bytes,6,rep,name=messages,proto3" json:"messages,omitempty"`
 	SystemRole   string                 `protobuf:"bytes,7,opt,name=system_role,json=systemRole,proto3" json:"system_role,omitempty"`
 	Plan         *Plan                  `protobuf:"bytes,8,opt,name=plan,proto3" json:"plan,omitempty"`
-	RunNo        uint32                 `protobuf:"varint,9,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	IterationNo  uint32                 `protobuf:"varint,9,opt,name=iteration_no,json=iterationNo,proto3" json:"iteration_no,omitempty"`
 	RequestKey   string                 `protobuf:"bytes,10,opt,name=request_key,json=requestKey,proto3" json:"request_key,omitempty"`
 	BaseDigest   string                 `protobuf:"bytes,11,opt,name=base_digest,json=baseDigest,proto3" json:"base_digest,omitempty"`
 	RetainPrefix uint32                 `protobuf:"varint,12,opt,name=retain_prefix,json=retainPrefix,proto3" json:"retain_prefix,omitempty"`
@@ -816,9 +816,9 @@ func (x *StreamModelRequest) GetPlan() *Plan {
 	return nil
 }
 
-func (x *StreamModelRequest) GetRunNo() uint32 {
+func (x *StreamModelRequest) GetIterationNo() uint32 {
 	if x != nil {
-		return x.RunNo
+		return x.IterationNo
 	}
 	return 0
 }
@@ -1526,7 +1526,7 @@ func (x *ConflictDetail) GetHistoryRev() uint64 {
 
 type RunRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunNo         uint32                 `protobuf:"varint,1,opt,name=run_no,json=runNo,proto3" json:"run_no,omitempty"`
+	IterationNo   uint32                 `protobuf:"varint,1,opt,name=iteration_no,json=iterationNo,proto3" json:"iteration_no,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	Provider      string                 `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
@@ -1574,9 +1574,9 @@ func (*RunRecord) Descriptor() ([]byte, []int) {
 	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{13}
 }
 
-func (x *RunRecord) GetRunNo() uint32 {
+func (x *RunRecord) GetIterationNo() uint32 {
 	if x != nil {
-		return x.RunNo
+		return x.IterationNo
 	}
 	return 0
 }
@@ -1991,7 +1991,7 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x0elease_transfer\x18\x16 \x01(\v2\x1e.lobehub.loop.v1.LeaseTransferR\rleaseTransferB\x0f\n" +
 	"\r_workspace_idB\x11\n" +
 	"\x0f_viewer_user_idB\x13\n" +
-	"\x11_origin_action_id\"\xb6\x04\n" +
+	"\x11_origin_action_id\"\xc2\x04\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +
@@ -2002,8 +2002,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\bmessages\x18\x06 \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\bmessages\x12\x1f\n" +
 	"\vsystem_role\x18\a \x01(\tR\n" +
 	"systemRole\x12)\n" +
-	"\x04plan\x18\b \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x12\x15\n" +
-	"\x06run_no\x18\t \x01(\rR\x05runNo\x12\x1f\n" +
+	"\x04plan\x18\b \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x12!\n" +
+	"\fiteration_no\x18\t \x01(\rR\viterationNo\x12\x1f\n" +
 	"\vrequest_key\x18\n" +
 	" \x01(\tR\n" +
 	"requestKey\x12\x1f\n" +
@@ -2094,9 +2094,9 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12!\n" +
 	"\faccepted_seq\x18\x02 \x01(\x04R\vacceptedSeq\x12\x1f\n" +
 	"\vhistory_rev\x18\x03 \x01(\x04R\n" +
-	"historyRev\"\x80\x04\n" +
-	"\tRunRecord\x12\x15\n" +
-	"\x06run_no\x18\x01 \x01(\rR\x05runNo\x12\x1d\n" +
+	"historyRev\"\x8c\x04\n" +
+	"\tRunRecord\x12!\n" +
+	"\fiteration_no\x18\x01 \x01(\rR\viterationNo\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x1a\n" +
 	"\bprovider\x18\x03 \x01(\tR\bprovider\x12\x14\n" +

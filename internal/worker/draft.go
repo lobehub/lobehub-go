@@ -66,7 +66,7 @@ func (p *draftProgress) stage(t *turn, run *v1.RunRecord, text string) {
 	}
 	at := time.Now()
 	j := t.j
-	r := &v1.RunRecord{AttemptId: run.AttemptId, RunNo: run.RunNo, RequestKey: run.RequestKey, Digest: run.Digest, Provider: run.Provider, Model: run.Model, StartedAtMs: run.StartedAtMs, FinishedAtMs: at.UnixMilli(),
+	r := &v1.RunRecord{AttemptId: run.AttemptId, IterationNo: run.IterationNo, RequestKey: run.RequestKey, Digest: run.Digest, Provider: run.Provider, Model: run.Model, StartedAtMs: run.StartedAtMs, FinishedAtMs: at.UnixMilli(),
 		FinishReason: "interrupted", ErrorClass: "incomplete", Response: &v1.ModelMessage{Role: "assistant", Content: strings.Clone(text[:end]), Id: run.AttemptId, Provider: run.Provider, RouteRef: run.Response.GetRouteRef()}}
 	p.bytes, p.last = end, at
 	if len(text) >= draftBytes {
@@ -138,7 +138,7 @@ func (t *turn) restoreDraft(d *v1.RecoveryDelta, epoch, revision uint64, attempt
 	}
 	payload, ok := c.verify(draftDomain(key, revision), raw)
 	r := new(v1.RunRecord)
-	if !ok || proto.Unmarshal(payload, r) != nil || r.AttemptId != attempt || r.RunNo != uint32(len(d.Runs)+1) || r.Response.GetRole() != "assistant" ||
+	if !ok || proto.Unmarshal(payload, r) != nil || r.AttemptId != attempt || r.IterationNo != uint32(len(d.Runs)+1) || r.Response.GetRole() != "assistant" ||
 		len(r.Response.Content) == 0 || len(r.Response.Content) > draftBytes || len(r.Response.ToolCalls) != 0 || len(r.ActionIds) != 0 || r.Response.Reasoning != "" || r.Response.Signature != "" || r.FinishReason != "interrupted" {
 		return
 	}
@@ -153,7 +153,7 @@ func (t *turn) traceDraft() {
 		return
 	}
 	t.j.TraceIncomplete = true
-	step := &v1.TraceStep{Type: "call_llm", RunNo: r.RunNo, AttemptId: r.AttemptId, StartMs: r.StartedAtMs, EndMs: max(r.StartedAtMs, r.FinishedAtMs)}
+	step := &v1.TraceStep{Type: "call_llm", IterationNo: r.IterationNo, AttemptId: r.AttemptId, StartMs: r.StartedAtMs, EndMs: max(r.StartedAtMs, r.FinishedAtMs)}
 	t.capture(step, map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": r.Model, "provider": r.Provider}}, "totalCost": 0, "totalTokens": 0, "content": r.Response.Content, "messagesDelta": []*v1.ModelMessage{r.Response}},
 		map[string]any{"model": r.Model, "provider": r.Provider, "requestKey": r.RequestKey, "digest": r.Digest, "inputSource": "missing", "disposition": "unknown", "draftRecovered": true, "finishReason": "interrupted", "errorClass": "incomplete"})
 }

@@ -159,7 +159,7 @@ func (h *planHost) StreamModel(ctx context.Context, r *connect.Request[v1.Stream
 		close(h.first)
 	}
 	h.mu.Unlock()
-	if q.PlanDigest == "" || q.Plan.Route.Model != q.Model || q.RunNo == 0 {
+	if q.PlanDigest == "" || q.Plan.Route.Model != q.Model || q.IterationNo == 0 {
 		h.t.Error("invalid model plan")
 	}
 	if h.provider != nil {
@@ -180,7 +180,7 @@ func (h *planHost) StreamModel(ctx context.Context, r *connect.Request[v1.Stream
 		return s.Send(&v1.StreamModelResponse{Seq: 1, AttemptId: q.AttemptId, Complete: true, Evidence: &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "not_sent", ErrorClass: "cache_miss"}})
 	}
 	out := &v1.StreamModelResponse{Seq: 1, AttemptId: q.AttemptId, TextDelta: "answer", FinishReason: "stop", Complete: true, Evidence: &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "sent", RequestJson: `{"model":"model","messages":[{"role":"user","content":"task"}]}`}}
-	if (h.scenario == "tool" || h.scenario == "approval") && q.RunNo == 1 {
+	if (h.scenario == "tool" || h.scenario == "approval") && q.IterationNo == 1 {
 		out.TextDelta, out.FinishReason = "", "tool_calls"
 		out.ToolCalls = []*v1.ToolCall{{Name: "lookup", Id: "call", ArgumentsJson: `{"n":1}`}}
 	}
@@ -194,7 +194,7 @@ func (h *planHost) Register(_ context.Context, r *connect.Request[v1.RegisterReq
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := r.Msg.Proposals[0]
-	if p.DefinitionVersion != 7 || !bytes.Equal(p.ArgsDigest, sum([]byte(p.Call.ArgumentsJson))) || p.RunNo != 1 {
+	if p.DefinitionVersion != 7 || !bytes.Equal(p.ArgsDigest, sum([]byte(p.Call.ArgumentsJson))) || p.IterationNo != 1 {
 		h.t.Error("unbound proposal")
 	}
 	h.action = &v1.Action{Proposal: p, Version: 1, Status: "approved", Executor: "adapter", WaitInTurn: true}
@@ -305,6 +305,7 @@ func TestPlanTransitions(t *testing.T) {
 				if h.invoked != 1 || len(output.Runs) != 2 || len(output.Runs[1].Inputs) != 1 || output.Runs[1].Inputs[0].ToolCallId != "call" || len(h.traces) != 3 {
 					t.Fatal("tool chain", output)
 				}
+				assertToolIterations(t, h, output)
 				if scenario == "tool" && (len(h.input) != 3 || h.input[1].BaseDigest == "" || h.input[1].AttemptId != h.input[2].AttemptId || len(h.input[2].Messages) != 3) {
 					t.Error("cache miss did not retry full input before dispatch")
 				}

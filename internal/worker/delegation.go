@@ -69,7 +69,7 @@ func validateDelegation(turnID string, previous, plan *v1.Plan) error {
 func delegatedProposal(turnID string, plan *v1.Plan) *v1.Proposal {
 	c, d := plan.DelegatedCall, plan.Tools[0]
 	key := fingerprint([]byte(turnID + "/" + c.Id + "/0"))
-	return &v1.Proposal{ActionId: "act_" + key, DispatchId: "dispatch_" + key, OriginTurn: turnID, OwnerTurn: turnID, AttemptId: c.Id, RunNo: 1, Call: c, ArgsDigest: sum([]byte(c.ArgumentsJson)), Target: d.Target, DefinitionVersion: d.Version, DeadlineMs: plan.Budget.DeadlineMs}
+	return &v1.Proposal{ActionId: "act_" + key, DispatchId: "dispatch_" + key, OriginTurn: turnID, OwnerTurn: turnID, AttemptId: c.Id, IterationNo: 1, Call: c, ArgsDigest: sum([]byte(c.ArgumentsJson)), Target: d.Target, DefinitionVersion: d.Version, DeadlineMs: plan.Budget.DeadlineMs}
 }
 
 func validDelegatedAction(a *v1.Action, p *v1.Proposal) bool {
@@ -77,7 +77,7 @@ func validDelegatedAction(a *v1.Action, p *v1.Proposal) bool {
 }
 
 // Events and their per-session source cursor are persisted by the host
-// before the CLI returns its receipt. No synthetic LLM run is stored. The
+// before the CLI returns its receipt. No synthetic model call is stored. The
 // CLI action can be parked and resumed with no live Worker connection.
 func (t *turn) delegate(ctx context.Context) error {
 	plan := t.input.Plan
@@ -146,7 +146,7 @@ func (t *turn) finishDelegation(a *v1.Action, reason string, sourceSeq uint64) e
 		}
 		end = max(end, start)
 		payload, _ := json.Marshal(map[string]any{"sourceSeq": sourceSeq, "finishReason": reason})
-		step := &v1.TraceStep{Type: "call_tool", RunNo: 1, AttemptId: call.Id, ActionId: a.GetProposal().GetActionId(), StartMs: start, EndMs: end}
+		step := &v1.TraceStep{Type: "call_tool", IterationNo: 1, AttemptId: call.Id, ActionId: a.GetProposal().GetActionId(), StartMs: start, EndMs: end}
 		result := map[string]any{"identifier": device.DelegatedNamespace, "apiName": device.DelegatedTool, "isSuccess": reason == "stop", "output": string(payload), "executionTimeMs": end - start}
 		t.capture(step, map[string]any{"context": map[string]any{"phase": "call_tool"}, "toolsResult": []any{result}, "totalCost": 0, "totalTokens": 0}, map[string]any{"executor": "device", "status": a.GetStatus(), "sourceSeq": sourceSeq, "finishReason": reason})
 	}

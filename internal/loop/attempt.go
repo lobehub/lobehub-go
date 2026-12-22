@@ -169,7 +169,7 @@ func Add(a, b uint64) uint64 {
 }
 
 // Limit takes the caller's clock as input. A rejected retry does not
-// consume another logical run. Tokens from all accepted attempts do count.
+// consume another iteration. Tokens from all accepted attempts do count.
 func Limit(b *v1.Budget, d *v1.RecoveryDelta, now int64) string {
 	if b.DeadlineMs > 0 && now >= b.DeadlineMs {
 		return "deadline"

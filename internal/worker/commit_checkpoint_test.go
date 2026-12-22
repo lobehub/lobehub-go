@@ -25,7 +25,7 @@ func TestSealedResponseAndCommitShareOneDurableBoundary(t *testing.T) {
 	before := tr.j.RecordRevision
 	addLocalRun(tr, 512)
 	tr.j.TraceSeq = 0
-	tr.capture(&v1.TraceStep{RunNo: 1, Type: "call_llm"}, map[string]any{}, map[string]any{})
+	tr.capture(&v1.TraceStep{IterationNo: 1, Type: "call_llm"}, map[string]any{}, map[string]any{})
 	tr.state.NextIntent = "finish"
 	if err := tr.seal(t.Context()); err != nil {
 		t.Fatal(err)

@@ -12,12 +12,12 @@ import (
 // in database order, which need not match the provider's emission order.
 type responseKey struct {
 	turn, attempt string
-	run           uint64
+	iterationNo   uint32
 }
 
 func response(a *v1.Action) responseKey {
 	p := a.Proposal
-	return responseKey{p.OriginTurn, p.AttemptId, uint64(p.RunNo)}
+	return responseKey{p.OriginTurn, p.AttemptId, p.IterationNo}
 }
 
 func resource(call *v1.ToolCall, key string) string {

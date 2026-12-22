@@ -36,10 +36,10 @@ The gateway replay store and the worker journal can be configured independently.
    After three abandoned attempts the operation is interrupted. Park
    transfers the wait to the host and retires the active lease.
 2. The worker saves changed business segments to its journal, then mirrors
-   the changed runs and cursor under a revision check before issuing the
-   next effect. The signed head commits to the ordered run hashes, the
-   inbox cursor, subject, history revision, claim, prior dispatch and action
-   versions. Each action part contains IDs, status, version and digests.
+   the changed iteration records and cursor under a revision check before
+   issuing the next effect. The signed head commits to the ordered iteration
+   hashes, inbox cursor, subject, history revision, claim, prior dispatch
+   and action versions. Each action part contains IDs, status, version and digests.
    The host supplies current decisions, private arguments and receipts.
    A live, unexpired owner can rebuild a missing, rolled-back or truncated
    mirror from verified local segments. Check
@@ -51,17 +51,18 @@ The gateway replay store and the worker journal can be configured independently.
 3. When a lease expires, the host moves the operation back to queued under
    lock. The next owner claims a new epoch and freezes the prior one. It
    loads a fresh authorized plan, graph history, actions and later commands.
-   Only the named previous checkpoint can supply completed runs. When the
-   verified run prefix is unchanged, the first write uses a same-slot Redis
-   `COPY`. This avoids re-uploading that prefix and retains the source
-   until acknowledgement. Plan for both copies in Redis during transfer.
+   Only the named previous checkpoint can supply completed iterations. If
+   the verified prefix of iteration records is unchanged, the first write
+   uses a same-slot Redis `COPY`. This avoids re-uploading that prefix and
+   retains the source until acknowledgement. Plan for both copies in Redis
+   during transfer.
    A denied or unavailable `COPY` falls back to the verified journal
    under the same fence. See `loop_worker_checkpoint_adopt_total`. A Sync
    receipt must be recorded before effects resume. If the destination dies
    before receipt, the next owner imports the original source.
 4. A dispatch intent is persisted before sending a model request. After
    fencing the old epoch, a host watermark matching the signed last
-   completed run proves a distinct next intent never reached admission.
+   completed iteration proves a distinct next intent never reached admission.
    The new owner can continue that input under a fresh attempt ID and
    retains the consumed dispatch sequence. A missing watermark cannot
    prove this. If an admitted attempt has no confirmed result, the worker
@@ -74,8 +75,8 @@ The gateway replay store and the worker journal can be configured independently.
    can ask the host for a private recovery object. The host checks the new
    lease and selects the prior claim. The worker verifies the deployment,
    turn, epoch, generation, claim, revision, scope, command/trace cursors,
-   run chain and actions. An older object cannot authorize another call
-   when the recorded dispatch is newer. No diagnostic trace is loaded.
+   iteration hashes and actions. An older object cannot authorize another
+   call when the recorded dispatch is newer. No diagnostic trace is loaded.
    A live Redis fence remains required, including on this fallback path.
 6. Park, Commit and acknowledged transfers retire the old checkpoints.
    Mirror data expires after 30 minutes idle and at most 24 hours per
@@ -86,7 +87,7 @@ The gateway replay store and the worker journal can be configured independently.
 ### Private recovery objects
 
 The host controls storage credentials. The worker uses the authenticated
-`RecoveryObjectService` only. Snapshots are offered after the first run,
+`RecoveryObjectService` only. Snapshots are offered after the first iteration,
 then on doubling the completed count or after five minutes of progress.
 Two slots bound queued and in-flight work together. Copies use at most
 12 MiB of input, 18 MiB of serialized data and 6 MiB of compressed,

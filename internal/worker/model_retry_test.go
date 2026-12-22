@@ -72,16 +72,17 @@ func TestPhysicalAttempts(t *testing.T) {
 			defer h.mu.Unlock()
 			output := h.submitted[0].GetResult()
 			if len(h.input) != tc.requests || h.invoked != 0 || output.FinishReason != tc.reason || len(h.traces) != tc.requests || len(output.Runs) > 1 {
-				t.Fatalf("calls=%d invocations=%d traces=%d reason=%s runs=%d", len(h.input), h.invoked, len(h.traces), output.FinishReason, len(output.Runs))
+				t.Fatalf("calls=%d invocations=%d traces=%d reason=%s iterations=%d", len(h.input), h.invoked, len(h.traces), output.FinishReason, len(output.Runs))
 			}
 			if tc.scenario == "unknown" && output.ContextJson != "" {
 				t.Fatal("uncertain dispatch replaced confirmed context")
 			}
 			ids := map[string]bool{}
 			for i, q := range h.input {
-				if q.RunNo != 1 || h.traces[i].AttemptId != q.AttemptId {
-					t.Fatal("attempt identity lost")
+				if q.IterationNo != 1 {
+					t.Fatal("retry started a new iteration")
 				}
+				assertTraceIteration(t, h.traces[i], q.IterationNo, q.AttemptId)
 				for _, id := range []string{q.AttemptId, q.PlanDigest, q.RequestKey} {
 					if id == "" || ids[id] {
 						t.Fatal("reused dispatch", id)
@@ -160,7 +161,7 @@ func TestRetryDowngradeDoesNotFollowSwitch(t *testing.T) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if len(h.input) != 2 || h.invoked != 0 || h.submitted[0].GetResult().FinishReason != "error" {
-				t.Fatal("switch reset the per-run retry ceiling", len(h.input))
+				t.Fatal("switch reset the per-iteration retry ceiling", len(h.input))
 			}
 			q := h.input[1]
 			if q.Plan.Route.RouteRef != "second" || len(q.Plan.Tools) != 1 || q.Plan.Tools[0].Name != "read" ||

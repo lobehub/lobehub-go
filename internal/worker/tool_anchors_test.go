@@ -59,7 +59,7 @@ func TestToolDeltaFallsBackOnceToAuthorizedDefinitions(t *testing.T) {
 				initial, retry := h.input[0], h.input[1]
 				unchanged := proto.CloneOf(initial.Plan)
 				unchanged.Features = slices.DeleteFunc(unchanged.Features, func(feature string) bool { return feature == compiler.ToolAnchorFeature })
-				if retry.RunNo != initial.RunNo || retry.AttemptId == initial.AttemptId || !proto.Equal(retry.Plan, unchanged) ||
+				if retry.IterationNo != initial.IterationNo || retry.AttemptId == initial.AttemptId || !proto.Equal(retry.Plan, unchanged) ||
 					!slices.Contains(initial.Plan.Features, compiler.ToolAnchorFeature) || len(retry.Plan.Tools) != 1 {
 					t.Error("retry mutated authority or failed to fold declarations into the baseline")
 				}

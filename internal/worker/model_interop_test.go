@@ -129,7 +129,7 @@ func TestNativeConnectRuntime(t *testing.T) {
 						expected++
 					}
 					if h.invoked != 1 || h.grants != 1 || outcome.FinishReason != "stop" || len(outcome.Runs) != 2 {
-						t.Fatalf("grants=%d executions=%d finish=%s runs=%d attempts=%d", h.grants, h.invoked, outcome.FinishReason, len(outcome.Runs), actual.requests.Load())
+						t.Fatalf("grants=%d executions=%d finish=%s iterations=%d attempts=%d", h.grants, h.invoked, outcome.FinishReason, len(outcome.Runs), actual.requests.Load())
 					}
 				} else if h.invoked != 0 || h.action != nil || outcome.FinishReason != "error" {
 					t.Fatal("unconfirmed provider operation triggered a local action")

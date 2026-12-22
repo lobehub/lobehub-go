@@ -33,7 +33,7 @@ func matrixTool(name string, version uint64) *v1.ToolDefinition {
 }
 
 func (h *routeMatrixHost) Register(ctx context.Context, req *connect.Request[v1.RegisterRequest]) (*connect.Response[v1.RegisterResponse], error) {
-	if !h.background || len(req.Msg.Proposals) != 1 || req.Msg.Proposals[0].RunNo != 2 {
+	if !h.background || len(req.Msg.Proposals) != 1 || req.Msg.Proposals[0].IterationNo != 2 {
 		return h.parallelHost.Register(ctx, req)
 	}
 	// The host starts this child. The parent must not acquire its grant.
@@ -59,8 +59,8 @@ func (h *routeMatrixHost) RecordReceipt(ctx context.Context, req *connect.Reques
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	run := h.byID[req.Msg.ActionId].Proposal.RunNo
-	if run == 3 && h.child != nil {
+	iterationNo := h.byID[req.Msg.ActionId].Proposal.IterationNo
+	if iterationNo == 3 && h.child != nil {
 		// Completion races the switch back. Replay a stale running update
 		// behind it to exercise version ordering at the same time.
 		a := h.child
@@ -75,14 +75,14 @@ func (h *routeMatrixHost) RecordReceipt(ctx context.Context, req *connect.Reques
 			h.commands = append(h.commands, &v1.Command{Seq: seq, CommandId: fmt.Sprint("child-", seq), Kind: "receipt", Action: proto.CloneOf(snapshot)})
 		}
 	}
-	h.advance(run)
+	h.advance(iterationNo)
 	return res, nil
 }
 
-func (h *routeMatrixHost) advance(run uint32) {
+func (h *routeMatrixHost) advance(iterationNo uint32) {
 	p := h.plan
 	p.Versions.Tools++
-	switch run {
+	switch iterationNo {
 	case 1:
 		read := matrixTool("read", 8)
 		if h.background {
@@ -115,10 +115,10 @@ func matrixCall(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
 		return rejection(q, "context_length_exceeded", "rejected")
 	case 1, 3, 6:
 		name := "read"
-		if q.RunNo == 1 {
+		if q.IterationNo == 1 {
 			name = "lookup"
 		}
-		f := makeCalls(q, &v1.ToolCall{Name: name, Id: fmt.Sprint("use_", q.RunNo), ArgumentsJson: fmt.Sprintf(`{"n":%d}`, q.RunNo), Signature: "private-call"})
+		f := makeCalls(q, &v1.ToolCall{Name: name, Id: fmt.Sprint("use_", q.IterationNo), ArgumentsJson: fmt.Sprintf(`{"n":%d}`, q.IterationNo), Signature: "private-call"})
 		f.TextDelta, f.ReasoningDelta, f.ReasoningSignature = "visible", "private-thinking", "private-signature"
 		return f
 	}
@@ -172,12 +172,12 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 		want = 2
 	}
 	if out.FinishReason != "stop" || len(out.Runs) != 4 || h.invoked != want || h.grants != want || attempts != 7 || len(m.byID) != 3 {
-		t.Fatalf("reason=%s runs=%d effects=%d grants=%d attempts=%d actions=%d", out.FinishReason, len(out.Runs), h.invoked, h.grants, attempts, len(m.byID))
+		t.Fatalf("reason=%s iterations=%d effects=%d grants=%d attempts=%d actions=%d", out.FinishReason, len(out.Runs), h.invoked, h.grants, attempts, len(m.byID))
 	}
 	for _, a := range m.byID {
 		proposal := a.Proposal
-		if a.Status != "completed" || proposal.DefinitionVersion != uint64(6+proposal.RunNo) {
-			t.Fatal("proposal used stale authority", proposal.RunNo, proposal.DefinitionVersion)
+		if a.Status != "completed" || proposal.DefinitionVersion != uint64(6+proposal.IterationNo) {
+			t.Fatal("proposal used stale authority", proposal.IterationNo, proposal.DefinitionVersion)
 		}
 	}
 	if background {
@@ -208,8 +208,8 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 		route := q.Plan.Route
 		expected := []string{"matrix-a", "matrix-a", "matrix-a", "matrix-b", "matrix-b", "matrix-b", "matrix-a-return"}[i]
 		authority := map[string]string{"matrix-a": "account-a", "matrix-b": "account-b", "matrix-a-return": "account-a-rotated"}
-		if route.RouteRef != expected || route.AuthorizationRef != authority[expected] || q.RunNo != []uint32{1, 2, 2, 3, 3, 3, 4}[i] {
-			t.Fatal("incorrect plan", i, q.RunNo, route.RouteRef)
+		if route.RouteRef != expected || route.AuthorizationRef != authority[expected] || q.IterationNo != []uint32{1, 2, 2, 3, 3, 3, 4}[i] {
+			t.Fatal("incorrect plan", i, q.IterationNo, route.RouteRef)
 		}
 		sets := [][]uint64{{7}, {7, 8}, {7, 8}, {9}, {9}, {9}, {10}}
 		var versions []uint64

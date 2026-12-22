@@ -13,7 +13,7 @@ func TestManifestOrder(t *testing.T) {
 	next := &v1.ToolDefinition{Name: "edit", Namespace: "local", ApiName: "edit", Version: 1, Target: "device", Executor: "adapter", SerializeBy: "file_path"}
 	defs := map[string]*v1.ToolDefinition{"write": old, "edit": next}
 	action := func(d *v1.ToolDefinition, idx uint32, args string) *v1.Action {
-		return &v1.Action{Executor: d.Executor, Status: "approved", Proposal: &v1.Proposal{ActionId: d.Name, AttemptId: "run", OriginTurn: "turn", DefinitionVersion: 1, Target: d.Target, DeadlineMs: 23, Call: &v1.ToolCall{Id: d.Name, Name: d.Name, Index: idx, ArgumentsJson: args}}}
+		return &v1.Action{Executor: d.Executor, Status: "approved", Proposal: &v1.Proposal{ActionId: d.Name, AttemptId: "run", IterationNo: 1, OriginTurn: "turn", DefinitionVersion: 1, Target: d.Target, DeadlineMs: 23, Call: &v1.ToolCall{Id: d.Name, Name: d.Name, Index: idx, ArgumentsJson: args}}}
 	}
 	first := action(old, 0, `{"path":" /tmp/one "}`)
 	later := action(next, 1, `{"file_path":"/tmp/one"}`)
@@ -39,6 +39,10 @@ func TestManifestOrder(t *testing.T) {
 	later.Proposal.AttemptId = "other"
 	check(later, nil)
 	later.Proposal.AttemptId = "run"
+	later.Proposal.IterationNo = 2
+	check(later, nil)
+	later.Proposal.IterationNo = 1
+	check(nil, nil)
 	next.Namespace = "cloud"
 	check(later, nil)
 	old.Ordered, next.Ordered = true, true
