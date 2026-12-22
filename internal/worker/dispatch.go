@@ -202,7 +202,7 @@ func (s *journal) inspect(ctx context.Context, q *v1.InspectRequest) (*v1.Inspec
 	if err != nil {
 		return nil, err
 	}
-	if len(res) < 14 || (len(res)-14)%3 != 0 {
+	if len(res) < 15 || (len(res)-15)%3 != 0 {
 		return nil, errCorrupt
 	}
 	page := &v1.InspectResponse{Found: true, Phase: res[1].(string), Epoch: uint64(res[2].(int64)), Generation: uint64(res[3].(int64)), AcceptedSeq: uint64(res[4].(int64)), LeaseUntilMs: res[5].(int64), WorkerId: res[6].(string), ClaimId: res[7].(string), CommitId: res[8].(string), SeenSeq: uint64(res[9].(int64)), Digest: res[10].(string), Duplicate: res[12].(int64) == 1, StopRequested: res[13].(int64) > 0}
@@ -212,7 +212,13 @@ func (s *journal) inspect(ctx context.Context, q *v1.InspectRequest) (*v1.Inspec
 			return nil, errCorrupt
 		}
 	}
-	for i := 14; i < len(res); i += 3 {
+	if res[14] != "" {
+		page.LatestSwitch = new(v1.Command)
+		if proto.Unmarshal([]byte(res[14].(string)), page.LatestSwitch) != nil || page.LatestSwitch.Kind != "switch" || page.LatestSwitch.Model == "" || page.LatestSwitch.Provider == "" {
+			return nil, errCorrupt
+		}
+	}
+	for i := 15; i < len(res); i += 3 {
 		cmd := new(v1.Command)
 		if proto.Unmarshal([]byte(res[i+1].(string)), cmd) != nil {
 			return nil, errCorrupt
