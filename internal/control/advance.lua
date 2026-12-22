@@ -17,7 +17,13 @@ if mode=='prepare' then
   if duplicate then return 0 end
   local candidate = redis.call('GET',KEYS[6])
   if candidate and candidate~=binding then return -2 end
-  if current and current~=prior then return -1 end
+  if current and current~=prior then
+    -- Failover may resurrect an older signed head after the host already
+    -- discarded its ACKed outbox payload. Allow a tentative preparation
+    -- only. Publish still requires the exact predecessor or PG restore.
+    local revision = tonumber(redis.call('HGET',KEYS[2],'revision'))
+    if not revision or tonumber(ARGV[7])<=revision then return -1 end
+  end
   local existing = redis.call('GET',KEYS[1])
   if existing then
     if existing~=ARGV[5] then return -2 end
@@ -56,7 +62,10 @@ if not current or current~=prior or ARGV[14]=='1' or seq>tonumber(ARGV[16])+1 th
 end
 if #command>0 and ARGV[14]~='1' then
   redis.call('HSET',KEYS[5],ARGV[9],command)
-  if seq>tonumber(ARGV[15]) then redis.call('HDEL',KEYS[5],tostring(seq-tonumber(ARGV[15]))) end
+end
+-- Private receipts advance the cursor even though their content stays in PG.
+if seq>tonumber(ARGV[16]) and seq>tonumber(ARGV[15]) then
+  redis.call('HDEL',KEYS[5],tostring(seq-tonumber(ARGV[15])))
 end
 redis.call('PEXPIREAT',KEYS[5],deadline)
 redis.call('SET',KEYS[3],binding,'PXAT',deadline)
