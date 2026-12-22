@@ -147,6 +147,7 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 	j := t.j
 	j.TraceSeq++
 	step.Seq = j.TraceSeq
+	t.captureStepSources(step, fields)
 	loop["runNo"], loop["attemptId"], loop["actionId"], loop["schema"] = step.RunNo, step.AttemptId, step.ActionId, traceSchema
 	fields["stepIndex"], fields["stepType"], fields["startedAt"], fields["completedAt"], fields["executionTimeMs"], fields["loop"] = step.Seq-1, step.Type, step.StartMs, step.EndMs, step.EndMs-step.StartMs, loop
 	payload, err := json.Marshal(fields)
