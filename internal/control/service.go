@@ -42,7 +42,7 @@ func (s *Store) Prepare(ctx context.Context, r *connect.Request[v1.ControlIntent
 		return nil, err
 	}
 	k := s.keys(i)
-	deadline, err := s.advance(ctx, k, "prepare", s.signedMessage(k.head, i.Previous), i.Ref, s.binding(i), s.signedMessage(k.prepare, i), candidateLife.Milliseconds())
+	deadline, err := s.advance(ctx, k, "prepare", s.signedMessage(k.head, i.Previous), i.Ref, s.binding(i), s.signedMessage(k.prepare, i), candidateLife.Milliseconds(), i.Previous.Revision)
 	if err != nil {
 		return nil, err
 	}

@@ -253,3 +253,90 @@ func TestBindingIntegrityColdStartAndRetirement(t *testing.T) {
 		t.Fatal(ttl, err)
 	}
 }
+
+func nextIntent(i *v1.ControlIntent, committed *v1.ControlHead, kind string) *v1.ControlIntent {
+	next := proto.Clone(i).(*v1.ControlIntent)
+	next.Kind = kind
+	next.Previous = committed
+	next.RequestKey = hash(fmt.Sprintf("%s-%d", kind, committed.Revision))
+	next.Digest = hash("data:" + next.RequestKey)
+	next.Ref = reference(next)
+	return next
+}
+
+func TestPrepareAfterRollbackOfAcknowledgedHead(t *testing.T) {
+	s, i := fixture(t)
+	ctx := t.Context()
+	advance := func(i *v1.ControlIntent, seq uint64) *v1.ControlHead {
+		t.Helper()
+		if _, err := s.Prepare(ctx, connect.NewRequest(i)); err != nil {
+			t.Fatal(err)
+		}
+		r := receipt(t, i, seq)
+		if _, err := s.Publish(ctx, connect.NewRequest(r)); err != nil {
+			t.Fatal(err)
+		}
+		return r.Head
+	}
+	first := advance(i, 1)
+	k := s.keys(i)
+	old, err := s.db.Dump(ctx, k.head).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := advance(nextIntent(i, first, "steer"), 2)
+	if err = s.db.RestoreReplace(ctx, k.head, time.Minute, old).Err(); err != nil {
+		t.Fatal(err)
+	}
+	// The host already ACKed revision 2. There is no pending job for it.
+	stop := nextIntent(i, second, "stop")
+	if _, err := s.Prepare(ctx, connect.NewRequest(stop)); err != nil {
+		t.Fatal("acknowledged predecessor", err)
+	}
+	page, err := s.Inspect(ctx, connect.NewRequest(&v1.ControlLookup{Key: i.Key}))
+	if err != nil || !proto.Equal(page.Msg.Head, first) {
+		t.Fatal("prepare made a new head visible", page, err)
+	}
+	r := receipt(t, stop, 3)
+	// The PG CAS must win, then only the current committed ref can restore.
+	if _, err = s.Publish(ctx, connect.NewRequest(r)); connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatal("unconfirmed overwrite", err)
+	}
+	r.Restore = true
+	if _, err = s.Publish(ctx, connect.NewRequest(r)); err != nil {
+		t.Fatal(err)
+	}
+	page, err = s.Inspect(ctx, connect.NewRequest(&v1.ControlLookup{Key: i.Key, Limit: 3}))
+	if err != nil || !proto.Equal(page.Msg.Head, r.Head) || !page.Msg.MissingPrefix || len(page.Msg.Commands) != 0 {
+		t.Fatal(page, err)
+	}
+	for _, oldHead := range []*v1.ControlHead{second, proto.Clone(r.Head).(*v1.ControlHead)} {
+		oldHead.Ref = hash("wrong predecessor")
+		if _, err = s.Prepare(ctx, connect.NewRequest(nextIntent(i, oldHead, "steer"))); connect.CodeOf(err) != connect.CodeAborted {
+			t.Fatal("older or conflicting predecessor", err)
+		}
+	}
+}
+
+func TestNonProjectedCommandsEvictExpiredPrefix(t *testing.T) {
+	s, i := fixture(t)
+	ctx := t.Context()
+	for seq := uint64(1); seq <= 4*maxCommands; seq++ {
+		if _, err := s.Prepare(ctx, connect.NewRequest(i)); err != nil {
+			t.Fatal(err)
+		}
+		r := receipt(t, i, seq)
+		if ((seq-1)/maxCommands)%2 == 1 {
+			r.Command = nil
+		}
+		if _, err := s.Publish(ctx, connect.NewRequest(r)); err != nil {
+			t.Fatal(err)
+		}
+		k := s.keys(i)
+		n, err := s.db.HLen(ctx, k.commands).Result()
+		if err != nil || n > maxCommands || seq%(2*maxCommands) == 0 && n != 0 {
+			t.Fatalf("seq=%d retained=%d err=%v", seq, n, err)
+		}
+		i = nextIntent(i, r.Head, "steer")
+	}
+}
