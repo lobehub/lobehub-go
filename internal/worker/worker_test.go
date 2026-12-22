@@ -198,7 +198,10 @@ func TestDispatchToBrowser(t *testing.T) {
 					Type  string
 					Event struct {
 						Type string
-						Data struct{ Content, Reason string }
+						Data struct {
+							Content, Reason, AttemptID string
+							TextOffset                 *int
+						}
 					}
 				}
 				if err := wsjson.Read(ctx, conn, &f); err != nil {
@@ -211,6 +214,12 @@ func TestDispatchToBrowser(t *testing.T) {
 					continue
 				}
 				events = append(events, f.Event.Type)
+				if strings.HasPrefix(f.Event.Type, "stream_") && f.Event.Data.AttemptID == "" {
+					t.Fatalf("missing attempt for %s", f.Event.Type)
+				}
+				if f.Event.Type == "stream_chunk" && (f.Event.Data.TextOffset == nil || *f.Event.Data.TextOffset != body.Len()) {
+					t.Fatalf("expected UTF-8 offset %d", body.Len())
+				}
 				body.WriteString(f.Event.Data.Content)
 				if f.Event.Type == "agent_runtime_end" {
 					h.mu.Lock()
@@ -348,7 +357,7 @@ func TestReplayAcknowledgedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := map[string]any{"assistantMessage": map[string]any{"id": "a", "role": "assistant", "parentId": "u", "model": "model", "provider": "provider", "createdAt": j.EventTime}}
+	data := map[string]any{"attemptId": "attempt-" + j.ClaimID, "assistantMessage": map[string]any{"id": "a", "role": "assistant", "parentId": "u", "model": "model", "provider": "provider", "createdAt": j.EventTime}}
 	if err = p.Publish(ctx, "attempt-"+j.ClaimID+"-start", event(j, "stream_start", data, j.EventTime)); err != nil {
 		t.Fatal(err)
 	}

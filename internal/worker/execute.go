@@ -101,7 +101,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 			}
 		}
 		start := event(j, "stream_start", map[string]any{
-			"assistantMessage": map[string]any{"id": turn.AssistantMessageId, "role": "assistant", "parentId": turn.UserMessageId, "model": turn.Model, "provider": turn.Provider, "createdAt": j.EventTime},
+			"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": turn.AssistantMessageId, "role": "assistant", "parentId": turn.UserMessageId, "model": turn.Model, "provider": turn.Provider, "createdAt": j.EventTime},
 		}, j.EventTime)
 		if err = pub.Publish(ctx, j.Attempt+"-start", start); err != nil {
 			return err
@@ -117,7 +117,7 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 		}
 		// Only the committed turn is authoritative. A missed streaming event cannot
 		// cause a provider retry or lose a paid result.
-		if err = pub.Publish(ctx, j.Attempt+"-stream-end", event(j, "stream_end", map[string]any{"messageId": turn.AssistantMessageId, "finishReason": result.FinishReason}, time.Now().UnixMilli())); err != nil {
+		if err = pub.Publish(ctx, j.Attempt+"-stream-end", event(j, "stream_end", map[string]any{"attemptId": j.Attempt, "messageId": turn.AssistantMessageId, "finishReason": result.FinishReason}, time.Now().UnixMilli())); err != nil {
 			_ = pub.Close()
 			pub = nil
 		}
@@ -236,7 +236,7 @@ func (s *Service) stream(ctx context.Context, j *job, turn *v1.AcquireResponse, 
 			}
 			delta := text.String()[sent:end]
 			chunk++
-			raw := event(j, "stream_chunk", map[string]any{"chunkType": "text", "content": delta, "messageId": turn.AssistantMessageId}, time.Now().UnixMilli())
+			raw := event(j, "stream_chunk", map[string]any{"attemptId": j.Attempt, "textOffset": sent, "chunkType": "text", "content": delta, "messageId": turn.AssistantMessageId}, time.Now().UnixMilli())
 			if err := pub.Publish(ctx, fmt.Sprintf("%s-c%d", j.Attempt, chunk), raw); err != nil {
 				live = false
 			}
