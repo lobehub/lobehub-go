@@ -303,7 +303,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nodynamic -trimpath -o repl
 ./replay-turn -in cmd/replay-turn/testdata/turn.jsonl -out results.jsonl
 ```
 
-It takes the options above; without `-capture` nothing is sent. `-payloads
+It takes the options above; without `-capture` nothing is sent, and `-pictures own`
+is refused. `-payloads
 calls.jsonl` also writes the requests as input for `render-request`.
 
 One line of input is one turn. `cmd/replay-turn/testdata/turn.jsonl` is a small
@@ -313,7 +314,7 @@ example. Fields that are not listed are refused, and so are credentials.
 | --- | --- | --- |
 | `v`, `op` | yes | `1`, and the operation; it is also the turn's ID |
 | `commit`, `version`, `env`, `assets`, `modelsDev` | no | Passed on to the conversion, as for `render-request`. `env.TOOL_NAME_MAX_LENGTH` also counts for the engine |
-| `start` | yes | `StartRequest` in protobuf JSON, without credentials. Fields that end in `Json` may hold plain JSON instead of text. `context.firstMessagesJson` is compared with the first request and not used |
+| `start` | yes | `StartRequest` in protobuf JSON, without credentials. Fields that end in `Json` may hold plain JSON instead of text. `context.firstMessagesJson` is not used; when the first request differs from it, that is a warning |
 | `snapshots` | for answers in the history | Context snapshots by message ID. `null` says that there is none; an answer that is not mentioned counts as missing |
 | `iterations` | yes | One entry for each step that asks a model |
 | `toolResults` | with `start.cause` | Results of calls that the history already holds |
@@ -344,9 +345,11 @@ An iteration:
   passed on.
 - `toolResults[]` has `toolCallId`, `messageId`, `content` and `success`, and
   optionally `pluginState`, `error`, `stop`, `metadata` and `contextChanges`, the
-  changed materials by name. A call that waits has `deferred` instead of a
+  changed materials by name. `toolCallId` is the one the model gave, even when a
+  request had to rename a repeated one. A call that waits has `deferred` instead of a
   result, which then arrives in `before` as `toolResult` with the `dispatchId`
-  `<assistantMessageId>/<number of the call, from 0>`. A call that the engine
+  `<assistantMessageId>/<number of the call, from 0>`. When the tool is asked
+  again after `toolInput`, a second entry holds what it said then. A call that the engine
   answers itself, for example after a refusal, needs no `success`; its
   `content` is compared.
 - Large values can be `{"blob": "<sha256>"}` for the text of a file in `-blobs`,

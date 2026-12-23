@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/offline"
@@ -234,6 +235,11 @@ func TestTurns(t *testing.T) {
 				round("a2", 2, says("done"), `"before":[{"toolResult":{"dispatchId":"a1/0","content":"later","success":true}}]`)),
 			"0:0:turn:1 1:2:turn:1", opening + "assistant:  +c1\ntool: later", "done",
 		},
+		"a tool that asks and goes on": {
+			recording(round("a1", 0, says("", `write c1 {}`), results(`{"toolCallId":"c1","messageId":"t1","deferred":{"reason":"input"}}`, gives("c1", "t1", "blue it is"))),
+				round("a2", 2, says("done"), `"before":[{"toolInput":{"dispatchId":"a1/0","answerJson":"\"blue\""}}]`)),
+			"0:0:turn:1 1:2:turn:1", opening + "assistant:  +c1\ntool: blue it is", "done",
+		},
 		"a summary": {
 			long(recording(summary(busy, says("they talked")), round("a1", 2, says("done"), ""))), "0:1:summary:1 1:1:summary:2 2:2:turn:1", "", "done",
 		},
@@ -345,6 +351,79 @@ func TestResultsArriveInTheRecordedOrder(t *testing.T) {
 	}
 }
 
+// The recording names the ID that the model gave a call, also when the request
+// has to tell two calls apart.
+func TestTwoCallsWithOneID(t *testing.T) {
+	out := play(t, Config{}, recording(round("a1", 0, says("", read), results(gives("c1", "t1", "x"))),
+		round("a2", 2, says("", `write c1 {}`), results(gives("c1", "t2", "y"))), round("a3", 4, says("done"), "")))[0]
+	if got := told(out.requests[2]); out.turn.Get("status") != Replayed || !strings.HasSuffix(got, "assistant:  +c1\ntool: x\nassistant:  +c1_2\ntool: y") {
+		t.Fatal(got + "\n" + string(js.Stringify(out.turn)))
+	}
+}
+
+func TestAnotherModelIsAsked(t *testing.T) {
+	var payloads strings.Builder
+	play(t, Config{Payloads: &payloads}, recording(round("a1", 0, says("", read), results(gives("c1", "t1", "x"))),
+		round("a2", 2, says("done"), `"before":[{"switchModel":{"route":{"provider":"p","model":"n","cardJson":{"id":"n","contextWindowTokens":100000}}}}]`)))
+	var models []string
+	for line := range strings.Lines(payloads.String()) {
+		models = append(models, js.AsString(at(parse(line), "payload").Get("model")))
+	}
+	if !slices.Equal(models, []string{"m", "n"}) {
+		t.Fatalf("got %q", models)
+	}
+}
+
+// A pause before a retry only moves the clock.
+func TestPausesTakeNoTime(t *testing.T) {
+	began, calls := time.Now(), strings.Repeat(busy+",", 4)+says("x")
+	input := recording(round("a1", 0, calls, ""))
+	out := play(t, Config{}, input)[0]
+	if out.turn.Get("status") != Replayed || len(out.requests) != 5 || time.Since(began) > 5*time.Second {
+		t.Fatalf("%s took %s", js.Stringify(out.turn), time.Since(began))
+	}
+	read, err := parseInput(string(js.Stringify(input)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPlayer(read, 1)
+	before := p.now()
+	<-p.after(time.Minute)
+	if p.now().Sub(before) != time.Minute {
+		t.Fatal("the clock stood still")
+	}
+}
+
+func TestOtherFirstMessagesAreNoted(t *testing.T) {
+	input := recording(round("a1", 0, says("x"), ""))
+	at(input, "start.context").Set("firstMessagesJson", `[{"role":"user","content":"hi"}]`)
+	out := play(t, Config{}, input)[0]
+	if out.turn.Get("status") != Replayed || !strings.Contains(texts(out.turn.Get("warnings")), "firstMessagesJson") || !strings.HasPrefix(told(out.requests[0]), "system: ") {
+		t.Fatal(out.text)
+	}
+}
+
+// The conversion takes the plan off the messages, so it has to be in the record.
+func TestAnActivationIsPlannedInTheMessages(t *testing.T) {
+	input := recording(round("a1", 0, strings.ReplaceAll(says("", `read c1 {"identifiers":["x"]}`), "files____read", "lobe-activator____activateTools"),
+		results(strings.Replace(gives("c1", "t1", "Activated x."), `"pluginState":null`, `"pluginState":{"activatedTools":[{"identifier":"x"}]}`, 1))), round("a2", 2, says("done"), ""))
+	set := at(input, "start.toolset")
+	tools, _ := js.AsArray(set.Get("tools"))
+	set.Set("tools", append(slices.Clone(tools), parse(`{"identifier":"lobe-activator","source":"builtin","executor":"server","manifestJson":{"identifier":"lobe-activator","type":"builtin","meta":{"title":"Activator"},"api":[
+		{"name":"activateTools","description":"Activates","parameters":{"type":"object","properties":{}}}]}}`)))
+	set.Set("enabledIds", []any{"files", "lobe-activator"})
+	at(input, "start.context.materialsJson").Set("deferredManifests", parse(`{"x":{"identifier":"x","type":"builtin","meta":{"title":"x"},"systemRole":"How to use x.","api":[
+		{"name":"go","description":"Goes","parameters":{"type":"object","properties":{}}}]}}`))
+	var payloads strings.Builder
+	out := play(t, Config{Payloads: &payloads}, input)[0]
+	if out.turn.Get("status") != Replayed || !strings.Contains(string(js.Stringify(out.requests[1].Get("messages"))), `"toolActivationPlan":{"results":[{"callId":"c1"`) {
+		t.Fatal(out.text)
+	}
+	if !strings.Contains(payloads.String(), `"toolActivationContext":{"additions":[{`) {
+		t.Fatal(payloads.String())
+	}
+}
+
 func TestTheTimeIsTheRecordedOne(t *testing.T) {
 	input := recording(round("a1", 0, says("", read), results(gives("c1", "t1", "x"))), round("a2", 2, says("done"), ""))
 	at(input, "start.context.materialsJson.input").Set("systemRole", "It is {{time}}.")
@@ -391,7 +470,9 @@ func TestWhatDoesNotFitIsReported(t *testing.T) {
 		"a decision nobody waits for": {
 			recording(round("a1", 0, says("may I?", `remove c1 {}`), results(gives("c1", "t1", "x"))), round("a2", 1, says("done"), "")), Mismatch, "waits", "0:0:turn:1",
 		},
-		"other first messages":  {with("start.context", "firstMessagesJson", `[{"role":"user","content":"hi"}]`), Mismatch, "firstMessagesJson", "0:0:turn:1 1:2:turn:1"},
+		"a call that waits on": {
+			recording(round("a1", 0, says("", `write c1 {}`), results(`{"toolCallId":"c1","messageId":"t1","deferred":{"reason":"remote","nextCheckMs":"1"}}`)), round("a2", 2, says("done"), "")), Mismatch, "asks again", "0:0:turn:1",
+		},
 		"no result":             {replace(`"toolCallId":"c1"`, `"toolCallId":"c9"`), Missing, "c1", "0:0:turn:1"},
 		"no row of the result":  {replace(`"messageId":"t1",`, ``), Missing, "messageId", "0:0:turn:1"},
 		"no success":            {replace(`,"success":true`, ``), Missing, "success", "0:0:turn:1"},

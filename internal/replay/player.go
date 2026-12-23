@@ -428,7 +428,7 @@ func (p *player) Call(ctx context.Context, request *engine.Request, _ func(provi
 	if p.in.first != nil && len(p.requests) == 1 && request.Step == 1 && kind == turnKind {
 		messages, _ := js.AsArray(request.Payload.Get("messages"))
 		if js.StableDigest(messages) != js.StableDigest(p.in.first) {
-			p.problems = append(p.problems, "the first request differs from start.context.firstMessagesJson")
+			p.warn("the first request differs from start.context.firstMessagesJson")
 		}
 	}
 	if !more {
@@ -501,12 +501,36 @@ func (p *player) resultFor(request *loopv1.ExecuteToolRequest) *result {
 			r = one
 		}
 	}
+	if r != nil && r.deferred != nil && r.ran {
+		// The engine asks again, with an answer or after a while.
+		next := p.later(r)
+		if next == nil {
+			p.problem("%s: the engine asks again for the call that waits, and nothing follows", r.at)
+			return nil
+		}
+		r = next
+		p.open[r.row] = r
+	}
 	if r == nil || len(r.lacks) > 0 || r.row == "" {
 		p.withoutResult(r, request.GetToolMessageId())
 		return nil
 	}
 	r.opened, r.ran = true, true
 	return r
+}
+
+// later is the next result of the same call.
+func (p *player) later(r *result) *result {
+	all := slices.Clone(p.in.earlier)
+	for _, one := range p.in.iterations {
+		all = append(all, one.results...)
+	}
+	for _, one := range all {
+		if one.call == r.call && one.row == r.row && !one.opened {
+			return one
+		}
+	}
+	return nil
 }
 
 // internal does what the engine asks the host for itself.

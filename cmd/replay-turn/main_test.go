@@ -109,7 +109,9 @@ func TestExitCodes(t *testing.T) {
 			}
 		})
 	}
-	if code := run([]string{"-pictures", "both"}, nil, io.Discard, io.Discard); code != 1 {
-		t.Fatalf("exit %d", code)
+	for _, pictures := range []string{"both", "own"} {
+		if code := run([]string{"-in", example, "-pictures", pictures}, nil, io.Discard, io.Discard); code != 1 {
+			t.Fatalf("-pictures %s without a capture service: exit %d", pictures, code)
+		}
 	}
 }

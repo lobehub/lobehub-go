@@ -40,6 +40,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	if shared.OwnPictures && shared.Capture == nil {
+		return fail(errors.New("-pictures own needs -capture"))
+	}
 	config := replay.Config{Config: shared}
 	in, out, err := command.Open(stdin, stdout)
 	if err != nil {
