@@ -412,6 +412,27 @@ func TestTakeoverOfAnUnsentCall(t *testing.T) {
 	w.sent(1)
 }
 
+// A call that did not get out is checked like a new one.
+func TestTakeoverOfAnUnsentCallWithoutPermission(t *testing.T) {
+	for want, one := range map[string]access{
+		"from the host": {changed: true},
+		turnedOff("readFile").Get("content").(string): {off: true},
+		gone("laptop", "").Get("content").(string):    {gone: true},
+	} {
+		t.Run(want[:12], func(t *testing.T) {
+			w := newWorld(t)
+			w.fromHost()
+			w.connect()
+			call := request(localSystem, "readFile", `{"path":"a"}`)
+			w.route(call, route{Owner: w.access.owner, By: "before"})
+			one.owner = w.access.owner
+			w.access = one
+			expect(t, w.run(call), want, !one.gone, "")
+			w.sent(0)
+		})
+	}
+}
+
 func TestTakeoverOfAnUnsentCallOfAnAbsentDevice(t *testing.T) {
 	w := newWorld(t)
 	call := request(localSystem, "readFile", `{"path":"a"}`)

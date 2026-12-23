@@ -105,6 +105,8 @@ type call struct {
 	// may have sent the call.
 	way       string
 	inherited bool
+	// checked is set once this attempt found that the run may make the call.
+	checked bool
 	// me names this attempt.
 	me string
 	// accept tells the engine that the call is on its way.
@@ -171,6 +173,10 @@ func (c *call) ours() bool {
 // errAway sends a call to the host because Go does not reach the device. No
 // device got it.
 var errAway = errors.New("the device is not connected here")
+
+// errUnsent means that the attempt before this one did not get the call out, so
+// that it starts from the beginning.
+var errUnsent = errors.New("no device got the call yet")
 
 func (r *Runner) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
 	c, err := r.read(request)
@@ -240,20 +246,27 @@ func (c *call) execute(ctx context.Context, receive func(*loopv1.ExecuteToolEven
 		if err := c.accept(); err != nil {
 			return nil, err
 		}
-	default:
-		var result *js.Object
-		if way.Owner, result, err = c.permitted(ctx); err != nil {
-			return nil, err
-		}
-		if js.Truthy(result.Get("success")) {
-			return c.event(result, js.Obj()), nil
-		}
-		if result != nil {
-			return c.settled(ctx, result), nil
-		}
 	}
 	owner := way.Owner
-	answer, err := c.ask(ctx, owner)
+	var answer *js.Object
+	for sent := c.inherited; ; sent = false {
+		if !sent {
+			var result *js.Object
+			if owner, result, err = c.permitted(ctx); err != nil {
+				return nil, err
+			}
+			if js.Truthy(result.Get("success")) {
+				return c.event(result, js.Obj()), nil
+			}
+			if result != nil {
+				return c.settled(ctx, result), nil
+			}
+			c.checked = true
+		}
+		if answer, err = c.ask(ctx, owner, sent); !errors.Is(err, errUnsent) {
+			break
+		}
+	}
 	if errors.Is(err, engine.ErrStopped) {
 		return c.event(js.Obj("content", abortedText, "success", false), js.Obj("aborted", true)), nil
 	}
@@ -327,8 +340,8 @@ func refusedAs(err error, reasons ...string) bool {
 // ask has the device run the call and returns its answer, or a result that says
 // why there is none. The device never gets a call twice: once it may have it,
 // the gateway is only asked what became of it.
-func (c *call) ask(ctx context.Context, owner Enrollment) (*js.Object, error) {
-	name, sent := c.name(owner), c.inherited
+func (c *call) ask(ctx context.Context, owner Enrollment, sent bool) (*js.Object, error) {
+	name := c.name(owner)
 	patience := time.Now().Add(connectTime)
 	for wait := leastWait; ; wait = min(wait*3/2, mostWait) {
 		switch late := !time.Now().Before(c.until); {
@@ -343,7 +356,7 @@ func (c *call) ask(ctx context.Context, owner Enrollment) (*js.Object, error) {
 		result, err := c.once(limited, name, &sent)
 		cancel()
 		var failed *connect.Error
-		if result != nil || errors.Is(err, errAway) || errors.As(err, &failed) {
+		if result != nil || errors.Is(err, errAway) || errors.Is(err, errUnsent) || errors.As(err, &failed) {
 			return result, err
 		}
 		select {
@@ -365,6 +378,9 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 		// From now on nobody else sends it.
 		if err := c.take(ctx, c.mine(name)); err != nil {
 			return nil, err
+		}
+		if !c.checked {
+			return nil, errUnsent
 		}
 	}
 	info, err := c.Gateway.Lookup(ctx, name.Target)
