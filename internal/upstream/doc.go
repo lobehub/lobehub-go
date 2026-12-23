@@ -43,8 +43,10 @@
 //
 // A route with billed set goes to POST {gateway}/internal/llm/{protocol} with
 // the body the vendor would get. protocol is messages, chat-completions,
-// responses, generate-content, bedrock-invoke, ollama-chat, cloudflare-run or
-// azure-inference. The request has the vendor's own headers, without credentials, and:
+// responses, generate-content, bedrock-invoke, ollama-chat or cloudflare-run.
+// Google and Bedrock say in the address whether to stream, so it is in
+// Loop-Upstream-Url. The request has the vendor's own headers, without
+// credentials, and:
 //
 //	Authorization                Bearer and the service key
 //	Loop-Turn-Id                 the turn, which is the operation
@@ -71,7 +73,8 @@
 //     engine threw: {"errorType": …, "error": {"message": …}, "provider": …}.
 //     It reaches the user as it is.
 //
-// The vendor SDKs repeated a request up to twice by themselves. This package
-// does not do so on a billed route, because a call id is charged once: the
-// gateway has to.
+// A billed request is sent once. The vendors' libraries repeated it up to twice
+// inside one call, but here a call id is paid once, so the engine's next
+// attempt, with an id of its own, takes their place. Other channels are the
+// gateway's to try, as long as it has not begun to answer.
 package upstream

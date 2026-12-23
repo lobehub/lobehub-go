@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"time"
 
@@ -33,6 +32,8 @@ type web struct {
 	// user, userAzure are for addresses a user typed, media for links in messages
 	// and mediaHead for the check whether Gemini can fetch a link itself.
 	user, userAzure, media, mediaHead http.RoundTripper
+	// host is the model gateway, inside the deployment's own network.
+	host *http.Client
 
 	anthropicTime time.Duration
 }
@@ -71,6 +72,7 @@ func newWeb(env func(string) (string, bool), hosted bool) *web {
 	}
 	w.media = transport(&policy{allow: allow, allowPrivate: private == "1"}, nil)
 	w.mediaHead = transport(&policy{}, nil)
+	w.host = &http.Client{Transport: transport(nil, nil), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if ms, err := strconv.Atoi(get("ANTHROPIC_CLIENT_TIMEOUT")); err == nil && ms > 0 {
 		w.anthropicTime = time.Duration(ms) * time.Millisecond
 	}
@@ -210,7 +212,3 @@ func httpRequest(ctx context.Context, r *provider.Request, version string) (*htt
 
 // credentials are the headers that carry a key.
 var credentials = []string{"Authorization", "Proxy-Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key", "Cookie"}
-
-func isCredential(name string) bool {
-	return slices.Contains(credentials, http.CanonicalHeaderKey(name))
-}

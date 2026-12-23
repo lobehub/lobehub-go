@@ -169,7 +169,7 @@ func (t *turn) summarize(ctx context.Context, plan *rules.SummaryPlan, way rules
 	if t.leaving() {
 		return nil, t.handOver(ctx)
 	}
-	request := &Request{Turn: t.id, Start: t.plan.start, Route: t.plan.route, Attempt: 1, MaxAttempts: 1, Summary: true}
+	request := &Request{Turn: t.id, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Attempt: 1, MaxAttempts: 1, Summary: true}
 	var sources []string
 	if way.Strategy == "warm_prefix" {
 		p, _, err := t.build(ctx, messages, true)

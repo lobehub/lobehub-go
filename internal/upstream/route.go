@@ -83,6 +83,11 @@ func (u *Upstream) prepare(ctx context.Context, request *engine.Request, route *
 	if api == "opencodecodingplan" {
 		ch.call.ModelsDev = u.planModels(ctx)
 	}
+	if route.GetBilled() {
+		// The gateway puts the real key in.
+		ch.call.Route.APIKey, ch.call.Route.AccountToken = "gateway", "gateway"
+		return ch, nil
+	}
 	return ch, u.authorize(ctx, ch, route.GetCredential())
 }
 

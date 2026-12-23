@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/provider"
@@ -27,6 +28,9 @@ type Config struct {
 	// Hosted marks a deployment for strangers. Their endpoints may never be in a
 	// private network, whatever the environment says.
 	Hosted bool
+	// HostURL is LobeHub Server with the model gateway, and ServiceToken the key
+	// for it. Without them a billed route is refused.
+	HostURL, ServiceToken string
 	// Vaults may be nil where nobody connects ChatGPT or SuperGrok.
 	Vaults Vaults
 	Log    *slog.Logger
@@ -46,9 +50,11 @@ type Upstream struct {
 	vertex   *lru[*vertexToken]
 	turns    *lru[*counter]
 	renewals *lru[*sync.Mutex]
-	plans    plans
-	sleep    func(context.Context, time.Duration) error
-	random   func() float64
+	// moved are the routes a gateway chose, by turn and the route it had.
+	moved  *lru[*loopv1.ModelRoute]
+	plans  plans
+	sleep  func(context.Context, time.Duration) error
+	random func() float64
 }
 
 var _ engine.Models = (*Upstream)(nil)
@@ -59,6 +65,9 @@ const accounts = 10_000
 func New(c Config) (*Upstream, error) {
 	if c.Version == "" {
 		return nil, errors.New("the version of LobeHub is required")
+	}
+	if (c.HostURL == "") != (c.ServiceToken == "") {
+		return nil, errors.New("the model gateway needs both an address and a service token")
 	}
 	if c.Env == nil {
 		c.Env = os.LookupEnv
@@ -78,7 +87,7 @@ func New(c Config) (*Upstream, error) {
 	u := &Upstream{
 		Config: c, vault: vault, web: newWeb(c.Env, c.Hosted), sleep: pause, random: rand.Float64,
 		copilots: newLRU[*provider.CopilotTokens](accounts), vertex: newLRU[*vertexToken](accounts), turns: newLRU[*counter](accounts),
-		renewals: newLRU[*sync.Mutex](accounts),
+		renewals: newLRU[*sync.Mutex](accounts), moved: newLRU[*loopv1.ModelRoute](accounts),
 	}
 	return u, nil
 }
@@ -96,6 +105,9 @@ func pause(ctx context.Context, wait time.Duration) error {
 
 // Call implements engine.Models.
 func (u *Upstream) Call(ctx context.Context, request *engine.Request, emit func(provider.Event) error) (*provider.Completion, error) {
+	if request.Route.GetBilled() {
+		return u.billed(ctx, request, emit)
+	}
 	return u.fallThrough(ctx, request, emit)
 }
 
@@ -110,9 +122,9 @@ func (u *Upstream) chat(ctx context.Context, request *engine.Request, ch *channe
 			}
 			ch.call.Route.APIKey = token
 		}
-		converted, err := provider.Convert(&ch.call)
+		converted, err := u.convert(ctx, ch)
 		if err != nil {
-			return nil, refused(err)
+			return nil, err
 		}
 		completion, err := u.exchange(ctx, request, ch, converted, emit)
 		var failure *provider.Failure
@@ -132,14 +144,16 @@ func (u *Upstream) chat(ctx context.Context, request *engine.Request, ch *channe
 	}
 }
 
-// refused turns a request that cannot be built into an error the turn can end with.
-func refused(err error) error {
+// convert builds the request. One that cannot be built is an error the turn can
+// end with.
+func (u *Upstream) convert(ctx context.Context, ch *channel) (*provider.Request, error) {
+	converted, err := provider.Convert(&ch.call)
 	var missing *provider.MissingError
 	var unsupported *provider.UnsupportedError
 	if errors.As(err, &missing) || errors.As(err, &unsupported) {
-		return misfit("%v", err)
+		return nil, misfit("%v", err)
 	}
-	return err
+	return converted, err
 }
 
 // exchange sends a converted request and reads the answer.

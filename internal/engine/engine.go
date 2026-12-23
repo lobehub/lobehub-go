@@ -45,9 +45,11 @@ type Host interface {
 // Request is one attempt to call a model.
 type Request struct {
 	Turn, LLMCall string
-	Start         *loopv1.StartRequest
-	Route         *loopv1.ModelRoute
-	Payload       *js.Object
+	// Step of the turn, from 1.
+	Step    int
+	Start   *loopv1.StartRequest
+	Route   *loopv1.ModelRoute
+	Payload *js.Object
 	// Activations places tools that joined during the run, or is nil.
 	Activations *js.Object
 	// Attempt counts from 1.
