@@ -193,7 +193,7 @@ func resolvePath(p, scope string) string {
 	if absolute || isHomePath(p) {
 		return p
 	}
-	return cleanPath(scope + "/" + p)
+	return path.Clean(scope + "/" + p)
 }
 
 // scopePath is the absolute form of a path in which one contains another.
@@ -204,18 +204,5 @@ func scopePath(p string) string {
 	} else if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}
-	p = cleanPath(p)
-	if len(p) > 1 {
-		return strings.TrimSuffix(p, "/")
-	}
-	return p
-}
-
-// cleanPath is path.normalize of Node, which keeps a trailing slash.
-func cleanPath(p string) string {
-	clean := path.Clean(p)
-	if strings.HasSuffix(p, "/") && clean != "/" {
-		return clean + "/"
-	}
-	return clean
+	return path.Clean(p)
 }

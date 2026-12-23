@@ -80,6 +80,7 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
   const units = ['\0', '\u001a', '\u0007', '\u00078', '\u0038', '\u0001', '\b', '\u0011', '\u003f', '\u00ff', '1', '8', 'c', 'k', '\\', 'aaaaaaaaaa', 'aaaaaaaaaaa', '\u00018', '\u00098', ' 0'];
   for (const source of ['\\xé1', '\\u00é1', '\\x', '\\8', '\\18', '\\118', '\\377', '\\477', '\\400', '[\\c1]', '[\\c_]', '[\\b]', '\\c1', '\\cA', '\\cZ', '\\ca', '\\cz', '\\7', '\\07', '\\70', '\\78', '\\k', '[\\k]', '[(]\\1', '(?:a)\\1', '(?=a)\\1', '(?<=a)\\1', '(?<!a)\\1', '\\(\\1', '^a{10}$', '^a{10,11}$', '(?<a1>a)', '(?<1a>a)', '(?<0a>a)', '(?<9a>a)', '(?<a9>a)', '(?<>a)', '(?<a', '(?<$_>a)', '^\\D$', '^\\W$', '^\\S$', '^[^b]$', '[\\d-x]', '[a-', '[a-\\'])
     for (const text of units) await regexp(source, text);
+  for (const source of ['^(?=a)', '^(?!a)', 'b(?=c)', '^(?=.*c)', '^\\1111$', '^\\777$']) for (const text of ['ba', 'bac', 'ab', 'I1', '?7']) await regexp(source, text);
   for (let unit = 0; unit < 0x3100; unit += 1 + int(600)) for (const source of ['\\s', '\\w', '.', '\\b']) await regexp(source, String.fromCharCode(unit));
   for (let unit = 0; unit < 0x80; unit++) for (const source of ['\\w', '\\W', '\\D', '\\S', '\\b']) await regexp(source, String.fromCharCode(unit));
   for (const unit of ['\ufffe', '\uffff']) for (const source of ['\\W', '\\D', '[^\\ufffe]', '.']) await regexp(source, unit);
@@ -92,6 +93,7 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
   }
   for (const path of ['A:\\x', 'a:', 'Z:/..', 'z:/x/', '@:/x', '[:/x', '`:/x', '{:/x', '1:/x', 'AB:/x']) await record('scopePath', { path }, (input: any) => normalizePathForScope(input.path));
   for (const type of ['exact', 'prefix', 'wildcard', 'regex', 'other']) for (const url of ['ab', 'abc', 'xab', '']) await record('match', { match: { url: { type, pattern: 'ab' } }, arguments: { url } }, (input: any) => (InterventionChecker as any).matchesSecurityRule({ match: input.match }, input.arguments));
+  for (const char of '$()+.?[\\]^{|}*:/-') for (const url of [char, 'x', '']) await record('match', { match: { url: char }, arguments: { url } }, (input: any) => (InterventionChecker as any).matchesSecurityRule({ match: input.match }, input.arguments));
   // Every audit with every argument it reads, alone.
   const audit = (type: string, given: unknown, rest: object = {}) => record('approval', { ...base({ arguments: JSON.stringify(given) }, { dynamic: { type, policy: 'required' } }, { approvalMode: 'manual' }), securityBlacklist: [], enabledToolIds: ['files'], ...rest }, approve);
   for (const file of ['/tmp/x', '/w/a', '../a', 'C:', 'C:/', 'C', 'C:a']) for (const workingDirectory of ['/w', 'C:', 'C:/'])

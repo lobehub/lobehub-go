@@ -146,6 +146,11 @@ const older = () => pick([null, maybe({ modifiedFiles: () => some(25, () => `/e$
 const unit = () => ({ name: pick(['textInput', 'textInput', 'textOutput']), ...pick([{ strategy: 'fixed', rate: 3 }, { strategy: 'tiered', tiers: pick([[{ rate: 1.25, upTo: 1 }, { rate: 2 }], [{ rate: 2 }], []]) }, { strategy: 'lookup', lookup: { pricingParams: pick([['ttl'], ['size']]), prices: pick([{ '1h': 6, '5m': 4 }, { a: 7 }, {}]) } }, { strategy: 'other' }]) });
 const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () => 'p' }, 0.8);
 
+const inputRate = (pricing: any) => {
+  const rate = getTextInputUnitRate(pricing);
+  return (rate !== undefined && pricing.currency === 'CNY' ? rate / USD_TO_CNY : rate) ?? null;
+};
+
 (async () => {
   await record('prompts', {}, () => [chainCompressContext([]).messages[0], compressContextPrefixInstruction({ hasPreservedUserMessage: false, keptRecentMessageCount: 0 })]);
   // A long idle conversation that is compressed early, and what stops that one by one.
@@ -169,6 +174,11 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
   }
   for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
   for (const length of [4000, 4001, 99_999, 100_000, 100_001]) for (const originalCharCount of [undefined, length, length + 1]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'word '.repeat(20_001).slice(0, length), originalCharCount }] }], threshold: 10 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
+  for (const pricingParams of [['ttl'], ['size'], ['size', 'ttl'], undefined]) for (const prices of [{ '1h': 6, '5m': 4 }, { '1h': 6 }, {}]) await record('rate', { units: [{ name: 'textInput', strategy: 'lookup', lookup: { pricingParams, prices } }] }, inputRate);
+  const large = { messages: [{ id: 'u', role: 'user', content: 'x', fileList: [{ id: 'f', content: 'word '.repeat(3000) }] }] };
+  let limit = 0;
+  while (planAttachmentPreviews({ ...large, threshold: limit }).previewFileIds.size > 0) limit++;
+  for (const threshold of [limit - 1, limit]) await record('previews', { ...large, threshold }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
   // The first length a preview makes shorter, and the last it does not.
   const isShorter = (length: number) => planAttachmentPreviews({ messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'z'.repeat(length) }] }], threshold: 0 }).previewFileIds.size > 0;
   let edge = 4001;
@@ -230,10 +240,7 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
     const history = [...rowsOf(2), ...some(2, () => ({ role: 'tool', content: pick(['r'.repeat(2001), 'r'.repeat(1999) + '😀', 'big'.repeat(27_000)]), plugin: { identifier: 'web' } })), ...(chance(0.3) ? [{ role: 'assistant', content: '', tools: [{ arguments: 'a'.repeat(1001) }] }] : [])];
     await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
     await record('resources', { messages: some(40, resourceMessage), previous: some(2, older) }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
-    await record('rate', maybe({ currency: () => pick(['USD', 'CNY']), units: () => some(3, unit) }, 0.9), (pricing: any) => {
-      const rate = getTextInputUnitRate(pricing);
-      return (rate !== undefined && pricing.currency === 'CNY' ? rate / USD_TO_CNY : rate) ?? null;
-    });
+    await record('rate', maybe({ currency: () => pick(['USD', 'CNY']), units: () => some(3, unit) }, 0.9), inputRate);
     await record('summaryModel', { settings: pick([null, maybe({ contextCompression: service, tiers: () => maybe({ flash: service }) })]), deployment: pick([null, service()]) }, (input: any) => {
       const found = resolveContextCompressionModel(input.settings, input.deployment ?? undefined);
       return same(found, resolveContextCompressionModel(null)) ? null : { model: found.model, provider: found.provider };
