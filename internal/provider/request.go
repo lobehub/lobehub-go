@@ -1,0 +1,206 @@
+// Package provider turns one model call into the exact HTTP request LobeHub's
+// TypeScript runtime sends for it. It does no I/O: images, environment
+// variables and model facts are inputs, so production and the offline
+// comparison run the same code.
+package provider
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+)
+
+// Call is one model call before conversion, captured where the TypeScript
+// runtime enters ModelRuntime.chat.
+type Call struct {
+	// Payload is the ChatStreamPayload, tool activation plan included.
+	Payload *js.Object
+	Options Options
+	Route   Route
+	// Env holds the environment variables that change a request. A variable the
+	// conversion reads must be present, with a nil value when it is unset.
+	Env     map[string]*string
+	Assets  Assets
+	Catalog *Catalog
+	// Version is LobeHub's own version, part of the user-agent.
+	Version string
+}
+
+// Options are the call options that reach the request.
+type Options struct {
+	User string
+	// ToolActivationContext is what the TypeScript option getToolActivationContext resolves to.
+	ToolActivationContext *js.Object
+}
+
+// Route is the selected upstream channel.
+type Route struct {
+	Provider string
+	APIType  string
+	// Options are the channel options that change a request: baseURL, sdkType,
+	// modelIdMapping, defaultHeaders, toolResultAnchoring and the like.
+	Options *js.Object
+	// APIKey authenticates the request. Offline runs use a fake one.
+	APIKey string
+	// Rewrites are applied to the finished body, see Rewrites.
+	Rewrites Rewrites
+}
+
+// Header is one request header.
+type Header struct{ Name, Value string }
+
+// Request is what goes upstream.
+type Request struct {
+	Method  string
+	URL     string
+	Headers []Header
+	Body    []byte
+}
+
+// Header returns the value of a header, matched without letter case.
+func (r *Request) Header(name string) string {
+	for _, h := range r.Headers {
+		if strings.EqualFold(h.Name, name) {
+			return h.Value
+		}
+	}
+	return ""
+}
+
+// MissingError lists inputs the conversion needs and did not get. Guessing a
+// default would make the result look verified when it is not.
+type MissingError struct{ Inputs []string }
+
+func (e *MissingError) Error() string { return "missing input: " + strings.Join(e.Inputs, ", ") }
+
+// UnsupportedError marks a route that has not been ported yet.
+type UnsupportedError struct{ What string }
+
+func (e *UnsupportedError) Error() string { return "not supported yet: " + e.What }
+
+// RefusedError is a call the TypeScript runtime also refuses before it sends anything.
+type RefusedError struct {
+	// Type is the LobeHub error type, for example ExceededContextWindow.
+	Type    string
+	Message string
+}
+
+func (e *RefusedError) Error() string { return e.Type + ": " + e.Message }
+
+// conversion carries one call through the port of the TypeScript code.
+type conversion struct {
+	*Call
+	missing []string
+}
+
+func (c *conversion) lack(format string, args ...any) {
+	if input := fmt.Sprintf(format, args...); !slices.Contains(c.missing, input) {
+		c.missing = append(c.missing, input)
+	}
+}
+
+func (c *conversion) env(name string) (string, bool) {
+	value, ok := c.Env[name]
+	if !ok {
+		c.lack("env.%s", name)
+		return "", false
+	}
+	if value == nil {
+		return "", false
+	}
+	return *value, true
+}
+
+func (c *conversion) option(name string) any { return c.Route.Options.Get(name) }
+
+// mappedModel is resolveMappedModelId.
+func (c *conversion) mappedModel(model string) string {
+	if mapped, ok := js.AsObject(c.option("modelIdMapping")).Get(model).(string); ok {
+		return mapped
+	}
+	return model
+}
+
+// Convert builds the request for one call.
+func Convert(call *Call) (*Request, error) {
+	c := &conversion{Call: call}
+	request, err := c.convert()
+	if len(c.missing) > 0 {
+		return nil, &MissingError{Inputs: c.missing}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return request, nil
+}
+
+func (c *conversion) convert() (*Request, error) {
+	if c.Payload == nil {
+		return nil, errors.New("the call has no payload")
+	}
+	payload, plan := detachActivationPlan(c.Payload)
+	switch c.Route.APIType {
+	case "anthropic":
+		return c.anthropicMessages(anthropicRuntime, payload, plan)
+	}
+	return nil, &UnsupportedError{What: "api type " + c.Route.APIType}
+}
+
+// detachActivationPlan takes the tool activation plan off the messages, as
+// ModelRuntime.chat does before any vendor code sees them.
+func detachActivationPlan(payload *js.Object) (*js.Object, *js.Object) {
+	messages, _ := js.AsArray(payload.Get("messages"))
+	var plan *js.Object
+	for _, message := range messages {
+		if p := js.AsObject(js.AsObject(message).Get("toolActivationPlan")); p != nil {
+			plan = p
+			break
+		}
+	}
+	if plan == nil {
+		return payload, nil
+	}
+	return payload.With("messages", mapObjects(messages, func(message *js.Object) *js.Object {
+		if !js.Truthy(message.Get("toolActivationPlan")) {
+			return message
+		}
+		return message.Without("toolActivationPlan")
+	})), plan
+}
+
+func mapObjects(items []any, f func(*js.Object) *js.Object) []any {
+	out := make([]any, len(items))
+	for i, item := range items {
+		if o := js.AsObject(item); o != nil {
+			out[i] = f(o)
+		} else {
+			out[i] = item
+		}
+	}
+	return out
+}
+
+// headerSet joins headers like the fetch Headers class: names ignore letter
+// case and a later value replaces an earlier one.
+type headerSet []Header
+
+func (h *headerSet) set(name, value string) {
+	for i := range *h {
+		if strings.EqualFold((*h)[i].Name, name) {
+			(*h)[i].Value = value
+			return
+		}
+	}
+	*h = append(*h, Header{strings.ToLower(name), value})
+}
+
+func (h *headerSet) setAll(headers *js.Object) {
+	for name, value := range headers.All() {
+		if s, ok := value.(string); ok {
+			h.set(name, s)
+		}
+	}
+}

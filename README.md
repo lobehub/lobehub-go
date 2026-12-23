@@ -210,3 +210,43 @@ To regenerate Go bindings, install protoc and run
 local checkout as its first argument and update `scripts/oss-revision` to
 the public commit containing the matching schema. The generator installs
 pinned Go plugins in a temporary directory.
+
+## Compare model requests
+
+`internal/provider` turns a model call into the upstream HTTP request and must
+send the same bytes as LobeHub's TypeScript runtime. `render-request` replays
+recorded calls and sends the requests to a capture service, which records them
+and answers 400. It connects to no other host and uses a fake credential.
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o render-request ./cmd/render-request
+./render-request -capture https://127.0.0.1:8443 -ca capture-ca.pem -in calls.jsonl -out results.jsonl
+```
+
+A request for `https://api.example.com/v1/messages` arrives at
+`https://<capture>/go/<op>.<seq>.<call>/api.example.com/v1/messages`. Settings
+that depend on the vendor's own address still use the original one.
+
+| Option | Meaning |
+| --- | --- |
+| `-capture` | Capture service, required |
+| `-ca` | PEM certificate that signs the capture service |
+| `-in`, `-out` | JSONL files, standard input and output by default |
+| `-blobs` | Directory with `<sha256>` files for `assets`, by default `blobs` next to the input |
+| `-catalog` | Output of `scripts/export-model-catalog.mts`, for deployments with their own models |
+| `-lobehub-version` | Version for lines without a `version` field |
+| `-concurrency` | Calls in flight, 8 by default |
+
+Each output line has a `status`: `sent`, `refused` (LobeHub refuses the call
+too), `missing` (lists the absent inputs), `unsupported` or `failed`. One call
+never stops the others. The exit code is 1 when a call failed or is
+unsupported, otherwise 2 when inputs are missing, otherwise 0.
+
+Images over the size limits are not encoded again here. The input has to name
+the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`.
+
+After a change of the OSS revision, record the reference requests again:
+
+```sh
+scripts/record-parity.sh <LobeHub checkout at scripts/oss-revision>
+```
