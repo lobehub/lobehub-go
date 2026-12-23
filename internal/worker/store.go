@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/redis/go-redis/v9"
@@ -31,10 +32,14 @@ var (
 	errAbsent     = errors.New("execution missing")
 	errCorrupt    = errors.New("inconsistent durable checkpoint")
 	errSuperseded = errors.New("execution lease superseded")
+	errHandover   = errors.New("worker draining")
 	errBusy       = errors.New("execution already held")
 )
 
-const executionLease = 20 * time.Second
+const (
+	executionLease = 20 * time.Second
+	leaseTick      = time.Second
+)
 
 type phase string
 
@@ -91,6 +96,7 @@ type job struct {
 	acquire                                    bool
 	priorEpoch                                 uint64
 	priorClaim                                 string
+	leased                                     time.Time
 }
 
 type journal struct {
@@ -251,7 +257,7 @@ func (s *journal) nextFair(active map[string]bool, counts map[string]int, last s
 		return nil, err
 	}
 	for _, candidate := range ready {
-		token := newID()
+		token, leased := newID(), time.Now()
 		res, err := s.execute(ctx, candidate.turn, "claim", candidate.turn, newID(), s.workerID, token, executionLease.Milliseconds())
 		if errors.Is(err, errBusy) || errors.Is(err, errAbsent) {
 			continue
@@ -263,7 +269,7 @@ func (s *journal) nextFair(active map[string]bool, counts map[string]int, last s
 		if len(res) != 9 || json.Unmarshal([]byte(res[1].(string)), &j) != nil || j.Turn != candidate.turn || j.WorkspaceKey != candidate.group || j.RecordRevision != uint64(res[5].(int64)) {
 			return nil, errCorrupt
 		}
-		j.token = token
+		j.token, j.leased = token, leased
 		j.Due = int64(candidate.due * 1e6)
 		j.priorEpoch, j.priorClaim = j.Epoch, j.ClaimID
 		j.Epoch, j.ClaimID = uint64(res[3].(int64)), res[4].(string)
@@ -281,24 +287,34 @@ func (s *journal) nextFair(active map[string]bool, counts map[string]int, last s
 }
 
 // Renew only the scheduler token. No host round trip or business write is
-// needed for a Redis heartbeat. Cancellation stops an in-flight external RPC.
+// needed for a Redis heartbeat. A failed renewal does not end the lease that
+// Redis already granted, so keep working and retrying until shortly before it
+// expires. Losing the token to another owner cancels in-flight RPCs at once.
 func (s *journal) keepLease(ctx context.Context, cancel context.CancelFunc, j *job, done chan<- struct{}) {
 	defer close(done)
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(leaseTick)
 	defer tick.Stop()
 	turn, token, epoch := j.Turn, j.token, j.Epoch
 	key := string(j.key())
+	expires := j.leased.Add(executionLease)
 	var known uint64
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			page, err := s.execute(ctx, turn, "renew", token, epoch, executionLease.Milliseconds())
+			started := time.Now()
+			attempt, release := context.WithDeadline(ctx, expires.Add(-leaseTick))
+			page, err := s.execute(attempt, turn, "renew", token, epoch, executionLease.Milliseconds())
+			release()
 			if err != nil {
-				cancel()
-				return
+				if connect.CodeOf(err) != connect.CodeUnavailable || !time.Now().Add(2*leaseTick).Before(expires) {
+					cancel()
+					return
+				}
+				continue
 			}
+			expires = started.Add(executionLease)
 			seq := uint64(page[1].(int64))
 			if seq > known && s.service != nil && s.service.signalOwner(key) {
 				known = seq

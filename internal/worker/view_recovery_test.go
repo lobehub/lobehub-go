@@ -75,17 +75,18 @@ func TestCrashBeforeViewCheckpointAndLostTerminalAck(t *testing.T) {
 				wantOwner = 0
 			}
 			open := func(j *job) *turn {
-				p, err := s.open(ctx, j)
-				if err != nil {
-					t.Fatal(err)
+				tr := &turn{j: j, Service: s, view: s.newView(j)}
+				tr.pub = tr.connect(ctx)
+				if !tr.pub.online() {
+					t.Fatal("gateway unavailable")
 				}
-				return &turn{j: j, Service: s, pub: p, view: s.newView(j)}
+				return tr
 			}
 			// Lose all in-memory progress after the gateway received the frame.
 			first := initial
 			tr := open(&first)
 			tr.view.status(ctx, tr.pub, tr.j, "running")
-			_ = tr.pub.Close()
+			tr.pub.close()
 			recovered := initial
 			active := open(&recovered)
 			active.resumeViews()
@@ -105,7 +106,7 @@ func TestCrashBeforeViewCheckpointAndLostTerminalAck(t *testing.T) {
 			if err := active.notifyEnd(ctx); err != nil {
 				t.Fatal("first notification", err)
 			}
-			_ = active.pub.Close()
+			active.pub.close()
 			if recovered.ViewSeq != baseOwner || recovered.PublicSeq != basePublic {
 				t.Fatal("terminal send mutated durable replay base")
 			}
@@ -115,7 +116,7 @@ func TestCrashBeforeViewCheckpointAndLostTerminalAck(t *testing.T) {
 			if err := retry.notifyEnd(ctx); err != nil {
 				t.Fatal("lost terminal acknowledgement", err)
 			}
-			_ = retry.pub.Close()
+			retry.pub.close()
 		})
 	}
 }

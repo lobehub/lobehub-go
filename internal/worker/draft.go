@@ -100,7 +100,7 @@ func (s *Service) writeDrafts(ctx context.Context) {
 	defer s.wg.Done()
 	for {
 		select {
-		case <-s.stop:
+		case <-s.idle:
 			return
 		case <-ctx.Done():
 			return

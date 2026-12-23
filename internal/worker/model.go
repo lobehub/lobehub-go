@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -140,7 +139,7 @@ func (t *turn) model(ctx context.Context) error {
 		t.view.text(j.Attempt, "")
 		run.StartedAtMs = time.Now().UnixMilli()
 		if j.Scope != "visitor" {
-			_ = t.pub.Publish(ctx, j.Attempt+"-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": run.StartedAtMs}}, run.StartedAtMs))
+			t.publishStart(ctx, &outbound{j.Attempt + "-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": run.StartedAtMs}}, run.StartedAtMs)})
 		}
 		t.speed = loop.Speed{Start: time.Now()}
 		t.observe(mDispatch, t.speed.Start.Sub(preparing))
@@ -406,7 +405,7 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 	var content, reasoning strings.Builder
 	var draft draftProgress
 	var tokens compiler.TextCounter
-	var seq, chunk uint64
+	var seq uint64
 	var evidence, rejection *v1.RequestEvidence
 	var pendingTool *v1.StreamModelResponse
 	var tail *time.Timer
@@ -416,28 +415,12 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			tail.Stop()
 		}
 	}()
-	timer := time.NewTimer(t.nextRenewal())
-	defer timer.Stop()
-	last := time.Time{}
-	sent := 0
-	connected := j.Scope != "visitor"
-	flush := func() {
-		for connected && t.accessLost == nil && sent < content.Len() {
-			end := min(content.Len(), sent+maxChunkBytes)
-			for end < content.Len() && !utf8.RuneStart(content.String()[end]) {
-				end--
-			}
-			chunk++
-			msg := event(j, "stream_chunk", map[string]any{"attemptId": j.Attempt, "textOffset": sent, "chunkType": "text", "content": content.String()[sent:end], "messageId": j.Assistant}, time.Now().UnixMilli())
-			if t.pub.Publish(ctx, fmt.Sprintf("%s-%d", j.Attempt, chunk), msg) != nil {
-				connected = false
-			}
-			sent = end
-			last = time.Now()
-		}
-	}
+	host := t.attend()
+	defer host.timer.Stop()
+	live := &textStream{turn: t}
 	defer func() {
-		flush()
+		t.resumeLive(ctx)
+		live.flush(ctx, content.String())
 		run.Response.Content = content.String()
 		run.Response.Reasoning = reasoning.String()
 		t.view.text(j.Attempt, run.Response.Content)
@@ -455,20 +438,17 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			return evidence
 		case update := <-t.updates():
 			t.toolProgress(ctx, update)
+		case conn := <-t.pub.reopened():
+			t.relive(ctx, conn)
+			live.flush(ctx, content.String())
 		case <-t.signal:
-			if t.store.target(j) > j.Seen {
-				if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
-					return evidence
-				}
-				if err := t.startApproved(parent); err != nil && !errors.Is(err, errInboxAhead) {
-					return evidence
-				}
-			}
-		case <-timer.C:
-			if err := t.sync(ctx); err != nil || t.state.NextIntent == "stopped" {
+			if t.store.target(j) > j.Seen && !host.refresh(ctx, parent) {
 				return evidence
 			}
-			timer.Reset(t.nextRenewal())
+		case <-host.timer.C:
+			if !host.refresh(ctx, parent) {
+				return evidence
+			}
 		case frame, ok := <-frames:
 			if !ok {
 				if ctx.Err() != nil {
@@ -517,10 +497,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				return evidence
 			}
 			seq = f.Seq
-			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && t.store != nil && t.store.db != nil && j.token != "" {
-				if _, err := t.store.execute(ctx, j.Turn, "first", j.token, j.Epoch, j.Attempt, j.AttemptDigest); err != nil {
-					return evidence
-				}
+			if seq == 1 && f.Evidence.GetErrorClass() != "cache_miss" && !host.mark(ctx) {
+				return evidence
 			}
 			if proto.Size(f)-len(f.Evidence.GetRequestJson()) <= maxOutputBytes {
 				if f.MetadataJson != "" && json.Valid([]byte(f.MetadataJson)) {
@@ -597,8 +575,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			reasoning.WriteString(f.ReasoningDelta)
 			if f.TextDelta != "" {
 				t.view.text(j.Attempt, content.String())
-				if time.Since(last) >= 24*time.Millisecond || content.Len()-sent >= maxChunkBytes {
-					flush()
+				if time.Since(live.last) >= 24*time.Millisecond || content.Len()-live.sent >= maxChunkBytes {
+					live.flush(ctx, content.String())
 				}
 			}
 			if f.ErrorMessage != "" || f.Complete && f.FinishReason == "error" {

@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	"github.com/lobehub/lobehub-go/internal/gateway"
 	"github.com/lobehub/lobehub-go/internal/loop"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
@@ -35,7 +34,7 @@ type turn struct {
 	input          *v1.AcquireResponse
 	state          *v1.RecoveryDelta
 	signal         chan struct{}
-	pub            *gateway.Publisher
+	pub            *relay
 	view           *liveView
 	contextJSON    string
 	prefix         []*v1.ModelMessage
@@ -72,11 +71,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 	s.signals.Store(key, t.signal)
 	defer s.signals.Delete(key)
 	defer t.stopTools()
-	defer func() {
-		if t.pub != nil {
-			_ = t.pub.Close()
-		}
-	}()
+	defer func() { t.pub.close() }()
 	if j.Phase == notifying {
 		return t.notifyEnd(ctx)
 	}
@@ -97,7 +92,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		j.TraceIncomplete = true
 		t.restoreDraft(t.state, j.priorEpoch, j.RecordRevision, j.Attempt)
 	}
-	t.renewBy = time.Now().Add(renewInterval)
+	t.renewBy = time.Now().Add(s.renewEvery())
 	if err := validateDelegation(j.Turn, nil, input.Plan); err != nil {
 		return err
 	}
@@ -165,10 +160,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		}
 	}
 	var err error
-	t.pub, err = s.open(ctx, j)
-	if err != nil {
-		return err
-	}
+	t.pub = t.connect(ctx)
 	t.resumeViews()
 	t.view.status(ctx, t.pub, j, "running")
 	if len(t.devices) > 0 && t.state.NextIntent == "actions" {
@@ -188,6 +180,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if err = ctx.Err(); err != nil {
 			return err
 		}
+		t.resumeLive(ctx)
 		if j.Reconcile || s.store.target(j) > j.Seen || t.nextRenewal() <= 0 {
 			if err = t.sync(ctx); err != nil {
 				return err
@@ -196,6 +189,16 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		b := input.Plan.Budget
 		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
+		}
+		if t.draining() && (t.state.NextIntent == "model" || t.state.NextIntent == "actions") {
+			// Tools already running here finish first and keep their receipts.
+			if t.early == nil {
+				return t.handOver()
+			}
+			if err = t.waitTools(ctx); err != nil {
+				return err
+			}
+			continue
 		}
 		switch {
 		case t.state.NextIntent == "interrupted":
@@ -335,6 +338,14 @@ func (t *turn) restore() error {
 	return nil
 }
 
+// handOver leaves the remaining steps to another worker during a rollout.
+func (t *turn) handOver() error {
+	if err := t.checkpoint(running); err != nil {
+		return err
+	}
+	return errHandover
+}
+
 func (t *turn) checkpoint(next phase) error {
 	if t.accessLost != nil {
 		return t.accessLost
@@ -364,6 +375,13 @@ func (t *turn) checkpoint(next phase) error {
 // Redis leases are renewed independently by keepLease. This interval
 // limits the cost of refreshing host authorization for a long-lived call.
 const renewInterval = 90 * time.Second
+
+func (s *Service) renewEvery() time.Duration {
+	if s.cfg.renewal > 0 {
+		return s.cfg.renewal
+	}
+	return renewInterval
+}
 
 func (t *turn) nextRenewal() time.Duration { return time.Until(t.renewBy) }
 
@@ -623,12 +641,16 @@ func (t *turn) notifyEnd(ctx context.Context) error {
 	// when the publisher has already accepted one or both of them.
 	terminalJob := *t.j
 	j := &terminalJob
-	if t.pub == nil {
-		pub, err := t.open(ctx, j)
+	// Only this final delivery needs the gateway. The result is already
+	// committed, and the job stays in this phase until all of it is accepted.
+	if !t.pub.online() {
+		t.pub.close()
+		t.pub = t.relay(ctx, j)
+		conn, err := t.pub.dial(ctx)
 		if err != nil {
 			return err
 		}
-		t.pub = pub
+		t.pub.conn = conn
 	}
 	if t.view == nil {
 		t.view = &liveView{data: &v1.SnapshotResponse{}}

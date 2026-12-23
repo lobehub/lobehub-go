@@ -54,7 +54,7 @@ func (t *turn) sync(ctx context.Context) error {
 	}
 	t.input.Plan.LeaseUntilMs = r.LeaseUntilMs
 	j.Reconcile = false
-	t.renewBy = started.Add(renewInterval)
+	t.renewBy = started.Add(t.renewEvery())
 	if heartbeat && t.state.NextIntent != "stopped" {
 		if _, err := t.progress(call, &v1.SaveProgressRequest{Heartbeat: true}); err != nil {
 			return err

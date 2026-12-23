@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,7 +40,16 @@ func run() error {
 		}
 		concurrency = n
 	}
+	grace, err := shutdownGrace(os.Getenv("LOOP_SHUTDOWN_GRACE"))
+	if err != nil {
+		return err
+	}
+	var previous []string
+	if raw := os.Getenv("LOOP_SERVICE_TOKEN_PREVIOUS"); raw != "" {
+		previous = strings.Split(raw, ",")
+	}
 	svc, err := worker.New(worker.Config{
+		PreviousServiceTokens: previous,
 		TraceS3: worker.TraceS3Config{
 			Endpoint:        os.Getenv("LOOP_TRACE_S3_ENDPOINT"),
 			Region:          os.Getenv("LOOP_TRACE_S3_REGION"),
@@ -70,7 +80,20 @@ func run() error {
 		}
 	}
 	svc.Drain()
-	grace, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	limit, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
-	return errors.Join(err, srv.Shutdown(grace), svc.Shutdown(grace))
+	return errors.Join(err, srv.Shutdown(limit), svc.Shutdown(limit))
+}
+
+// An answer or tool in flight cannot move to another worker. The default covers
+// a long answer; the platform must allow at least as much before killing us.
+func shutdownGrace(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 10 * time.Minute, nil
+	}
+	grace, err := time.ParseDuration(raw)
+	if err != nil || grace <= 0 {
+		return 0, errors.New("invalid LOOP_SHUTDOWN_GRACE")
+	}
+	return grace, nil
 }

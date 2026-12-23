@@ -13,7 +13,6 @@ import (
 	"connectrpc.com/connect"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/device"
-	"github.com/lobehub/lobehub-go/internal/gateway"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 	"google.golang.org/protobuf/proto"
 )
@@ -136,7 +135,10 @@ func (v *liveView) text(attempt, text string) {
 // crash can lose the most recent worker-side sequence. The opening ACK is
 // scoped to this publisher and epoch, never to a different execution.
 func (t *turn) resumeViews() {
-	owner, public := t.pub.ViewCursors()
+	if !t.pub.online() {
+		return
+	}
+	owner, public := t.pub.conn.ViewCursors()
 	t.view.mu.Lock()
 	defer t.view.mu.Unlock()
 	t.j.ViewSeq = max(t.j.ViewSeq, owner)
@@ -144,7 +146,7 @@ func (t *turn) resumeViews() {
 	t.view.data.ViewSeq, t.view.publicSeq = t.j.ViewSeq, t.j.PublicSeq
 }
 
-func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kind, entity string, version uint64, payload any) error {
+func (v *liveView) emit(ctx context.Context, pub publisher, j *job, kind, entity string, version uint64, payload any) error {
 	scope := ""
 	if j.Scope == "visitor" {
 		scope = "visitor"
@@ -181,7 +183,7 @@ func (v *liveView) emit(ctx context.Context, pub *gateway.Publisher, j *job, kin
 	return emitScope(ctx, pub, j, "owner", j.ViewSeq, kind, entity, version, payload)
 }
 
-func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) error {
+func emitScope(ctx context.Context, pub publisher, j *job, scope string, seq uint64, kind, entity string, version uint64, payload any) error {
 	if pub == nil {
 		return nil
 	}
@@ -194,14 +196,20 @@ func emitScope(ctx context.Context, pub *gateway.Publisher, j *job, scope string
 	return pub.Publish(ctx, key, event(j, "loop_view", body, at))
 }
 
-func (v *liveView) status(ctx context.Context, pub *gateway.Publisher, j *job, status string) {
+func (v *liveView) currentStatus() string {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.data.Status
+}
+
+func (v *liveView) status(ctx context.Context, pub publisher, j *job, status string) {
 	v.mu.Lock()
 	v.data.Status = status
 	v.mu.Unlock()
 	v.emit(ctx, pub, j, "turn.updated", j.Turn, j.ViewSeq+1, map[string]any{"status": status, "turnId": j.Turn, "operationId": j.Operation, "generation": j.Generation, "assistantMessageId": j.Assistant})
 }
 
-func (v *liveView) action(ctx context.Context, pub *gateway.Publisher, j *job, a *v1.Action) {
+func (v *liveView) action(ctx context.Context, pub publisher, j *job, a *v1.Action) {
 	if a.GetProposal().GetCall() == nil {
 		return
 	}
