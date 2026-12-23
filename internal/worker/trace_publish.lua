@@ -30,7 +30,7 @@ if not deleting and (get('retired') or num('expires')<=now) then
   return 0
 end
 if deleting and not get('retired') then return -1 end
-local consumed=deleting and num('bytes') or num('batchBytes')
+local consumed=(deleting or action=='quarantine') and num('bytes') or num('batchBytes')
 local total=tonumber(redis.call('HGET',stats,'bytes') or 0)
 if not total or consumed<0 or num('bytes')<consumed or total<consumed then return -1 end
 if not deleting and (not get('count') or num('count')>redis.call('LLEN',queue) or
@@ -49,6 +49,7 @@ if deleting then
   local expires=get('expires')
   local reason=get('retired')
   redis.call('HINCRBY',stats,'bytes',-consumed)
+  if num('held')>0 then redis.call('HINCRBY',stats,'held',-num('held')) end
   local ids=redis.call('SPOP',events,256)
   if #ids>0 then redis.call('XDEL',feed,unpack(ids)) end
   redis.call('ZADD',tombstones,now+86400000,cursor)
@@ -67,7 +68,14 @@ else
   if action=='quarantine' then
     -- Never discard disputed bytes as successfully archived. Isolate only
     -- this operation and allow its normal retention cleanup to reclaim it.
-    redis.call('HSET',meta,'blocked',1,'loss',1)
+    redis.call('HSET',meta,'blocked',1,'loss',1,'bytes',0)
+    -- They leave the shared quota at once, or one conflict could stop every
+    -- other recording of this partition. A small allowance keeps them bounded.
+    redis.call('HINCRBY',stats,'bytes',-consumed)
+    if tonumber(redis.call('HGET',stats,'held') or 0)+consumed<=8388608 then
+      redis.call('HSET',meta,'held',consumed)
+      redis.call('HINCRBY',stats,'held',consumed)
+    else redis.call('UNLINK',queue) end
     redis.call('HINCRBY',stats,'lost',1)
   else
     redis.call('HINCRBY',stats,'bytes',-consumed)

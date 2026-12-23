@@ -168,6 +168,11 @@ func TestTracePressureAndQuarantine(t *testing.T) {
 			if mode != "quota" && (db.LLen(ctx, k[1]).Val() != 2 || db.HGet(ctx, k[0], "blocked").Val() != "1") {
 				t.Fatal("lost disputed evidence")
 			}
+			// Other operations of this partition record on. Only the evidence of
+			// a few conflicts stays, in its own allowance.
+			if mode != "quota" && (db.HGet(ctx, k[2], "bytes").Val() != "0" || db.HGet(ctx, k[2], "held").Val() == "0") {
+				t.Fatal("disputed evidence occupies the shared quota", db.HGetAll(ctx, k[2]).Val())
+			}
 			if err := d.ship(ctx, op); err != nil || readPublication(t, d, op).Revision != 1 {
 				t.Fatal("unbounded retry on disputed evidence")
 			}
@@ -180,7 +185,31 @@ func TestTracePressureAndQuarantine(t *testing.T) {
 			if db.LLen(ctx, k[1]).Val() != 0 || len(a.objects) != 0 {
 				t.Fatal("retained expired evidence")
 			}
+			if held := db.HGet(ctx, k[2], "held").Val(); mode != "quota" && held != "0" {
+				t.Fatal("leaked the evidence allowance", held)
+			}
 		})
+	}
+}
+
+func TestDisputedEvidenceIsBounded(t *testing.T) {
+	s, a := traceFixture(t)
+	ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-pressure"
+	k := d.keys(op)
+	const others = 8 << 20
+	if err := db.HSet(ctx, k[2], "held", others).Err(); err != nil {
+		t.Fatal(err)
+	}
+	stageTraceFixtureUnchecked(t, s, op, 2)
+	d.archive = &conflictingArchive{traceArchive: a}
+	if err := d.ship(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if db.LLen(ctx, k[1]).Val() != 0 || db.HGet(ctx, k[2], "bytes").Val() != "0" || db.HGet(ctx, k[2], "held").Val() != strconv.Itoa(others) {
+		t.Fatal("disputed evidence is unbounded", db.HGetAll(ctx, k[2]).Val())
+	}
+	if p := readPublication(t, d, op); p.State != "incomplete" {
+		t.Fatal(p)
 	}
 }
 
