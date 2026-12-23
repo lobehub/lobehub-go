@@ -189,15 +189,13 @@ To exercise PTY creation and capability discovery on a gateway that devices conn
 go test -count=1 -v -run 'TestWorker$' ./internal/devicetool
 ```
 
-Set `LOBEHUB_CHECKOUT` to a trusted application checkout with dependencies installed to run `go test -race -count=1 -run TestProductFileVersion ./internal/gateway`. The test uses the application's device client and path checks. It swaps regular files for byte-identical replacements and counts mutation callbacks in a temporary directory.
-
-With `LOBEHUB_CHECKOUT`, `LOOP_GATEWAY_FIXTURES` and Bun on the path, run
+With `LOBEHUB_CHECKOUT` set to a trusted application checkout with dependencies installed, `LOOP_GATEWAY_FIXTURES` and Bun on the path, run
 
 ```sh
 go test -race -count=1 -v -run 'TestProductMCPCancellation|TestLocalGatewayPeers' ./internal/gateway
 ```
 
-`TestProductMCPCancellation` starts the application CLI handlers and Device Gateway client with a temporary home. A loopback host issues synthetic one-use grants. A second handler counts calls and watches the HTTP stream at the MCP endpoint. Each gateway path must cancel the matching parked call, release a second call on device loss, complete a new call after reconnect and cancel a fourth before its first progress response. An incorrect operation, action, tool, session or Workspace must leave that last call running. The CLI must exit within two seconds of verification. These tests measure transport cancellation. A tool's external effects can remain unknown until the host receives a verified result.
+`TestProductMCPCancellation` starts the application CLI handlers and Device Gateway client with a temporary home. A loopback host issues synthetic one-use grants. A second handler counts calls and watches the HTTP stream at the MCP endpoint. Each gateway path must cancel the matching parked call, release a second call on device loss, complete a new call after reconnect and cancel a fourth before its first progress response. An incorrect operation, action, tool, session or Workspace must leave that last call running. The CLI must exit within two seconds of verification. On the Worker it ends itself, as `lh connect` does, because the Worker never answers the close frame of a device. These tests measure transport cancellation. A tool's external effects can remain unknown until the host receives a verified result.
 
 `TestLocalGatewayPeers` requires only `LOOP_GATEWAY_FIXTURES`. It waits for reciprocal close frames on the owner, Workspace and both service connections. Without the fixture directories, only the standalone MCP case runs when `LOBEHUB_CHECKOUT` is set.
 

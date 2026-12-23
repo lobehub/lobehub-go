@@ -8,22 +8,20 @@ const { disposeDeviceMcp } = await import(src + '/apps/cli/src/device/mcp.ts');
 
 const gatewayUrl = process.env.TEST_GATEWAY!;
 const serverUrl = process.env.TEST_HOST!;
+const workspaceId = process.env.TEST_WORKSPACE || undefined;
 const auth = () => ({ serverUrl, token: 'fixture', tokenType: 'apiKey', userId: 'owner' });
 const client = new GatewayClient({
   autoReconnect: false,
   channel: 'cli',
   deviceId: 'test',
   gatewayUrl,
-  issueLoopTicket: async () => ({
-    expiresAtMs: Date.now() + 60_000,
-    gatewayUrl,
-    token: process.env.TEST_TICKET,
-  }),
   serverUrl,
-  token: '',
+  // A Go gateway takes a ticket of the server, a Worker the login itself.
+  token: process.env.TEST_LOGIN || process.env.TEST_TICKET!,
+  tokenType: 'jwt',
   tunnel: false,
   userId: 'owner',
-  workspaceId: 'team',
+  workspaceId,
 });
 let requests = 0;
 let finished = 0;
@@ -32,15 +30,15 @@ bindGatewayClientHandlers(
   client,
   {
     activity: { begin: () => () => finished++ },
-    delegated: true,
     error: () => errors++,
     getAuth: auth,
     getToolAuth: auth,
     info: () => {},
     maintenance: { run: (task: () => Promise<void>) => task() },
     recordRequest: () => requests++,
+    work: { keepFor: () => {}, run: (_kind: string, task: () => Promise<void>) => task() },
   },
-  'team',
+  workspaceId,
 );
 
 async function connect() {
@@ -64,3 +62,5 @@ for await (const instruction of createInterface({ input: process.stdin })) {
 }
 await client.disconnect();
 await disposeDeviceMcp();
+// The Worker never answers the close of a device, so `lh connect` ends itself.
+if (process.env.TEST_LOGIN) process.exit(0);
