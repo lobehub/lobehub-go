@@ -124,9 +124,6 @@ func (f *facts) answer(arguments string) *js.Object {
 	if f.mcp() {
 		return nil
 	}
-	if known := builtins[f.identifier]; !slices.Contains(known, f.api) {
-		return unknownAPI(f.identifier, f.api, known)
-	}
 	if f.id == "" {
 		label := "Local System"
 		if f.identifier == browser {
@@ -222,11 +219,8 @@ func (c *call) deviceCall(ctx context.Context) deviceCall {
 		return deviceCall{deviceMCP, "execute", c.ticket(c.MCPKey, c.until.UnixMilli())}
 	}
 	var as signIn
-	if _, ok := c.command(); ok && c.Tokens != nil && c.scope.GetVisitor() == nil {
-		// Without a token `lh` works with the sign-in of the device.
-		if token, server, err := c.Tokens.DeviceToken(ctx, c.turn, c.scope, c.id); err == nil {
-			as = signIn{token, server}
-		}
+	if _, ok := c.command(); ok && c.scope.GetVisitor() == nil {
+		as = c.signedIn(ctx)
 	}
 	args, _ := c.localArguments(as)
 	return deviceCall{localSystem, c.api, args}

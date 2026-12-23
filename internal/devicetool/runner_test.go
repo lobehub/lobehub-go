@@ -23,6 +23,7 @@ import (
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/device"
+	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/testredis"
@@ -35,12 +36,15 @@ type world struct {
 	client device.Client
 	secret string
 
-	mu      sync.Mutex
-	hosted  []*loopv1.ExecuteToolRequest
-	host    func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error)
-	stuck   bool
-	devices enrolled
-	token   string
+	mu     sync.Mutex
+	hosted []*loopv1.ExecuteToolRequest
+	host   func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error)
+	stuck  bool
+	access access
+	routes SharedRoutes
+	// signs makes a token, or nil without a key.
+	signs  func() string
+	signed int
 }
 
 func newWorld(t *testing.T) *world {
@@ -64,12 +68,27 @@ func newWorld(t *testing.T) *world {
 		}
 		server.Close()
 	})
-	return &world{t: t, hub: hub, client: device.Client{BaseURL: server.URL, ServiceToken: config.ServiceToken}, secret: config.JWTSecret, devices: enrolled{owner: Enrollment{UserID: "alice"}}}
+	db, err := durable.Open(config.CheckpointRedisURL, config.DeploymentID, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return &world{
+		t: t, hub: hub, client: device.Client{BaseURL: server.URL, ServiceToken: config.ServiceToken}, secret: config.JWTSecret,
+		access: access{owner: Enrollment{UserID: "alice"}}, routes: SharedRoutes{db, config.DeploymentID},
+	}
 }
 
 // ExecuteTool is the host.
 func (w *world) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
 	w.mu.Lock()
+	if request.GetApiName() == "sign_device_run" {
+		defer w.mu.Unlock()
+		if w.signed++; w.signs == nil || request.GetArgumentsJson() != `{"deviceId":"laptop"}` || request.GetDispatchId() != "call-1/sign_device_run" {
+			return connect.NewError(connect.CodeInternal, errors.New("no key"))
+		}
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: w.signs(), Success: true}}})
+	}
 	w.hosted = append(w.hosted, request)
 	w.mu.Unlock()
 	if w.stuck {
@@ -80,21 +99,22 @@ func (w *world) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequ
 		return connect.NewError(connect.CodeInternal, errors.New("the host is broken"))
 	}
 	result, err := w.host(request)
-	if err != nil {
+	if err = errors.Join(err, ctx.Err()); err != nil {
 		return err
 	}
 	return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: result}})
 }
 
-func (w *world) DeviceToken(context.Context, string, *loopv1.TurnScope, string) (string, string, error) {
-	if w.token == "" {
-		return "", "", errors.New("no key")
-	}
-	return w.token, "https://lobehub.test", nil
+// runner is a new worker.
+func (w *world) runner() *Runner {
+	return New(Config{Gateway: w.client, Access: w.access, Host: w, Routes: w.routes, MCPKey: []byte("key")})
 }
 
-func (w *world) runner() *Runner {
-	return New(Config{Gateway: w.client, Devices: w.devices, Host: w, Tokens: w, MCPKey: []byte("key")})
+// fromHost makes the host answer every call.
+func (w *world) fromHost() {
+	w.host = func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
+		return &loopv1.ToolResult{Content: "from the host", Success: true}, nil
+	}
 }
 
 // laptop is a connected device.
@@ -123,7 +143,7 @@ func (w *world) connect() *laptop {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	ws.SetReadLimit(2 << 20)
+	ws.SetReadLimit(16 << 20)
 	w.t.Cleanup(func() { ws.CloseNow() })
 	l := &laptop{w, ws}
 	l.send(map[string]any{"type": "auth", "tokenType": "jwt", "token": token})
@@ -155,7 +175,7 @@ func (l *laptop) answer(id, result string) {
 
 // request is a call to the laptop.
 func request(identifier, api, arguments string, facts ...any) *loopv1.ExecuteToolRequest {
-	own := js.Obj("id", "laptop", "workingDirectory", "/work", "timeoutMs", 60_000.0, "sandbox", false, "again", false).Assign(js.Obj(facts...))
+	own := js.Obj("id", "laptop", "workingDirectory", "/work", "timeoutMs", 60_000.0, "sandbox", false, "binding", js.Obj()).Assign(js.Obj(facts...))
 	return &loopv1.ExecuteToolRequest{
 		TurnId: "op1", DispatchId: "call-1", ToolCallId: "toolu_1", Identifier: identifier, ApiName: api, ArgumentsJson: arguments, Source: "builtin",
 		Scope: &loopv1.TurnScope{UserId: "alice", AgentId: "agt", TopicId: "tpc"}, DeadlineMs: time.Now().Add(20 * time.Second).UnixMilli(),
@@ -199,6 +219,22 @@ func (w *world) run(request *loopv1.ExecuteToolRequest) reply {
 	return <-w.start(w.t.Context(), request)
 }
 
+// saved is all that Redis holds of this world.
+func (w *world) saved() (all string) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	for i := range durable.Partitions {
+		keys, err := w.routes.Redis.Keys(ctx, durable.Prefix(w.routes.Deployment, i)+"*").Result()
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, key := range keys {
+			all += key + " " + w.routes.Redis.Get(ctx, key).Val() + fmt.Sprintln(w.routes.Redis.HGetAll(ctx, key).Val())
+		}
+	}
+	return all
+}
+
 func (w *world) sent(want uint64) {
 	w.t.Helper()
 	if got := w.hub.Stats().Dispatches; got != want {
@@ -225,7 +261,7 @@ func field(text string, path ...string) any {
 
 func TestCall(t *testing.T) {
 	w := newWorld(t)
-	w.token = "run-token"
+	w.signs = func() string { return `{"token":"run-token","server":"https://lobehub.test"}` }
 	l := w.connect()
 	done := w.start(t.Context(), request(localSystem, "runCommand", `{"command":"echo \"<hi>\"","cwd":"/etc"}`))
 	call := l.next("tool_call_request")
@@ -242,6 +278,9 @@ func TestCall(t *testing.T) {
 	if got.events[0].GetAccepted() == nil || len(got.events) != 2 {
 		t.Error("the call was not accepted before it ran")
 	}
+	if saved := w.saved(); !strings.Contains(saved, "device-route:") || !strings.Contains(saved, "tool_call") && !strings.Contains(saved, "runCommand") || strings.Contains(saved, "run-token") {
+		t.Error(saved)
+	}
 	result := got.result()
 	if result.GetStateJson() != `{"exitCode":0,"stdout":"<hi>"}` || result.GetErrorJson() != "" || field(result.GetMetadataJson(), "attempts") != 1.0 || result.GetFinishedAtMs() < result.GetStartedAtMs() {
 		t.Error(result)
@@ -249,20 +288,81 @@ func TestCall(t *testing.T) {
 	w.sent(1)
 }
 
+// away checks that the host makes the call and nobody else, however often it is
+// asked for.
+func (w *world) away(t *testing.T, r *loopv1.ExecuteToolRequest) {
+	t.Helper()
+	w.fromHost()
+	for range 2 {
+		w.hosted = nil
+		got := w.run(r)
+		expect(t, got, "from the host", true, "")
+		if len(w.hosted) != 1 || w.hosted[0].GetDispatchId() != r.GetDispatchId() || w.hosted[0].GetArgumentsJson() != r.GetArgumentsJson() || len(got.events) != 1 {
+			t.Error(got.events, w.hosted)
+		}
+	}
+}
+
+// The host waits for a device, wakes it, or finds it at the previous gateway.
 func TestOffline(t *testing.T) {
 	w := newWorld(t)
-	got := w.run(request(localSystem, "readFile", `{"path":"a"}`))
-	expect(t, got, gatewayFailure(503, offlineBody).Get("content").(string), false, `DEVICE_OFFLINE`)
-	if field(got.result().GetErrorJson(), "kind") != "stop" {
-		t.Error(got.result().GetErrorJson())
+	call := request(localSystem, "writeFile", `{"path":"a","content":"b"}`)
+	w.away(t, call)
+	if late := w.hosted[0].GetDeadlineMs() - call.GetDeadlineMs(); late != 45_000 {
+		t.Errorf("the device gets %d ms more to come back", late)
 	}
+	// It may be running the call when the device is back here.
+	w.connect()
+	w.away(t, call)
 	w.sent(0)
 }
 
 func TestUnreachable(t *testing.T) {
 	w := newWorld(t)
 	w.client.BaseURL = "http://127.0.0.1:1"
-	expect(t, w.run(request(localSystem, "readFile", `{"path":"a"}`)), unreachable().Get("content").(string), false, `DEVICE_GATEWAY_UNREACHABLE: fetch failed`)
+	w.away(t, request(localSystem, "readFile", `{"path":"a"}`))
+}
+
+func TestWithoutAGateway(t *testing.T) {
+	w := newWorld(t)
+	w.fromHost()
+	call := request(localSystem, "readFile", `{"path":"a"}`)
+	run := func() (got reply) {
+		r := w.runner()
+		r.Gateway = nil
+		got.err = r.ExecuteTool(t.Context(), call, func(event *loopv1.ExecuteToolEvent) error { got.events = append(got.events, event); return nil })
+		return got
+	}
+	expect(t, run(), "from the host", true, "")
+	// A worker that has one goes the same way.
+	w.connect()
+	w.away(t, call)
+	// The host must not repeat what a device got.
+	call.DispatchId = "call-2"
+	w.route(call, route{Owner: w.access.owner, By: "before"})
+	w.hosted = nil
+	if got := run(); connect.CodeOf(got.err) != connect.CodeUnavailable || len(w.hosted) != 0 {
+		t.Error(got, w.hosted)
+	}
+	w.sent(0)
+}
+
+// route is what another worker saved.
+func (w *world) route(r *loopv1.ExecuteToolRequest, way route) {
+	w.t.Helper()
+	raw, _ := json.Marshal(way)
+	if now, err := w.routes.Swap(w.t.Context(), r.GetTurnId(), r.GetDispatchId(), "", string(raw)); err != nil || now != string(raw) {
+		w.t.Fatal(now, err)
+	}
+}
+
+func (w *world) routed(r *loopv1.ExecuteToolRequest) (way route) {
+	w.t.Helper()
+	raw, err := w.routes.Get(w.t.Context(), r.GetTurnId(), r.GetDispatchId())
+	if err != nil || raw == "" || json.Unmarshal([]byte(raw), &way) != nil {
+		w.t.Fatal(raw, err)
+	}
+	return way
 }
 
 // A device that lost its connection answers over the next one.
@@ -292,22 +392,174 @@ func TestTakeover(t *testing.T) {
 	// The device is in a new session by then, and gets nothing again.
 	l.ws.CloseNow()
 	l = w.connect()
-	second := w.start(t.Context(), request(localSystem, "writeFile", `{"path":"a","content":"b"}`, "again", true))
+	second := w.start(t.Context(), request(localSystem, "writeFile", `{"path":"a","content":"b"}`))
 	time.Sleep(400 * time.Millisecond)
 	l.answer(id, `{"content":"written","success":true}`)
 	expect(t, <-second, "written", true, "")
-	expect(t, w.run(request(localSystem, "writeFile", `{"path":"a","content":"b"}`, "again", true)), "written", true, "")
+	expect(t, w.run(request(localSystem, "writeFile", `{"path":"a","content":"b"}`)), "written", true, "")
 	w.sent(1)
 }
 
 // The first worker died before the call got out.
 func TestTakeoverOfAnUnsentCall(t *testing.T) {
 	w := newWorld(t)
+	call := request(localSystem, "readFile", `{"path":"a"}`)
+	w.route(call, route{Owner: w.access.owner, By: "before"})
 	l := w.connect()
-	done := w.start(t.Context(), request(localSystem, "readFile", `{"path":"a"}`, "again", true))
+	done := w.start(t.Context(), call)
 	l.answer(l.next("tool_call_request").RequestID, `{"content":"text","success":true}`)
 	expect(t, <-done, "text", true, "")
 	w.sent(1)
+}
+
+func TestTakeoverOfAnUnsentCallOfAnAbsentDevice(t *testing.T) {
+	w := newWorld(t)
+	call := request(localSystem, "readFile", `{"path":"a"}`)
+	w.route(call, route{Owner: w.access.owner, By: "before"})
+	w.fromHost()
+	expect(t, w.run(call), "from the host", true, "")
+	if !w.routed(call).Host {
+		t.Error("the next worker does not know that the host has the call")
+	}
+	w.sent(0)
+}
+
+// What a device did is told even if the run may not use it anymore.
+func TestTakeoverWithoutPermission(t *testing.T) {
+	w := newWorld(t)
+	l := w.connect()
+	call := request(localSystem, "writeFile", `{"path":"a","content":"b"}`)
+	ctx, leave := context.WithCancelCause(t.Context())
+	first := w.start(ctx, call)
+	id := l.next("tool_call_request").RequestID
+	leave(errors.New("the worker leaves"))
+	<-first
+	w.access.gone, w.access.changed, w.access.off = true, true, true
+	l.answer(id, `{"content":"written","success":true}`)
+	expect(t, w.run(call), "written", true, "")
+	w.sent(1)
+	if len(w.hosted) != 0 {
+		t.Error(w.hosted)
+	}
+}
+
+// meddler is another worker that acts while the gateway answers.
+type meddler struct {
+	Gateway
+	after func()
+}
+
+func (g *meddler) Lookup(ctx context.Context, target device.Target) (device.Info, error) {
+	info, err := g.Gateway.Lookup(ctx, target)
+	g.after()
+	return info, err
+}
+
+// A worker that lost the turn without knowing must not send the call beside the
+// one that has it.
+func TestTwoWorkers(t *testing.T) {
+	for name, online := range map[string]bool{"online": true, "offline": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.fromHost()
+			if online {
+				w.connect()
+			}
+			call := request(localSystem, "readFile", `{"path":"a"}`)
+			r := w.runner()
+			r.Gateway = &meddler{w.client, func() { w.route(call, route{Owner: w.access.owner, By: "other"}) }}
+			err := r.ExecuteTool(t.Context(), call, func(*loopv1.ExecuteToolEvent) error { return nil })
+			if connect.CodeOf(err) != connect.CodeUnavailable || len(w.hosted) != 0 {
+				t.Error(err, w.hosted)
+			}
+			w.sent(0)
+		})
+	}
+}
+
+// vanishing is a gateway whose device got the call from another worker and left
+// before anyone asked again.
+type vanishing struct {
+	Gateway
+	probed int
+}
+
+func (g *vanishing) Probe(ctx context.Context, request device.Request) (device.Result, error) {
+	if g.probed++; g.probed == 1 {
+		return g.Gateway.Probe(ctx, request)
+	}
+	return device.Result{Status: "completed", Result: json.RawMessage(`{"content":"written","success":true}`)}, nil
+}
+
+func TestCallThatGotOutJustBefore(t *testing.T) {
+	w := newWorld(t)
+	w.fromHost()
+	call := request(localSystem, "writeFile", `{"path":"a","content":"b"}`)
+	w.route(call, route{Owner: w.access.owner, By: "before"})
+	r, got := w.runner(), reply{}
+	r.Gateway = &vanishing{Gateway: w.client}
+	got.err = r.ExecuteTool(t.Context(), call, func(event *loopv1.ExecuteToolEvent) error { got.events = append(got.events, event); return nil })
+	expect(t, got, "written", true, "")
+	if len(w.hosted) != 0 {
+		t.Error("the host made the call again")
+	}
+}
+
+// broken is a gateway that knows of no call and then gets out of reach.
+type broken struct {
+	Gateway
+	check func()
+}
+
+func (g broken) Lookup(context.Context, device.Target) (device.Info, error) {
+	g.check()
+	return device.Info{}, errors.New("connection refused")
+}
+
+// The worker before may have the call on its way to the gateway, so nobody can
+// say that no device gets it.
+func TestTakeoverBeforeTheGatewayBreaks(t *testing.T) {
+	w := newWorld(t)
+	w.fromHost()
+	call := request(localSystem, "writeFile", `{"path":"a","content":"b"}`)
+	call.DeadlineMs = time.Now().Add(connectTime + time.Second).UnixMilli()
+	before := route{Owner: w.access.owner, By: "before"}
+	w.route(call, before)
+	r, got := w.runner(), reply{}
+	r.Gateway = broken{w.client, func() {
+		if w.routed(call) == before {
+			t.Error("the worker before may still send the call")
+		}
+	}}
+	got.err = r.ExecuteTool(t.Context(), call, func(event *loopv1.ExecuteToolEvent) error { got.events = append(got.events, event); return nil })
+	expect(t, got, timedOut(60_000).Get("content").(string), false, "TIMEOUT")
+	if len(w.hosted) != 0 {
+		t.Error("the host made the call again")
+	}
+}
+
+// The host hears of a stop from the engine and still says what the tool did.
+func TestStopAtTheHost(t *testing.T) {
+	for name, cause := range map[string]error{"stop": engine.ErrStopped, "the worker leaves": context.Canceled} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			asked := make(chan struct{})
+			w.host = func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
+				close(asked)
+				time.Sleep(500 * time.Millisecond)
+				return &loopv1.ToolResult{Content: "half"}, nil
+			}
+			ctx, stop := context.WithCancelCause(t.Context())
+			done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`))
+			<-asked
+			stop(cause)
+			if cause == engine.ErrStopped {
+				expect(t, <-done, "half", false, "")
+			} else if got := <-done; got.err == nil {
+				t.Error("held the line for a worker that left")
+			}
+		})
+	}
 }
 
 func TestStop(t *testing.T) {
@@ -415,7 +667,7 @@ func TestLeastTime(t *testing.T) {
 func TestPermission(t *testing.T) {
 	w := newWorld(t)
 	w.connect()
-	w.devices.gone = true
+	w.access.gone = true
 	lost := request(localSystem, "readFile", `{"path":"a"}`)
 	workspace := "ws"
 	lost.Scope.WorkspaceId = &workspace
@@ -424,11 +676,129 @@ func TestPermission(t *testing.T) {
 	if field(got.result().GetErrorJson(), "workspaceId") != "ws" {
 		t.Error(got.result().GetErrorJson())
 	}
-	w.devices.gone = false
+	w.access.gone = false
 	visit := request(browser, "navigate", `{"url":"https://a.test"}`)
 	visit.Scope.Visitor = &loopv1.Visitor{UserId: "bob"}
 	expect(t, w.run(visit), "The tool API lobe-browser:navigate is not available in this shared conversation.", false, "SHARE_GATE_BLOCKED")
 	w.sent(0)
+}
+
+func TestTurnedOffTool(t *testing.T) {
+	w := newWorld(t)
+	w.connect()
+	w.access.off = true
+	const text = "The tool \"readFile\" has been disabled by the user and cannot be executed. Please inform the user that this tool is currently disabled and can be re-enabled in Settings > Connectors."
+	// The check comes before the one of the arguments.
+	got := w.run(request(localSystem, "readFile", `{"path":`, "resultMaxLength", 10.0))
+	expect(t, got, text, true, "")
+	if want := string(js.Stringify(js.Obj("content", []any{js.Obj("text", text, "type", "text")}, "isError", false))); got.result().GetStateJson() != want || field(got.result().GetMetadataJson(), "executionTime") != 0.0 {
+		t.Error(got.result())
+	}
+	w.access.err = errors.New("no database")
+	l := w.connect()
+	done := w.start(t.Context(), request(localSystem, "readFile", `{"path":"a"}`))
+	l.answer(l.next("tool_call_request").RequestID, `{"content":"text","success":true}`)
+	expect(t, <-done, "text", true, "")
+}
+
+// The host refuses a call after a change, and says why.
+func TestChangedAgent(t *testing.T) {
+	w := newWorld(t)
+	w.connect()
+	w.access.changed = true
+	call := request(localSystem, "readFile", `{"path":"a"}`)
+	w.away(t, call)
+	w.access.changed = false
+	w.away(t, call)
+	w.sent(0)
+}
+
+func TestToken(t *testing.T) {
+	for name, one := range map[string]struct {
+		lives time.Duration
+		text  string
+		times int
+	}{
+		"kept":           {lives: time.Hour, times: 1},
+		"nearly over":    {lives: 200 * time.Millisecond, times: 2},
+		"without an end": {text: `{"token":"run-token","server":"https://lobehub.test"}`, times: 2},
+		"no key":         {text: `{"server":"https://lobehub.test"}`, times: 2},
+		"nonsense":       {text: `<html>`, times: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.signs = func() string {
+				if one.text != "" {
+					return one.text
+				}
+				return fmt.Sprintf(`{"token":"run-token","server":"https://lobehub.test","expiresAtMs":%d}`, time.Now().Add(one.lives).UnixMilli())
+			}
+			r := w.runner()
+			for range 2 {
+				c, err := r.read(request(localSystem, "runCommand", `{"command":"ls"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				as, want := c.signedIn(t.Context()), signIn{"run-token", "https://lobehub.test"}
+				if name == "no key" || name == "nonsense" {
+					want = signIn{}
+				}
+				if as != want {
+					t.Error(as)
+				}
+				time.Sleep(150 * time.Millisecond)
+			}
+			if w.signed != one.times {
+				t.Errorf("signed %d times", w.signed)
+			}
+		})
+	}
+}
+
+func TestVisitorHasNoToken(t *testing.T) {
+	w := newWorld(t)
+	w.signs = func() string { return `{"token":"run-token","server":"https://lobehub.test"}` }
+	l := w.connect()
+	call := request(localSystem, "runCommand", `{"command":"ls"}`)
+	call.Scope.Visitor = &loopv1.Visitor{UserId: "bob", CanUseDevice: true}
+	done := w.start(t.Context(), call)
+	got := l.next("tool_call_request")
+	if strings.Contains(got.ToolCall.Arguments, "LOBEHUB_JWT") || w.signed != 0 {
+		t.Error(got, w.signed)
+	}
+	l.answer(got.RequestID, `{"content":"text","success":true}`)
+	expect(t, <-done, "text", true, "")
+}
+
+// A managed device has no credentials to upload what it read.
+func TestImageOfAManagedDevice(t *testing.T) {
+	const kept = "[Image: a.png] (upload unavailable — no sign-in; the model cannot view this image)"
+	for name, uploads := range map[string]bool{"uploaded": true, "not uploaded": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			if uploads {
+				w.host = func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
+					return &loopv1.ToolResult{Content: "[Image: a.png]", StateJson: `{"content":"[Image: a.png]","images":[{"fileId":"f"}]}`, Success: true}, nil
+				}
+			}
+			l := w.connect()
+			done := w.start(t.Context(), request(localSystem, "readFile", `{"path":"a.png"}`))
+			l.answer(l.next("tool_call_request").RequestID, fmt.Sprintf(`{"content":%q,"success":true,"state":{"content":%[1]q,"totalLines":1}}`, kept))
+			got := <-done
+			want := fmt.Sprintf(`{"cwd":"/work","deviceId":"laptop","path":"a.png","result":{"content":%q,"state":{"content":%[1]q,"totalLines":1},"success":true}}`, kept)
+			if len(w.hosted) != 1 || w.hosted[0].GetApiName() != "upload_device_image" || w.hosted[0].GetArgumentsJson() != want {
+				t.Fatal(w.hosted)
+			}
+			if uploads {
+				expect(t, got, "[Image: a.png]", true, "")
+			} else {
+				expect(t, got, kept, true, "")
+			}
+			if shown := strings.Contains(got.result().GetStateJson(), `"fileId":"f"`); shown != uploads {
+				t.Error(got.result())
+			}
+		})
+	}
 }
 
 func TestLongResult(t *testing.T) {
@@ -487,8 +857,13 @@ func TestLongCommand(t *testing.T) {
 		field(parked.GetRequestJson(), "state", "backgroundTask", "description") != "Build it" {
 		t.Error(parked.GetRequestJson())
 	}
-	next := request(localSystem, "runCommand", `{"command":"make","description":"Build it"}`, "again", true)
+	next := request(localSystem, "runCommand", `{"command":"make","description":"Build it"}`)
 	next.Continuation = parked.GetContinuation()
+	r := w.runner()
+	r.Gateway = nil
+	if err := r.ExecuteTool(t.Context(), next, nil); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Error("a worker without a gateway looked after the command", err)
+	}
 	still := w.run(next).deferred()
 	if still == nil || still.GetRequestJson() != "" {
 		t.Fatal(still)
@@ -567,47 +942,45 @@ func TestMCP(t *testing.T) {
 	l.send(map[string]any{"type": "tool_call_completion", "requestId": call.RequestID, "operationId": "op1", "toolCallId": call.Completion.ToolCallID, "result": json.RawMessage(`{"content":"found","success":true}`)})
 	expect(t, <-done, "found", true, "")
 
-	// The host looks for another device when this one is gone.
-	w.host = func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
-		return &loopv1.ToolResult{Content: "from the host", Success: true}, nil
-	}
+	// The host looks for another device when this one is gone. After that a
+	// returned device must not get it.
 	l.ws.CloseNow()
 	time.Sleep(200 * time.Millisecond)
 	run.DispatchId = "call-2"
-	expect(t, w.run(run), "from the host", true, "")
+	w.away(t, run)
 	if w.hosted[0] != run {
 		t.Error(w.hosted)
 	}
-	// After that a returned device must not get it.
 	w.connect()
-	again := request("tools", "run", `{"secret":1}`, "again", true)
-	again.Source, again.DispatchId = "mcp", "call-2"
-	expect(t, w.run(again), "from the host", true, "")
+	w.away(t, run)
 	w.sent(1)
 }
 
 func TestHostCalls(t *testing.T) {
 	w := newWorld(t)
 	w.connect()
-	w.host = func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
-		return &loopv1.ToolResult{Content: "from the host", Success: true}, nil
-	}
-	for _, one := range []*loopv1.ExecuteToolRequest{
-		request(localSystem, "runCommand", `{"command":"deploy","credentialKey":"aws"}`),
-		request("lobe-skills", "execScript", `{}`),
-		request("lobe-remote-device", "listOnlineDevices", `{}`),
+	unsaid := request(localSystem, "runCommand", `{"command":"ls"}`)
+	unsaid.RuntimeJson = `{"device":{"id":"laptop","binding":null}}`
+	unbound := request(localSystem, "readFile", `{"path":"a"}`)
+	unbound.RuntimeJson = `{"device":{"id":"laptop","sandbox":false}}`
+	waiting := request(localSystem, "runCommand", `{"command":"ls"}`)
+	waiting.Continuation = []byte("sealed by the host")
+	for name, one := range map[string]*loopv1.ExecuteToolRequest{
+		"credential":              request(localSystem, "runCommand", `{"command":"deploy","credentialKey":"aws"}`),
+		"skill":                   request("lobe-skills", "execScript", `{}`),
+		"device list":             request("lobe-remote-device", "listOnlineDevices", `{}`),
+		"hooks":                   request(localSystem, "readFile", `{"path":"a"}`, "hosted", true),
+		"unknown API":             request(localSystem, "fly", `{}`),
+		"nobody knows of sandbox": unsaid,
+		"nobody knows the start":  unbound,
+		"the host waits for it":   waiting,
 	} {
-		w.hosted = nil
-		got := w.run(one)
-		expect(t, got, "from the host", true, "")
-		if len(got.events) != 1 || len(w.hosted) != 1 || w.hosted[0] != one {
-			t.Error(got.events, w.hosted)
-		}
-	}
-	open := request(localSystem, "runCommand", `{"command":"ls"}`)
-	open.RuntimeJson = `{"device":{"id":"laptop"}}`
-	if got := w.run(open); connect.CodeOf(got.err) != connect.CodeFailedPrecondition || len(got.events) != 0 {
-		t.Error("a command ran though nobody knows whether it needs a sandbox", got)
+		t.Run(name, func(t *testing.T) {
+			w.away(t, one)
+			if string(w.hosted[0].GetContinuation()) != string(one.GetContinuation()) {
+				t.Error(w.hosted)
+			}
+		})
 	}
 	w.sent(0)
 }
@@ -615,9 +988,9 @@ func TestHostCalls(t *testing.T) {
 func TestLongArguments(t *testing.T) {
 	w := newWorld(t)
 	l := w.connect()
-	expect(t, w.run(request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("x", 1<<20)))))), gatewayFailure(413, "").Get("content").(string), false, "DEVICE_GATEWAY_REJECTED (HTTP 413)")
+	expect(t, w.run(request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("x", 32<<20)))))), gatewayFailure(413, "").Get("content").(string), false, "DEVICE_GATEWAY_REJECTED (HTTP 413)")
 	w.sent(0)
-	done := w.start(t.Context(), request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("\"x\"\n", 100_000))))))
+	done := w.start(t.Context(), request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("\"x\"\n", 400_000))))))
 	call := l.next("tool_call_request")
 	l.answer(call.RequestID, `{"content":"written","success":true}`)
 	expect(t, <-done, "written", true, "")
@@ -659,7 +1032,7 @@ func TestLostReply(t *testing.T) {
 		l.answer(call.RequestID, `{"content":"written","success":true}`)
 	}()
 	var got reply
-	got.err = New(Config{Gateway: gateway, Devices: w.devices, Host: w}).ExecuteTool(t.Context(), request(localSystem, "writeFile", `{"path":"a","content":"b"}`), func(event *loopv1.ExecuteToolEvent) error {
+	got.err = New(Config{Gateway: gateway, Access: w.access, Host: w, Routes: w.routes}).ExecuteTool(t.Context(), request(localSystem, "writeFile", `{"path":"a","content":"b"}`), func(event *loopv1.ExecuteToolEvent) error {
 		got.events = append(got.events, event)
 		return nil
 	})

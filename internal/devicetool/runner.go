@@ -4,10 +4,12 @@ package devicetool
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -18,6 +20,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/rules"
+	"github.com/lobehub/lobehub-go/internal/store"
 )
 
 const (
@@ -36,20 +39,19 @@ const (
 	mostCheck = 30 * time.Second
 
 	defaultLimit = 25000
-	// mostArguments leaves room for the rest of the 1 MiB message that the
-	// gateway takes.
-	mostArguments = 1<<20 - 16<<10
-
-	internal = "lobehub-internal"
+	// mostArguments is what the previous gateway took in one message.
+	mostArguments = 32 << 20
 )
 
 // Enrollment is who a device is enrolled for. WorkspaceID is empty for a
 // personal device.
-type Enrollment struct{ UserID, WorkspaceID string }
+type Enrollment = store.Enrollment
 
-// Devices knows which devices a run may use now.
-type Devices interface {
+// Access knows what a run may use now. A store.Store is one.
+type Access interface {
 	Device(ctx context.Context, scope *loopv1.TurnScope, id string) (Enrollment, bool, error)
+	Changed(ctx context.Context, scope *loopv1.TurnScope, identifier, device string, began *js.Object) (bool, error)
+	Disabled(ctx context.Context, scope *loopv1.TurnScope, identifier, api string) (bool, error)
 }
 
 // Gateway reaches connected devices. A device.Client is one.
@@ -60,32 +62,33 @@ type Gateway interface {
 	Cancel(ctx context.Context, request device.Request) (device.Result, error)
 }
 
-// Host is LobeHub Server. It runs what needs its files and credentials.
+// Host is LobeHub Server. It runs what needs its files and credentials, and
+// also what is rare: it reaches the devices that Go does not, wakes managed
+// ones and runs hooks.
 type Host interface {
 	ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error
 }
 
-// Tokens signs `lh` commands on a device in as the run they belong to.
-type Tokens interface {
-	DeviceToken(ctx context.Context, turn string, scope *loopv1.TurnScope, device string) (token, server string, err error)
-}
-
 type Config struct {
+	// Gateway may be nil: the host then makes all calls.
 	Gateway Gateway
-	Devices Devices
+	Access  Access
 	Host    Host
-	// Tokens may be nil: `lh` then uses the sign-in of the device.
-	Tokens Tokens
+	Routes  Routes
 	// MCPKey signs the calls of MCP servers on a device. The host runs them
-	// when it is empty.
+	// when it is empty. Leave it empty until Changed and Disabled know the
+	// names of such servers.
 	MCPKey []byte
 }
 
-type Runner struct{ Config }
+type Runner struct {
+	Config
+	tokens tokens
+}
 
 var _ engine.Tools = (*Runner)(nil)
 
-func New(config Config) *Runner { return &Runner{config} }
+func New(config Config) *Runner { return &Runner{Config: config} }
 
 // call is one attempt to run a tool.
 type call struct {
@@ -98,6 +101,14 @@ type call struct {
 	allowed float64
 	// left is when the engine stops waiting for a stopped call.
 	left time.Time
+	// way is the saved route of the call. It is inherited when another attempt
+	// may have sent the call.
+	way       string
+	inherited bool
+	// me names this attempt.
+	me string
+	// accept tells the engine that the call is on its way.
+	accept func() error
 }
 
 func thrown(name, message string) rules.Exception {
@@ -123,7 +134,7 @@ func (r *Runner) read(request *loopv1.ExecuteToolRequest) (*call, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &call{Runner: r, request: request, began: time.Now(), facts: facts{
+	c := &call{Runner: r, request: request, began: time.Now(), me: rand.Text(), facts: facts{
 		turn: request.GetTurnId(), dispatch: request.GetDispatchId(), identifier: request.GetIdentifier(), api: request.GetApiName(),
 		scope: request.GetScope(), device: js.AsObject(runtime.Get("device")), step: js.AsObject(runtime.Get("step")), manifest: manifest,
 	}}
@@ -139,41 +150,49 @@ func (r *Runner) read(request *loopv1.ExecuteToolRequest) (*call, error) {
 	return c, nil
 }
 
-// ours reports whether the call is one for Go. The others need files or
-// credentials that only the host has.
+// ours reports whether the call may be one for Go. The others need files or
+// credentials that only the host has, or its hooks.
 func (c *call) ours() bool {
 	switch {
+	case c.device.Get("hosted") == true:
+		return false
+	case !c.device.Has("sandbox") || !c.device.Has("binding"):
+		// The host did not say what it asks of the device. Do not guess: the
+		// owner may want a sandbox.
+		return false
 	case c.runs():
 		return !js.AsObject(c.args).Has("credentialKey")
-	case builtins[c.identifier] != nil:
-		return true
+	case !c.mcp():
+		return slices.Contains(builtins[c.identifier], c.api)
 	}
 	return len(c.MCPKey) > 0 && c.id != "" && c.request.GetSource() != "builtin"
 }
 
-// errUnsent sends an MCP call to the host, because no device got it. The host
-// looks for another device that can reach the server.
-var errUnsent = errors.New("no device got the call")
+// errAway sends a call to the host because Go does not reach the device. No
+// device got it.
+var errAway = errors.New("the device is not connected here")
 
 func (r *Runner) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
 	c, err := r.read(request)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	if len(request.GetContinuation()) > 0 {
+		// Whoever let the call wait looks after it.
+		if p := readParked(request.GetContinuation()); p != nil {
+			return c.goOn(ctx, p, receive)
+		}
+		return c.toHost(ctx, receive)
+	}
 	if !c.ours() {
-		return r.Host.ExecuteTool(ctx, request, receive)
+		return c.toHost(ctx, receive)
 	}
-	if _, ok := c.command(); ok && c.id != "" && !c.device.Has("sandbox") {
-		// The owner may have asked for a sandbox. Do not run without one
-		// because the host forgot to say so.
-		return connect.NewError(connect.CodeFailedPrecondition, errors.New("the host did not say whether this run is sandboxed"))
-	}
-	if err := receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Accepted{Accepted: &loopv1.Accepted{}}}); err != nil {
-		return err
-	}
-	event, err := c.execute(ctx)
-	if errors.Is(err, errUnsent) {
-		return r.Host.ExecuteTool(ctx, request, receive)
+	event, err := c.execute(ctx, receive)
+	if errors.Is(err, errAway) {
+		if err := c.take(ctx, route{Host: true}); err != nil {
+			return err
+		}
+		return c.toHost(ctx, receive)
 	}
 	if err != nil {
 		return err
@@ -181,28 +200,59 @@ func (r *Runner) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolReq
 	return receive(event)
 }
 
-func (c *call) execute(ctx context.Context) (*loopv1.ExecuteToolEvent, error) {
-	if len(c.request.GetContinuation()) > 0 {
-		return c.goOn(ctx)
+// toHost has LobeHub Server run the whole call.
+func (c *call) toHost(ctx context.Context, receive func(*loopv1.ExecuteToolEvent) error) error {
+	request := c.request
+	if !c.mcp() {
+		// The device gets all its time after it came back.
+		request = proto.CloneOf(request)
+		request.DeadlineMs += engine.ReconnectTime.Milliseconds()
 	}
-	if result := c.answer(c.request.GetArgumentsJson()); result != nil {
-		return c.settled(ctx, result), nil
-	}
-	owner, ok, err := c.Devices.Device(ctx, c.scope, c.id)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("look up the device: %w", err))
-	}
-	if !ok {
-		workspace := c.scope.GetWorkspaceId()
-		if c.device.Get("scope") == "personal" {
-			workspace = ""
+	line, hang := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer hang(nil)
+	defer context.AfterFunc(ctx, func() {
+		if errors.Is(context.Cause(ctx), engine.ErrStopped) {
+			// The host hears of the stop from the engine, and answers with what
+			// the tool did.
+			time.Sleep(stopTime)
 		}
-		result := gone(c.id, workspace)
-		if !c.mcp() {
-			result = withoutReplay(result)
+		hang(context.Cause(ctx))
+	})()
+	return c.Host.ExecuteTool(line, request, receive)
+}
+
+// execute answers the call from here, or fails with errAway.
+func (c *call) execute(ctx context.Context, receive func(*loopv1.ExecuteToolEvent) error) (*loopv1.ExecuteToolEvent, error) {
+	c.accept = sync.OnceValue(func() error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Accepted{Accepted: &loopv1.Accepted{}}})
+	})
+	way, err := c.look(ctx)
+	switch {
+	case err != nil:
+		return nil, err
+	case way.Host || c.way == "" && c.Gateway == nil:
+		return nil, errAway
+	case c.Gateway == nil:
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("this worker does not reach the device that got the call"))
+	case c.way != "":
+		// What the device did counts, whoever may use it now.
+		c.inherited = true
+		if err := c.accept(); err != nil {
+			return nil, err
 		}
-		return c.settled(ctx, result), nil
+	default:
+		var result *js.Object
+		if way.Owner, result, err = c.permitted(ctx); err != nil {
+			return nil, err
+		}
+		if js.Truthy(result.Get("success")) {
+			return c.event(result, js.Obj()), nil
+		}
+		if result != nil {
+			return c.settled(ctx, result), nil
+		}
 	}
+	owner := way.Owner
 	answer, err := c.ask(ctx, owner)
 	if errors.Is(err, engine.ErrStopped) {
 		return c.event(js.Obj("content", abortedText, "success", false), js.Obj("aborted", true)), nil
@@ -223,6 +273,43 @@ func (c *call) execute(ctx context.Context) (*loopv1.ExecuteToolEvent, error) {
 	return c.settled(ctx, result), nil
 }
 
+// permitted finds the owner of the device, or says why there is no call.
+func (c *call) permitted(ctx context.Context) (owner Enrollment, instead *js.Object, err error) {
+	if !c.mcp() && c.scope.GetAgentId() != "" {
+		changed, err := c.Access.Changed(ctx, c.scope, c.identifier, c.id, js.AsObject(c.device.Get("binding")))
+		if err != nil {
+			return owner, nil, unavailable("look up the agent", err)
+		}
+		if changed {
+			// The host knows what exactly it refuses.
+			return owner, nil, errAway
+		}
+	}
+	// Like in LobeHub, a failed lookup does not hold up the call.
+	if off, err := c.Access.Disabled(ctx, c.scope, c.identifier, c.api); err == nil && off {
+		return owner, turnedOff(c.api), nil
+	}
+	if result := c.answer(c.request.GetArgumentsJson()); result != nil {
+		return owner, result, nil
+	}
+	owner, ok, err := c.Access.Device(ctx, c.scope, c.id)
+	if err != nil {
+		return owner, nil, unavailable("look up the device", err)
+	}
+	if ok {
+		return owner, nil, nil
+	}
+	workspace := c.scope.GetWorkspaceId()
+	if c.device.Get("scope") == "personal" {
+		workspace = ""
+	}
+	result := gone(c.id, workspace)
+	if !c.mcp() {
+		result = withoutReplay(result)
+	}
+	return owner, result, nil
+}
+
 // name identifies the call at the gateway. The tool call ID of the model is no
 // part of it, since a provider may use one twice.
 func (c *call) name(owner Enrollment) device.Request {
@@ -241,34 +328,24 @@ func refusedAs(err error, reasons ...string) bool {
 // why there is none. The device never gets a call twice: once it may have it,
 // the gateway is only asked what became of it.
 func (c *call) ask(ctx context.Context, owner Enrollment) (*js.Object, error) {
-	name := c.name(owner)
-	sent := c.device.Get("again") == true
+	name, sent := c.name(owner), c.inherited
 	patience := time.Now().Add(connectTime)
-	var lost error
 	for wait := leastWait; ; wait = min(wait*3/2, mostWait) {
-		late := !time.Now().Before(c.until)
-		switch {
+		switch late := !time.Now().Before(c.until); {
 		case ctx.Err() != nil:
-			return c.stopped(ctx, name, sent)
-		case late && sent:
+			return c.stopped(ctx, name, sent || c.inherited)
+		case late && (sent || c.inherited):
 			return timedOut(c.allowed), nil
-		case !sent && c.mcp() && (late || lost != nil && time.Now().After(patience)):
-			return nil, errUnsent
-		case !sent && lost != nil && (late || time.Now().After(patience)):
-			return unreachable(), nil
-		case late:
-			return gatewayFailure(503, offlineBody), nil
+		case late || !sent && !c.inherited && time.Now().After(patience):
+			return nil, errAway
 		}
 		limited, cancel := context.WithDeadline(ctx, c.until)
 		result, err := c.once(limited, name, &sent)
 		cancel()
-		if result != nil {
-			return result, nil
+		var failed *connect.Error
+		if result != nil || errors.Is(err, errAway) || errors.As(err, &failed) {
+			return result, err
 		}
-		if errors.Is(err, errUnsent) {
-			return nil, err
-		}
-		lost = err
 		select {
 		case <-ctx.Done():
 		case <-time.After(min(wait, time.Until(c.until))):
@@ -277,7 +354,7 @@ func (c *call) ask(ctx context.Context, owner Enrollment) (*js.Object, error) {
 }
 
 // once takes the next step towards an answer. Without one it returns nil. An
-// error is one of the gateway.
+// error is one of the gateway, unless it ends the call here.
 func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.Object, error) {
 	if *sent {
 		result, err := c.Gateway.Probe(ctx, name)
@@ -285,20 +362,17 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 			return c.answered(result), err
 		}
 		*sent = false
-		if c.mcp() {
-			// Whoever made the call before may have sent it to the host.
-			return nil, errUnsent
+		// From now on nobody else sends it.
+		if err := c.take(ctx, c.mine(name)); err != nil {
+			return nil, err
 		}
 	}
 	info, err := c.Gateway.Lookup(ctx, name.Target)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Online && c.mcp() {
-		return nil, errUnsent
-	}
 	if !info.Online {
-		return gatewayFailure(503, offlineBody), nil
+		return nil, c.away(ctx, name, sent)
 	}
 	what := c.deviceCall(ctx)
 	request := name
@@ -308,6 +382,13 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 	if wire, err := json.Marshal(request.Arguments); err != nil || len(wire) > mostArguments {
 		return gatewayFailure(413, ""), nil
 	}
+	if err := c.accept(); err != nil {
+		return nil, connect.NewError(connect.CodeCanceled, err)
+	}
+	// Whoever took over since may have sent it.
+	if err := c.take(ctx, c.mine(name)); err != nil {
+		return nil, err
+	}
 	*sent = true
 	result, err := c.Gateway.Dispatch(ctx, request)
 	switch {
@@ -316,12 +397,29 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 		return nil, nil
 	case refusedAs(err, device.Invalid, "invalid_dispatch", "invalid_target"):
 		return gatewayFailure(400, err.Error()), nil
-	case err == nil && result.Status == "offline" && c.mcp():
-		return nil, errUnsent
 	case err == nil && result.Status == "offline":
-		return gatewayFailure(503, offlineBody), nil
+		*sent = false
+		return nil, c.away(ctx, name, sent)
 	}
 	return c.answered(result), err
+}
+
+// mine is the route that lets this attempt send the call.
+func (c *call) mine(name device.Request) route {
+	return route{Owner: Enrollment{UserID: name.UserID, WorkspaceID: name.WorkspaceID}, By: c.me}
+}
+
+// away gives up a call whose device is not connected here. An attempt before
+// this one can have sent it right before the device left. That is certain only
+// now, as it can not use the lost connection anymore.
+func (c *call) away(ctx context.Context, name device.Request, sent *bool) error {
+	if c.inherited {
+		if _, err := c.Gateway.Probe(ctx, name); !refusedAs(err, device.NeverSent) {
+			*sent = true
+			return err
+		}
+	}
+	return errAway
 }
 
 // answered is what the device replied, or nil when it did not yet. A reply that
@@ -398,6 +496,9 @@ func (c *call) finished(ctx context.Context, answer *js.Object, owner Enrollment
 		answer = c.storeScreenshot(ctx, answer)
 	case c.identifier == localSystem:
 		answer = c.knownFiles().collect(answer, c.id, c.scans())
+		if c.api == "readFile" {
+			answer = c.uploadImage(ctx, answer, owner)
+		}
 		if command, ok := c.command(); ok {
 			host := js.Obj("deviceId", c.id, "kind", "device", "workspaceId", present(owner.WorkspaceID))
 			answer = answer.With("state", withTask(answer.Get("state"), command, js.AsObject(c.args).Get("description"), host, millis(time.Now())))
@@ -435,13 +536,36 @@ func (c *call) storeScreenshot(ctx context.Context, answer *js.Object) *js.Objec
 	)
 }
 
+var notUploaded = js.MustRegexp(`^\[Image: [^\n]*\] \(upload unavailable`, false)
+
+// uploadImage shows the model a picture that a managed device may not upload
+// itself. Without it the text of the device stays.
+func (c *call) uploadImage(ctx context.Context, answer *js.Object, owner Enrollment) *js.Object {
+	args, _ := c.localArguments(signIn{})
+	path, _ := args.Get("path").(string)
+	state := js.AsObject(answer.Get("state"))
+	content, _ := state.Get("content").(string)
+	if images, _ := js.AsArray(state.Get("images")); !js.Truthy(answer.Get("success")) || path == "" || len(images) > 0 || !notUploaded.Test(content) {
+		return answer
+	}
+	uploaded := c.onHost(ctx, "upload_device_image", js.Obj(
+		"cwd", args.Get("cwd"), "deviceId", c.id, "deviceWorkspaceId", present(owner.WorkspaceID), "path", path,
+		"result", js.Obj("content", answer.Get("content"), "state", state, "success", true),
+	))
+	shown, err := js.Parse(uploaded.GetStateJson())
+	if !uploaded.GetSuccess() || err != nil || js.AsObject(shown) == nil {
+		return answer
+	}
+	return answer.With("content", uploaded.GetContent(), "state", shown)
+}
+
 // onHost runs an internal call of LobeHub Server and returns nil when it fails.
 func (c *call) onHost(ctx context.Context, api string, args *js.Object) (result *loopv1.ToolResult) {
 	ctx, cancel := context.WithTimeout(ctx, hostTime)
 	defer cancel()
 	request := proto.CloneOf(c.request)
 	request.DispatchId += "/" + api
-	request.Identifier, request.ApiName, request.ArgumentsJson = internal, api, string(js.Stringify(args))
+	request.Identifier, request.ApiName, request.ArgumentsJson = engine.InternalTool, api, string(js.Stringify(args))
 	request.ManifestJson, request.Source, request.AnswerJson, request.Continuation = "", "builtin", "", nil
 	request.DeadlineMs = time.Now().Add(hostTime).UnixMilli()
 	receive := func(event *loopv1.ExecuteToolEvent) error {

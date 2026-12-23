@@ -3,7 +3,7 @@ package devicetool
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"slices"
 	"time"
 
@@ -63,11 +63,19 @@ func (p *parked) event(now time.Time) *loopv1.ExecuteToolEvent {
 	}}}
 }
 
-// goOn looks whether a parked command ended.
-func (c *call) goOn(ctx context.Context) (*loopv1.ExecuteToolEvent, error) {
+// readParked returns nil for a call that waits at the host.
+func readParked(continuation []byte) *parked {
 	p := &parked{}
-	if err := json.Unmarshal(c.request.GetContinuation(), p); err != nil || p.Card == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unreadable continuation: %v", err))
+	if json.Unmarshal(continuation, p) != nil || p.Card == nil {
+		return nil
+	}
+	return p
+}
+
+// goOn looks whether a parked command ended.
+func (c *call) goOn(ctx context.Context, p *parked, receive func(*loopv1.ExecuteToolEvent) error) error {
+	if c.Gateway == nil {
+		return connect.NewError(connect.CodeUnavailable, errors.New("this worker does not reach the device that runs the command"))
 	}
 	var answer *js.Object
 	result, err := c.Gateway.Probe(ctx, c.name(p.Owner))
@@ -76,12 +84,12 @@ func (c *call) goOn(ctx context.Context) (*loopv1.ExecuteToolEvent, error) {
 		answer = js.AsObject(body)
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 	now := time.Now()
 	if answer == nil && now.UnixMilli() < p.Began+shellTime {
-		return p.event(now), nil
+		return receive(p.event(now))
 	}
 	ended := endShell(p.Card, answer, millis(now))
-	return c.event(ended.With("content", c.fit(ctx, js.AsString(ended.Get("content")))), js.Obj()), nil
+	return receive(c.event(ended.With("content", c.fit(ctx, js.AsString(ended.Get("content")))), js.Obj()))
 }

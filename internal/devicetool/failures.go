@@ -2,7 +2,6 @@ package devicetool
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 )
@@ -10,9 +9,8 @@ import (
 const (
 	reconnectHint = "Tell the user to check that the LobeHub desktop app (or the `lh` CLI) is running and shows as connected."
 
-	// The answers of the TypeScript gateway, which the model reads after the
+	// The answer of the TypeScript gateway, which the model reads after the
 	// explanation.
-	offlineBody = `{"content":"桌面设备不在线","error":"DEVICE_OFFLINE","success":false}`
 	timeoutBody = `{"content":"工具调用超时（%ss）","error":"TIMEOUT","success":false}`
 
 	abortedText = "Tool execution was aborted by user."
@@ -30,8 +28,6 @@ func gatewayFailure(status int, body string) *js.Object {
 	switch status {
 	case 404:
 		code, text = "DEVICE_NOT_FOUND", "The gateway has no connected device matching this tool call's target (gateway responded HTTP 404). The device was never registered, or it disconnected and its session was dropped. Re-resolve the target device (list the online devices and activate one) before retrying. If none is online, stop retrying. "+reconnectHint
-	case 503:
-		code, text = "DEVICE_CHANNEL_UNAVAILABLE", "The device is not reachable right now, so this tool call never ran on it (gateway responded HTTP 503). The device connection dropped, went to sleep, or is mid-reconnect — this is a connection problem, not a failure of the requested operation. Nothing was executed, so retrying the same call is safe: wait a few seconds, then retry up to 8 times for this operation. If it still fails, stop retrying it and replan. "+reconnectHint
 	case 504:
 		code, text = "DEVICE_RESPONSE_TIMEOUT", "The device received this tool call but did not answer before the deadline (gateway responded HTTP 504). The work may still be running on the device, so do NOT blindly repeat anything that writes or has side effects — first check the current state (re-read the file, list the directory, or check the process) and retry only if the change clearly did not happen and the operation is safe to repeat. Long-running commands should be started in the background and polled instead."
 	}
@@ -40,14 +36,6 @@ func gatewayFailure(status int, body string) *js.Object {
 		return js.Obj("content", text, "error", fmt.Sprintf("%s (HTTP %d)", code, status), "success", false)
 	}
 	return js.Obj("content", text+"\n\nGateway detail: "+detail, "error", detail, "success", false)
-}
-
-// unreachable explains that no gateway took the call.
-func unreachable() *js.Object {
-	return js.Obj(
-		"content", "Could not reach the device gateway to relay this tool call, so it never ran on the device. This is a network failure between the server and the gateway. Retry once; if it persists, report it to the user rather than retrying in a loop.",
-		"error", "DEVICE_GATEWAY_UNREACHABLE: fetch failed", "success", false,
-	)
 }
 
 func timedOut(millis float64) *js.Object {
@@ -85,8 +73,11 @@ func mcpNotShared(server string) *js.Object {
 	return failed("SHARE_GATE_BLOCKED", "MCP server '"+server+"' runs on the agent owner's own machine and is not available in shared conversations.")
 }
 
-func unknownAPI(identifier, api string, known []string) *js.Object {
-	return failed("UNKNOWN_API", fmt.Sprintf("Builtin tool \"%s\" has no API named \"%s\". Available APIs: %s. Do not call APIs that are not listed above.", identifier, api, strings.Join(known, ", ")))
+// turnedOff is what the model reads about a tool that the user turned off. It
+// counts as an answer, not as a failure.
+func turnedOff(api string) *js.Object {
+	text := "The tool \"" + api + "\" has been disabled by the user and cannot be executed. Please inform the user that this tool is currently disabled and can be re-enabled in Settings > Connectors."
+	return js.Obj("content", text, "executionTime", 0.0, "state", js.Obj("content", []any{js.Obj("text", text, "type", "text")}, "isError", false), "success", true)
 }
 
 func emptyArguments(required []any) *js.Object {
