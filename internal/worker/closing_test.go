@@ -11,6 +11,49 @@ import (
 // The wording is the one the model reads in the legacy runtime.
 const wrapUp = "You have reached the step or time limit for this run. Write your final response now: summarize what you completed, list what remains unfinished, and recommend the next steps. Do not attempt to use any tools."
 
+// The host judges whether a finished reply answers anything. A reply of only
+// thinking or search results does, as in the legacy runtime.
+func TestAnswerWithoutTextIsTheHostsDecision(t *testing.T) {
+	for name, confirmed := range map[string]bool{"accepted": true, "unconfirmed": false} {
+		t.Run(name, func(t *testing.T) {
+			h, _, send := newGroupHost(t, func(int) []*v1.ToolCall { return nil })
+			h.provider = func(_ int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+				frame := &v1.StreamModelResponse{Complete: true, FinishReason: "stop", ReasoningDelta: "thought"}
+				if confirmed {
+					frame.Evidence = &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "sent"}
+				}
+				return frame
+			}
+			send(1)
+			result := h.result(t)
+			if (result.ErrorMessage == "") != confirmed || (result.FinishReason == "stop") != confirmed || result.Reasoning != "thought" {
+				t.Fatal(result.ErrorMessage, result.FinishReason, result.Reasoning)
+			}
+		})
+	}
+}
+
+func TestTimeLimitWithoutAnAnswerIsNotAFailure(t *testing.T) {
+	h, _, send := newGroupHost(t, onlyTool)
+	end := time.Now().Add(1500 * time.Millisecond)
+	h.plan.Budget.DeadlineMs = end.UnixMilli()
+	h.tool = func(context.Context, string) { time.Sleep(time.Until(end) + 100*time.Millisecond) }
+	calls := h.provider
+	h.provider = func(n int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+		frame := calls(n, q)
+		if n > 1 {
+			frame.TextDelta = ""
+		}
+		return frame
+	}
+	send(1)
+	result := h.result(t)
+	h.requireClosing(t, 2)
+	if result.ErrorMessage != "" || result.FinishReason != "deadline" || result.OutputText != "" {
+		t.Fatal(result.ErrorMessage, result.FinishReason, result.OutputText)
+	}
+}
+
 func onlyTool(int) []*v1.ToolCall { return []*v1.ToolCall{toolCall("lookup", newID(), `{}`)} }
 
 func (h *groupHost) requireClosing(t *testing.T, iteration uint32) {
