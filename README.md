@@ -50,7 +50,7 @@ LobeHub server. Give the worker the values the host has:
 | --- | --- |
 | `KEY_VAULTS_SECRET`, `KEY_VAULTS_FALLBACK_SECRET` | Open the sealed credentials of a route |
 | `SSRF_ALLOW_PRIVATE_IP_ADDRESS`, `SSRF_ALLOW_IP_ADDRESS_LIST` | Private addresses that endpoints and links typed by users may reach |
-| `NODE_USE_ENV_PROXY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | HTTP proxy, used only when the first one is `1` |
+| `NODE_USE_ENV_PROXY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | HTTP proxy. Most providers use it only when the first one is `1` or `NODE_ENV` is `development` |
 | `API_KEY_SELECT_MODE` | How one of several comma-separated keys is chosen |
 | `ANTHROPIC_CLIENT_TIMEOUT` | How long an Anthropic endpoint may take to start its answer |
 
@@ -211,10 +211,10 @@ that session.
 ## Verify
 
 ```sh
-go test -race ./...
-go vet ./...
-# A static Linux binary has to leave out the lookup of a system libwebp
-CGO_ENABLED=0 GOOS=linux go build -tags nodynamic ./cmd/worker
+# The tag leaves out the lookup of a system libwebp. The images are built with
+# it, and a Linux build of the worker without cgo fails when it is missing.
+go test -race -tags nodynamic ./...
+go vet -tags nodynamic ./...
 # Optional product-client test with Bun and an installed, compatible checkout
 LOBEHUB_CHECKOUT="$PWD/../lobehub" go test ./internal/gateway -run TestProductMux -count=1
 ```

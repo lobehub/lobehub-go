@@ -177,7 +177,7 @@ func decode(data []byte) (image.Image, error) {
 		}
 		return placed(first, first.Bounds().Min, config.Width, config.Height), nil
 	case "webp":
-		return decodeWebP(data)
+		return decodeWebP(data, config.Width, config.Height)
 	}
 	return nil, fmt.Errorf("%s images are not resized", format)
 }
@@ -192,33 +192,35 @@ func placed(m image.Image, at image.Point, width, height int) image.Image {
 	return out
 }
 
-func decodeWebP(data []byte) (image.Image, error) {
-	width, height, at := 0, 0, image.Point{}
+// decodeWebP reads a picture, or the first one of an animation. The size is the
+// one that was checked, because a file may have a second header.
+func decodeWebP(data []byte, width, height int) (image.Image, error) {
+	moving, at := false, image.Point{}
 	for name, chunk := range webPChunks(data) {
-		switch {
-		case name == "VP8X" && len(chunk) >= 10 && chunk[0]&2 != 0:
-			width, height = 1+uint24(chunk[4:]), 1+uint24(chunk[7:])
-		case name == "ANMF" && len(chunk) > 16 && width > 0:
-			// The decoder reads single pictures, so the first one gets a file of its own.
-			at = image.Pt(2*uint24(chunk), 2*uint24(chunk[3:]))
-			head := append([]byte("VP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), chunk[6:12]...)
-			if bytes.HasPrefix(chunk[16:], []byte("ALPH")) {
-				head[8] = 0x10
-			}
-			body := append([]byte("WEBP"), append(head, chunk[16:]...)...)
-			data = append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(len(body))), body...)
-		default:
+		if name == "VP8X" && len(chunk) >= 10 {
+			moving = moving || chunk[0]&2 != 0
+		}
+		if name != "ANMF" || len(chunk) <= 16 || !moving {
 			continue
 		}
-		if name == "ANMF" {
-			break
+		// The decoder reads single pictures, so the first one gets a file of its own.
+		at = image.Pt(2*uint24(chunk), 2*uint24(chunk[3:]))
+		if at.X+1+uint24(chunk[6:]) > width || at.Y+1+uint24(chunk[9:]) > height {
+			return nil, errors.New("a frame is outside of the image")
 		}
+		head := append([]byte("VP8X\x0a\x00\x00\x00\x00\x00\x00\x00"), chunk[6:12]...)
+		if bytes.HasPrefix(chunk[16:], []byte("ALPH")) {
+			head[8] = 0x10
+		}
+		body := append([]byte("WEBP"), append(head, chunk[16:]...)...)
+		data = append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(len(body))), body...)
+		break
 	}
 	m, err := webp.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-	if m = fullRange(m); width > 0 {
+	if m = fullRange(m); moving {
 		m = placed(m, at, width, height)
 	}
 	return m, nil
