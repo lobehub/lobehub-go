@@ -601,6 +601,18 @@ CREATE TABLE "threads" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE "topic_shares" (
+	"id" text PRIMARY KEY NOT NULL,
+	"topic_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"workspace_id" text,
+	"visibility" text DEFAULT 'private' NOT NULL,
+	"page_view_count" integer DEFAULT 0 NOT NULL,
+	"accessed_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE "topics" (
 	"id" text PRIMARY KEY NOT NULL,
 	"title" text,
@@ -910,6 +922,12 @@ ALTER TABLE "threads" ADD CONSTRAINT "threads_group_id_chat_groups_id_fk" FOREIG
 ALTER TABLE "threads" ADD CONSTRAINT "threads_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
 
 ALTER TABLE "threads" ADD CONSTRAINT "threads_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;
+
+ALTER TABLE "topic_shares" ADD CONSTRAINT "topic_shares_topic_id_topics_id_fk" FOREIGN KEY ("topic_id") REFERENCES "public"."topics"("id") ON DELETE cascade ON UPDATE no action;
+
+ALTER TABLE "topic_shares" ADD CONSTRAINT "topic_shares_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
+
+ALTER TABLE "topic_shares" ADD CONSTRAINT "topic_shares_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;
 
 ALTER TABLE "topics" ADD CONSTRAINT "topics_agent_id_agents_id_fk" FOREIGN KEY ("agent_id") REFERENCES "public"."agents"("id") ON DELETE cascade ON UPDATE no action;
 
@@ -1294,6 +1312,12 @@ CREATE INDEX "threads_group_id_idx" ON "threads" USING btree ("group_id");
 CREATE INDEX "threads_parent_thread_id_idx" ON "threads" USING btree ("parent_thread_id");
 
 CREATE INDEX "threads_workspace_id_idx" ON "threads" USING btree ("workspace_id");
+
+CREATE UNIQUE INDEX "topic_shares_topic_id_unique" ON "topic_shares" USING btree ("topic_id");
+
+CREATE INDEX "topic_shares_user_id_idx" ON "topic_shares" USING btree ("user_id");
+
+CREATE INDEX "topic_shares_workspace_id_idx" ON "topic_shares" USING btree ("workspace_id");
 
 CREATE UNIQUE INDEX "topics_client_id_user_id_unique" ON "topics" USING btree ("client_id","user_id");
 

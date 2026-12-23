@@ -100,3 +100,26 @@ func given(value string) *string {
 	}
 	return &value
 }
+
+// Disabled reports whether the user turned off an API of a builtin tool, as
+// `getConnectorToolPermission` does. Opening the settings of a builtin tool
+// makes a connector for it. Whether an API needs approval is up to its
+// manifest: LobeHub does not apply that setting to builtin tools.
+func (s *Store) Disabled(ctx context.Context, scope *loopv1.TurnScope, identifier, api string) (bool, error) {
+	rows, err := db.New(s.pool).ReadConnectors(ctx, db.ReadConnectorsParams{
+		AgentID: scope.GetAgentId(), TopicID: scope.GetTopicId(), UserID: scope.GetUserId(), WorkspaceID: given(scope.GetWorkspaceId()),
+		Identifier: identifier, ApiName: api,
+	})
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	picked := rows[0]
+	if !picked.Bound {
+		// Connectors of the user carry a longer name, so this one is the shared
+		// MCP server if there is any.
+		if at := slices.IndexFunc(rows, func(r db.ReadConnectorsRow) bool { return !r.Own }); at >= 0 && rows[at].Callable {
+			picked = rows[at]
+		}
+	}
+	return picked.Permission == "disabled", nil
+}
