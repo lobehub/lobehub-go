@@ -310,7 +310,7 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 		}
 		t.show("stream_start", js.Obj("assistantMessage", t.seed(), "model", t.model().ID, "provider", t.model().Provider))
 		completion, err := t.call(ctx, p, &Request{
-			Turn: t.id, LLMCall: t.Call.ID, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
+			Turn: t.id, LLMCall: t.Call.ID, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
 		})
 		if err == nil || errors.Is(err, errStopped) {

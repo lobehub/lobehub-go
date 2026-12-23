@@ -2,6 +2,7 @@ package provider
 
 import (
 	_ "embed"
+	"errors"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -172,8 +173,8 @@ func QuotaCode(body any) string {
 	return ""
 }
 
-// blockedByFilter is isErrorCausedByContentFilter.
-func blockedByFilter(value any) bool {
+// BlockedByFilter is isErrorCausedByContentFilter: the vendor blocked the content.
+func BlockedByFilter(value any) bool {
 	payload := js.AsObject(value)
 	if payload == nil {
 		return false
@@ -186,11 +187,11 @@ func blockedByFilter(value any) bool {
 	}
 	choices, _ := js.AsArray(payload.Get("choices"))
 	for _, choice := range choices {
-		if blockedByFilter(choice) {
+		if BlockedByFilter(choice) {
 			return true
 		}
 	}
-	return blockedByFilter(payload.Get("error"))
+	return BlockedByFilter(payload.Get("error"))
 }
 
 var longLabel = regexp.MustCompile(`^(.*?)(\w{2})(\w+)(\w{2})$`)
@@ -304,8 +305,13 @@ func nestedError(document any) any {
 // onlyError is what a vendor SDK takes from an error document.
 func onlyError(document any) any { return js.AsObject(document).Get("error") }
 
-// unreachable is the APIConnectionError both SDKs throw.
+// unreachable is the APIConnectionError both SDKs throw, or what they throw
+// when connecting or the headers took too long.
 func unreachable(err error) *ModelError {
+	var late interface{ Timeout() bool }
+	if errors.As(err, &late) && late.Timeout() {
+		return &ModelError{Name: "Error", Message: "Request timed out.", api: true, code: js.Undefined, body: js.Undefined}
+	}
 	cause := &ModelError{Name: "TypeError", Message: "fetch failed", Cause: &ModelError{Name: "Error", Message: err.Error()}}
 	return &ModelError{Name: "Error", Message: "Connection error.", Cause: cause, api: true, code: js.Undefined, body: js.Undefined}
 }
@@ -374,7 +380,7 @@ func (r *reading) openAIFailure(e *ModelError) *Failure {
 		default:
 			result = js.Obj("headers", js.Obj(), "status", float64(e.status))
 		}
-		if blockedByFilter(result) {
+		if BlockedByFilter(result) {
 			assumed = "ProviderContentPolicyViolation"
 		}
 	} else {

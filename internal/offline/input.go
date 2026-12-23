@@ -94,10 +94,9 @@ func ParseInput(line, blobs string) (*Input, error) {
 	options := js.AsObject(root.Get("options"))
 	env := map[string]*string{}
 	for name, value := range js.AsObject(root.Get("env")).All() {
+		env[name] = nil
 		if text, ok := value.(string); ok {
 			env[name] = &text
-		} else {
-			env[name] = nil
 		}
 	}
 	routeOptions := js.AsObject(route.Get("options"))
@@ -118,7 +117,10 @@ func ParseInput(line, blobs string) (*Input, error) {
 			RouterID: js.AsString(route.Get("routerId")), ChannelID: js.AsString(route.Get("channelId")),
 			Options: routeOptions, APIKey: fakeKey, AccountToken: "account", Rewrites: rewrites,
 		},
-		Env:       env,
+		Env: func(name string) (*string, bool) {
+			value, known := env[name]
+			return value, known
+		},
 		ModelsDev: js.AsObject(root.Get("modelsDev")),
 		Assets:    &assets{files: js.AsObject(root.Get("assets")), blobs: blobs},
 		Version:   js.AsString(root.Get("version")),
@@ -194,9 +196,12 @@ func (a *assets) load(key string) (provider.Asset, bool) {
 	return asset, true
 }
 
-func (a *assets) Asset(url string) (provider.Asset, bool) { return a.load(url) }
+func (a *assets) Asset(url string, _ provider.Use) (provider.Asset, bool) {
+	return a.load(url)
+}
 
-func (a *assets) Inline(data []byte) (provider.Asset, bool) {
+// Inline looks a data URI up as "sha256:<hex of the decoded bytes>".
+func (a *assets) Inline(_ string, data []byte) (provider.Asset, bool) {
 	digest := sha256.Sum256(data)
 	return a.load("sha256:" + strings.ToLower(hex.EncodeToString(digest[:])))
 }

@@ -80,7 +80,7 @@ func (c *conversion) generateContent(vertex bool, payload *js.Object) (*Request,
 	}
 	r.refuse = r.googleFailure
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, reading: r, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
+		Client: GoogleClient, Method: "POST", URL: target, Headers: headers, reading: r, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }
 

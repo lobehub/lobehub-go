@@ -43,6 +43,17 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
 
+`internal/upstream` sends the model requests and reads variables of the
+LobeHub server. Give the worker the values the host has:
+
+| Variable | Meaning |
+| --- | --- |
+| `KEY_VAULTS_SECRET`, `KEY_VAULTS_FALLBACK_SECRET` | Open the sealed credentials of a route |
+| `SSRF_ALLOW_PRIVATE_IP_ADDRESS`, `SSRF_ALLOW_IP_ADDRESS_LIST` | Private addresses that endpoints and links typed by users may reach |
+| `NODE_USE_ENV_PROXY`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | HTTP proxy, used only when the first one is `1` |
+| `API_KEY_SELECT_MODE` | How one of several comma-separated keys is chosen |
+| `ANTHROPIC_CLIENT_TIMEOUT` | How long an Anthropic endpoint may take to start its answer |
+
 Configure the host's deployment identifier and test user and agent allowlists
 before sending a new conversation. Use a separate terminal for each service.
 
@@ -202,6 +213,8 @@ that session.
 ```sh
 go test -race ./...
 go vet ./...
+# A static Linux binary has to leave out the lookup of a system libwebp
+CGO_ENABLED=0 GOOS=linux go build -tags nodynamic ./cmd/worker
 # Optional product-client test with Bun and an installed, compatible checkout
 LOBEHUB_CHECKOUT="$PWD/../lobehub" go test ./internal/gateway -run TestProductMux -count=1
 ```

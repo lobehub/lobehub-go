@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // Port of the request side of providers/bedrock.
 
 // Bedrock takes a 20 MB body and 3.75 MB per image.
-var bedrockImageBudget = imageBudget{lowWatermark: 0.6, maxImage: 5 * megabyte, maxEdge: 2000, total: 12 * megabyte}
+var bedrockImageBudget = imageBudget{lowWatermark: 0.6, maxImage: MaxImageBase64, total: 12 * megabyte}
 
 func (c *conversion) bedrock(payload *js.Object) (*Request, error) {
 	region, ok := c.option("region").(string)
@@ -65,7 +66,11 @@ func (c *conversion) bedrockMessages(payload *js.Object, model string) (*js.Obje
 	history, err := c.anthropicHistory(replayClaudeThinking(conversation), caching, bedrockImageBudget)
 	if err != nil {
 		// Nothing here gives the error a LobeHub type.
-		return nil, &RefusedError{Type: "Error", Message: err.Error()}
+		var refused *RefusedError
+		if errors.As(err, &refused) {
+			err = &RefusedError{Type: "Error", Message: refused.Message}
+		}
+		return nil, err
 	}
 	upstream := c.mappedModel(model)
 	tools := js.Undefined
@@ -131,7 +136,7 @@ func (c *conversion) bedrockRequest(region, model string, body *js.Object, r *re
 	}
 	target := "https://bedrock-runtime." + region + "." + awsDomain(region) + "/model/" + awsEscape(model) + "/invoke-with-response-stream"
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)), reading: r,
+		Client: AWSClient, Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)), reading: r,
 	}
 }
 

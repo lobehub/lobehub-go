@@ -3,11 +3,13 @@ package provider
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"slices"
+	"strconv"
 	"strings"
 
 	_ "golang.org/x/image/webp"
@@ -25,7 +27,21 @@ type Asset struct {
 	// Head is the answer to the HEAD request that decides whether Gemini gets
 	// the link or the content.
 	Head *Head
+	// Err is why the file could not be downloaded, ErrTooLarge when it exceeds DownloadLimit.
+	Err error
 }
+
+// DownloadLimit is the largest file the TypeScript runtime downloads.
+const DownloadLimit = 100 * megabyte
+
+// ErrTooLarge marks a file over a download limit.
+var ErrTooLarge = errors.New("the file is too large")
+
+// Limits of an image that is sent as base64. A larger one is encoded again.
+const (
+	MaxImageEdge   = 2000
+	MaxImageBase64 = 5 * megabyte
+)
 
 // Head describes a file by its response headers.
 type Head struct {
@@ -41,23 +57,37 @@ type Media struct {
 	Data []byte
 }
 
-// Assets finds media by the URL in the message. A data URI is looked up as
-// "sha256:<hex of the decoded bytes>".
+// Use says what a conversion needs of a file.
+type Use int
+
+const (
+	// Content is the file as it is.
+	Content Use = iota
+	// Picture is an image to inline: over the limits it needs Sent as well.
+	Picture
+	// Video is a file that has to be a video.
+	Video
+	// Headers is only what a HEAD request tells.
+	Headers
+)
+
+// Assets finds media by the URL in the message. A file it does not have is a
+// missing input of the conversion.
 type Assets interface {
-	Asset(url string) (Asset, bool)
-	// Inline finds the encoded form of an image that arrived as a data URI.
-	Inline(data []byte) (Asset, bool)
+	Asset(url string, use Use) (Asset, bool)
+	// Inline finds the encoded form of an image over the limits that arrived as a data URI.
+	Inline(mime string, data []byte) (Asset, bool)
 }
 
 // imageBudget is InlineImageBudgetOptions.
 type imageBudget struct {
-	lowWatermark             float64
-	maxImage, maxEdge, total int
+	lowWatermark    float64
+	maxImage, total int
 }
 
 const megabyte = 1024 * 1024
 
-var defaultImageBudget = imageBudget{lowWatermark: 0.6, maxImage: 5 * megabyte, maxEdge: 2000, total: 20 * megabyte}
+var defaultImageBudget = imageBudget{lowWatermark: 0.6, maxImage: MaxImageBase64, total: 20 * megabyte}
 
 const (
 	omittedImage   = "[Image omitted: an earlier image was removed to keep the request within the size limit]"
@@ -71,11 +101,11 @@ func isRemoteURL(u string) bool {
 	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
 }
 
-// untouched reports whether the TypeScript runtime sends an image as it is.
+// FitsInline reports whether the TypeScript runtime sends an image as it is.
 // Formats sharp reads and this process cannot measure count as changed.
-func (b imageBudget) untouched(raw []byte, encoded int) bool {
+func FitsInline(raw []byte) bool {
 	if config, _, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil {
-		return max(config.Width, config.Height) <= b.maxEdge && encoded <= b.maxImage
+		return max(config.Width, config.Height) <= MaxImageEdge && base64.StdEncoding.EncodedLen(len(raw)) <= MaxImageBase64
 	}
 	switch kind := sniffType(raw); {
 	case kind == "" && !bytes.Contains(raw[:min(len(raw), 4096)], []byte("<svg")), kind == "image/bmp":
@@ -84,7 +114,7 @@ func (b imageBudget) untouched(raw []byte, encoded int) bool {
 	return false
 }
 
-func (c *conversion) resolveImage(uri string, budget imageBudget) *inlineImage {
+func (c *conversion) resolveImage(uri string) (*inlineImage, error) {
 	var asset Asset
 	var found bool
 	var original inlineImage
@@ -94,35 +124,54 @@ func (c *conversion) resolveImage(uri string, budget imageBudget) *inlineImage {
 		original = inlineImage{mime, data}
 		raw, _ = base64.StdEncoding.DecodeString(data)
 		if c.Assets != nil {
-			asset, found = c.Assets.Inline(raw)
+			asset, found = c.Assets.Inline(mime, raw)
 		}
 		name = "data:" + mime
 	} else if isRemoteURL(uri) {
 		if c.Assets != nil {
-			asset, found = c.Assets.Asset(uri)
+			asset, found = c.Assets.Asset(uri, Picture)
+		}
+		if asset.Err != nil {
+			return nil, undownloaded(asset.Err, DownloadLimit, "ProviderBizError")
 		}
 		if !found || asset.Source == nil && asset.Sent == nil {
 			c.lack("assets[%s]", uri)
-			return nil
+			return nil, nil
 		}
 		if asset.Source != nil {
 			raw = asset.Source.Data
-			original = inlineImage{resolveBytesType(asset.Source.MIME, raw), base64.StdEncoding.EncodeToString(raw)}
+			original = inlineImage{FileType(asset.Source.MIME, raw), base64.StdEncoding.EncodeToString(raw)}
 		}
 	} else {
-		return nil
+		return nil, nil
 	}
 	if found && asset.Sent != nil {
-		return &inlineImage{asset.Sent.MIME, base64.StdEncoding.EncodeToString(asset.Sent.Data)}
+		return &inlineImage{asset.Sent.MIME, base64.StdEncoding.EncodeToString(asset.Sent.Data)}, nil
 	}
-	if !budget.untouched(raw, len(original.data)) {
+	if !FitsInline(raw) {
 		c.lack("assets[%s].sent", name)
 	}
-	return &original
+	return &original, nil
+}
+
+// undownloaded is the error of a runtime whose file did not arrive.
+func undownloaded(err error, limit int, kind string) error {
+	if errors.Is(err, ErrTooLarge) {
+		return tooLarge(limit)
+	}
+	message := err.Error()
+	if refined := RefineError(kind, message, "", js.Undefined); refined != "" {
+		kind = refined
+	}
+	return &RefusedError{Type: kind, Message: message}
+}
+
+func tooLarge(limit int) error {
+	return &RefusedError{Type: "InputFileTooLarge", Message: "Remote binary exceeds the " + strconv.Itoa(limit) + "-byte download limit"}
 }
 
 // inlineImages is inlineImagesWithinBudget.
-func (c *conversion) inlineImages(messages []any, budget imageBudget) []any {
+func (c *conversion) inlineImages(messages []any, budget imageBudget) ([]any, error) {
 	calls := map[string]bool{}
 	for _, item := range messages {
 		for _, call := range toolCalls(js.AsObject(item)) {
@@ -151,7 +200,7 @@ func (c *conversion) inlineImages(messages []any, budget imageBudget) []any {
 		}
 	}
 	if len(refs) == 0 {
-		return messages
+		return messages, nil
 	}
 
 	images := make([]*inlineImage, len(refs))
@@ -159,7 +208,10 @@ func (c *conversion) inlineImages(messages []any, budget imageBudget) []any {
 	for i, ref := range refs {
 		parts, _ := js.AsArray(js.AsObject(messages[ref.message]).Get("content"))
 		uri := js.AsString(js.AsObject(js.AsObject(parts[ref.part]).Get("image_url")).Get("url"))
-		images[i] = c.resolveImage(uri, budget)
+		var err error
+		if images[i], err = c.resolveImage(uri); err != nil {
+			return nil, err
+		}
 		slots[i] = imageSlot{message: ref.message, anchor: ref.anchor}
 		if images[i] != nil && len(images[i].data) <= budget.maxImage {
 			slots[i].bytes = len(images[i].data)
@@ -188,7 +240,7 @@ func (c *conversion) inlineImages(messages []any, budget imageBudget) []any {
 		parts, _ := js.AsArray(message.Get("content"))
 		parts[ref.part] = part
 	}
-	return out
+	return out, nil
 }
 
 type imageSlot struct{ bytes, message, anchor int }

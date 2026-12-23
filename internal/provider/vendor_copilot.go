@@ -91,7 +91,7 @@ func (c *conversion) copilotRequest(payload *js.Object) (*Request, error) {
 		}
 		r.reasoningScope = c.signatureScope("reasoning", model, "responses")
 		r.open = (*modelStream).openResponses
-		return c.copilotSend("/responses", headers, body, r), nil
+		return c.copilotSend(OpenAIClient, "/responses", headers, body, r), nil
 	}
 
 	messages, err := c.completionMessages(images, "", model, history)
@@ -104,7 +104,7 @@ func (c *conversion) copilotRequest(payload *js.Object) (*Request, error) {
 		r.open = (*modelStream).openWholeCopilot
 	}
 	body := rest.Without("apiMode", "preserveThinking").Set("messages", messages).Set("model", model).Set("stream", stream)
-	return c.copilotSend("/chat/completions", headers, body, r), nil
+	return c.copilotSend(OpenAIClient, "/chat/completions", headers, body, r), nil
 }
 
 // openWholeCopilot reads the whole answer of an o-series model as if it were a
@@ -124,10 +124,10 @@ func (s *modelStream) openWholeCopilot(accept func()) {
 	s.fail(&ModelError{Name: "TypeError", Message: "stream is not async iterable"}, nil)
 }
 
-func (c *conversion) copilotSend(path string, headers headerSet, body *js.Object, r *reading) *Request {
+func (c *conversion) copilotSend(client Client, path string, headers headerSet, body *js.Object, r *reading) *Request {
 	target := copilotBase + path
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, reading: r,
+		Client: client, Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}
 }
@@ -153,7 +153,7 @@ func (c *conversion) copilotClaude(r *reading, rest *js.Object, model string, st
 	headers.setAll(c.requestHeaders)
 	r.pricing = c.catalog().pricing("githubcopilot", model)
 	r.untimed, r.unreachable, r.open = false, unreachableMessages, (*modelStream).openMessages
-	return c.copilotSend("/v1/messages", headers, body.Set("stream", stream).Set("metadata", metadata), r), nil
+	return c.copilotSend(AnthropicClient, "/v1/messages", headers, body.Set("stream", stream).Set("metadata", metadata), r), nil
 }
 
 // copilotFailure is mapError.
