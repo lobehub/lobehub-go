@@ -172,6 +172,16 @@ func (t *turn) actionsStep(ctx context.Context) error {
 	return t.collect(run)
 }
 
+// A turn keeps working while a person decides. Only sub-agents wait: a pending
+// child call, and any pending call inside a child, whose answer is returned to
+// the parent as soon as it ends.
+func (t *turn) awaitsApproval(a *v1.Action) bool {
+	if a.Status != "pending" || !a.WaitInTurn {
+		return false
+	}
+	return t.input.Plan.Budget.GetParentTurn() != "" || a.Executor != "device" && a.Executor != "browser"
+}
+
 // Collect in provider order, even when concurrent calls return in reverse.
 // First report a pending placeholder at most once per provider call. Later
 // evidence is a separate notification bound to its action and version.
@@ -184,7 +194,7 @@ func (t *turn) collect(run *v1.RunRecord) error {
 	for _, a := range actions {
 		p := a.Proposal
 		byID[p.ActionId] = a
-		if (a.Status == "claimed" && !loop.BackgroundChild(a)) || a.Status == "approved" || a.Status == "pending" && a.WaitInTurn {
+		if (a.Status == "claimed" && !loop.BackgroundChild(a)) || a.Status == "approved" || t.awaitsApproval(a) {
 			wait = append(wait, p.ActionId)
 			if until == 0 || p.DeadlineMs < until {
 				until = p.DeadlineMs

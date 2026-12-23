@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"connectrpc.com/connect"
 )
 
 const (
@@ -94,5 +92,5 @@ func (a *attendant) refresh(ctx, parent context.Context) bool {
 
 // fatal reports a confirmed end of this execution's authority or state.
 func fatal(err error) bool {
-	return errors.Is(err, errSuperseded) || errors.Is(err, errCorrupt) || definitive(connect.CodeOf(err))
+	return errors.Is(err, errSuperseded) || errors.Is(err, errCorrupt) || settled(err)
 }

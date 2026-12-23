@@ -208,10 +208,10 @@ func (t *turn) reload() error {
 	in, p, d := new(v1.AcquireResponse), new(v1.AcquireResponse), new(v1.RecoveryDelta)
 	if w.read(blob, 'b', 0, in) != nil || w.read(blob, 'p', 0, p) != nil || p.Plan == nil || w.read(blob, 'd', 0, d) != nil ||
 		in.TurnId != j.Turn || in.OperationId != j.Operation || in.UserId != j.User || p.Plan.Generation != j.Generation ||
-		in.HistoryRev != j.Revision || d.HistoryRev != j.Revision || len(d.Runs) > 0 {
+		in.HistoryRev == 0 || in.HistoryRev > j.Revision || d.HistoryRev != j.Revision || len(d.Runs) > 0 {
 		return errCorrupt
 	}
-	in.Epoch, in.AcceptedSeq, in.Plan, in.SystemRole = j.Epoch, head.Seen, p.Plan, p.SystemRole
+	in.Epoch, in.AcceptedSeq, in.Plan, in.SystemRole, in.HistoryRev = j.Epoch, head.Seen, p.Plan, p.SystemRole, j.Revision
 	in.Plan.LeaseUntilMs = head.Lease
 	r := &v1.Recovery{TraceSeq: head.Trace, LastApplied: head.Seen, NextRun: uint32(head.Runs + 1), CauseId: in.Plan.CauseId}
 	in.Recovery = r

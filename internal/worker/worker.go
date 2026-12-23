@@ -236,7 +236,7 @@ func (s *Service) run(ctx context.Context) {
 					return
 				}
 				code := connect.CodeOf(err)
-				if err == nil || definitive(code) {
+				if err == nil || settled(err) {
 					reason := ""
 					if err != nil {
 						reason = code.String()
@@ -276,6 +276,17 @@ func (s *Service) run(ctx context.Context) {
 		case <-retry.C:
 		}
 	}
+}
+
+// settled reports that the host has ended this turn's authority. A changed
+// history means that another turn owns the branch, or that the topic or the
+// message being answered was deleted. Ordinary edits never cause it.
+func settled(err error) bool {
+	var fault *connect.Error
+	if errors.As(err, &fault) && fault.Code() == connect.CodeAborted {
+		return fault.Message() == "HISTORY_CHANGED"
+	}
+	return definitive(connect.CodeOf(err))
 }
 
 func definitive(code connect.Code) bool {
