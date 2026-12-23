@@ -75,6 +75,11 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
     await record('tool', { error: { code }, fallback: '' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
     await record('settle', { content: 'failed', error: { code } }, settle);
   }
+  for (const field of ['message', 'code', 'type', 'errorType', 'status', 'statusCode']) {
+    const signs = { message: 'forbidden', code: 'FORBIDDEN', type: 'InvalidProviderAPIKey', errorType: 'InvalidProviderAPIKey', status: 403, statusCode: 403 } as Record<string, unknown>;
+    const sign = { [field]: signs[field] };
+    for (const error of [sign, { error: sign }, { error: { error: sign } }]) await record('model', { provider: 'p', error }, model);
+  }
   for (const status of STATUSES) {
     await record('model', { provider: 'p', error: { status, message: 'x 429' } }, model);
     await record('tool', { error: { status }, fallback: 'x' }, (input: any) => normalizeExecutionError(input.error, input.fallback));

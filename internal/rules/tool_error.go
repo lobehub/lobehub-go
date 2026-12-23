@@ -116,7 +116,7 @@ func NormalizeToolError(err any, fallback string) *js.Object {
 	message := shortText(either(fallback, signal.message))
 	switch e := err.(type) {
 	case string:
-		return js.Obj("code", code, "kind", signal.toolKind(), "message", shortText(e))
+		return js.Obj("kind", signal.toolKind(), "message", shortText(e))
 	case Exception:
 		return js.Obj("code", code, "kind", signal.toolKind(), "message", either(shortText(e.Fields.Get("message")), message), "name", e.Fields.Get("name"))
 	case *js.Object:

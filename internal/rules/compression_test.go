@@ -82,7 +82,7 @@ func TestCompression(t *testing.T) {
 			if in.Get("kept") == true {
 				plan.User = js.Obj()
 			}
-			return get(plan.Request(messagesOf(in), js.AsString(in.Get("existing")))[1], "content"), nil
+			return plan.Request(messagesOf(in), js.AsString(in.Get("existing")))[1], nil
 		},
 		"instruction": func(in *js.Object) (any, error) {
 			first, tools := js.AsObject(in.Get("keptTailStart")), []any{}

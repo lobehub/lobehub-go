@@ -86,6 +86,23 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
   // A call over its budget next to one that keeps returning the same.
   const [spent, dull] = [{ id: 's', identifier: 'web', apiName: 'open', arguments: '{}' }, { id: 'd', identifier: 'files', apiName: 'read', arguments: '{}' }];
   for (const order of [[spent, dull], [dull, spent], [dull, { ...dull, id: 'e' }]]) await simulate(16, { calls: () => order, news: 0, share: 0.2, steady: true });
+  // The same result counts while it is visible and nothing new came in.
+  {
+    const messages: any[] = [];
+    let guard: any;
+    for (let turn = 0; turn < 60; turn++) {
+      const next = turn % 2 ? { ...dull, arguments: '{"n":1}' } : dull;
+      const input = { state: stateOf(guard, messages), calls: [{ ...next, id: `d${turn}` }], finishReason: 'tool_calls' };
+      const result = await limits(JSON.parse(JSON.stringify(input)));
+      if (result.refused.length > 0) {
+        for (const novelResults of [guard.novelResults, guard.novelResults + 1]) for (const shown of [messages, messages.slice(0, -1), []]) await record('limits', { ...input, state: stateOf({ ...guard, novelResults }, shown) }, limits);
+        for (const shown of [messages, []]) await record('limits', { ...input, state: stateOf({ ...result.guard, pendingCallIds: [] }, shown) }, limits);
+        break;
+      }
+      guard = result.guard;
+      messages.push({ id: `m${turn}`, role: 'tool', tool_call_id: `d${turn}`, plugin: next, content: 'same' });
+    }
+  }
   // What the history no longer shows does not count as seen.
   for (const shown of [1, 2, 3]) await simulate(30, { calls: () => [pick([dull, { ...dull, id: 'e', arguments: '{"n":1}' }])], news: 0, share: 0.1, steady: true, shown });
   for (const row of [{ role: 'tool' }, { role: 'assistant', tools: [{}] }, { role: 'assistant', tool_calls: [{}] }, { role: 'assistantGroup', children: [{ tools: [{}] }] }, { role: 'assistant' }]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, row]), origin: { sourceMessageId: 'u' } }, output: output([]) }, finalize);

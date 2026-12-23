@@ -75,6 +75,11 @@ const history = () => {
         const state = { messages: [], plan, unresolvedToolFeedbackRounds, operationToolSet: { manifestMap: map, tools: ['files____read', 'lobe-activator____activateTools'].map((name) => ({ function: { name } })) } };
         await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state, maxLength: 64 }, decide);
       }
+  // Names that differ in one letter or digit only.
+  for (const extra of ['a', 'z', '0', '9', '-', 'é']) {
+    const map = { files: { api: [{ name: 'read' }, { name: `read${extra}` }] } };
+    for (const name of ['files_read', `files_read${extra}`]) await record('resolve', { calls: [{ id: 'c', type: 'function', function: { name, arguments: '{}' } }], manifests: map, maxLength: 64 }, (input: any) => at(64, () => names.resolve(input.calls, input.manifests)));
+  }
   for (let i = 0; i < rounds * 5; i++) {
     const map = manifests();
     const maxLength = pick([64, 64, 64, 30, 0]);

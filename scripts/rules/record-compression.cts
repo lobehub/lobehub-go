@@ -155,6 +155,8 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
   for (const rates of [[3, 0.3], [2, 0.3], [1.99, 0.3], [3, 3], [3, null], [null, 0.3]]) await early({ rates });
   for (const summarizer of [null, MODELS[0], { ...MODELS[0], provider: 'deepseek' }]) await early({ summarizer });
   for (const gap of GAPS) for (const row of [{ createdAt: ago(gap) }, { metadata: { promptCache: { requestStartedAt: NOW - gap, ttlSeconds: 300 } } }, { metadata: { promptCache: { requestStartedAt: NOW - gap, ttlSeconds: 7200 } }, createdAt: ago(9e6) }, { children: [{ createdAt: ago(gap) }] }, { children: [{ createdAt: ago(9e6) }, { createdAt: ago(gap) }, { createdAt: ago(8e6) }] }, { createdAt: undefined }]) await early({}, row);
+  for (const own of [{ model: '' }, { model: 'other' }, { model: MODELS[0].model }, { provider: '' }, { provider: 'other' }, { provider: MODELS[0].provider }]) await early({ window: 100_000 }, { createdAt: ago(1000), ...own });
+  for (const content of ['<files_info></files_info>', 'a<files_info></files_info>b', 'a</files_info><files_info>b']) await record('request', { messages: [{ role: 'user', content }], tools: [] }, (input: any) => countRequestPayloadTokens(input));
   for (const tokens of [70_999, 71_000, 79_998, 79_999, 80_000, 80_001]) await early({}, {}, tokens);
   for (const total of [79_999, 80_000, 80_100]) for (const system of [0, 100]) for (const toolDefinition of [0, 100]) await early({ accounting: { bySource: { toolDefinition }, system, total } }, {}, 90_000);
   // The smallest history worth compressing, around every bound.
@@ -179,7 +181,7 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
   for (const id of ['msg_abc', 'é', '😀', 'x😀y', '\ud83d', 'a'.repeat(30)]) await record('files', { message: { id, imageList: [{ alt: 'a' }, {}], videoList: [{ alt: 'b' }], audioList: [{ alt: 'c' }], fileList: [file(), file()] }, previews: [] }, renderFiles);
   for (const content of [undefined, null, '', ' ', 'word', line(), 'x'.repeat(60), 'x'.repeat(61), '😀'.repeat(60), '😀'.repeat(61)]) for (const toolNames of [undefined, [], ['a'], ['a', '', 'b']]) for (const keptRecentMessageCount of [0, 1, 3])
     await record('instruction', { hasPreservedUserMessage: chance(0.5), keptRecentMessageCount, keptTailStart: { role: 'assistant', content, toolNames } }, (input: any) => compressContextPrefixInstruction(input).split(FIXED)[1]);
-  for (const size of [79_999, 80_000]) await record('summarize', { messages: [{ role: 'tool', content: 'old '.repeat(600) }, { role: 'tool', content: 'n'.repeat(size) }], existing: '', kept: false }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1].content);
+  for (const size of [79_999, 80_000]) await record('summarize', { messages: [{ role: 'tool', content: 'old '.repeat(600) }, { role: 'tool', content: 'n'.repeat(size) }], existing: '', kept: false }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
   await record('resources', { messages: [], previous: [Object.fromEntries(['modifiedFiles', 'readFiles', 'skills', 'urls'].map((kind) => [kind, Array.from({ length: 25 }, (_, i) => `${kind} ${i}`)]))] }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
   for (const roles of [['user'], ['assistant'], []]) await record('compress', { messages: roles.map((role) => ({ id: 'a', role, content: 'x' })), rows: [{ id: 'a', role: roles[0], content: 'x' }], threadId: null, keep: 0, warm: true, cheapOnly: false, model: MODELS[0], summarizer: null, stored: [] }, compress);
 
@@ -226,7 +228,7 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
       await record('compress', { messages: shown, rows, threadId: pick([null, null, 't1']), keep: pick([0, 150, 300, 600, 1200]), warm: chance(0.5), cheapOnly: chance(0.25), toolChoice: pick([undefined, undefined, 'auto', 'required', { type: 'function' }]), model: main, summarizer: cheap, stored: stored.filter((row) => row.id) }, compress);
     }
     const history = [...rowsOf(2), ...some(2, () => ({ role: 'tool', content: pick(['r'.repeat(2001), 'r'.repeat(1999) + '😀', 'big'.repeat(27_000)]), plugin: { identifier: 'web' } })), ...(chance(0.3) ? [{ role: 'assistant', content: '', tools: [{ arguments: 'a'.repeat(1001) }] }] : [])];
-    await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1].content);
+    await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
     await record('resources', { messages: some(40, resourceMessage), previous: some(2, older) }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
     await record('rate', maybe({ currency: () => pick(['USD', 'CNY']), units: () => some(3, unit) }, 0.9), (pricing: any) => {
       const rate = getTextInputUnitRate(pricing);
