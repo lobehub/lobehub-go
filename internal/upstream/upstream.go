@@ -155,7 +155,7 @@ func (u *Upstream) convert(ctx context.Context, ch *channel) (*provider.Request,
 	files := u.media.open(ctx)
 	ch.call.Assets = files
 	converted, err := provider.Convert(&ch.call)
-	for refused := (*provider.RefusedError)(nil); !errors.As(err, &refused) && files.fetch(); {
+	for files.fetch() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

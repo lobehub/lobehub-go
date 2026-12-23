@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gen2brain/webp"
+
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
@@ -62,6 +64,20 @@ func TestImagesLikeSharp(t *testing.T) {
 	})
 }
 
+// moving is an animation with one frame, a whole WebP file.
+func moving(width, height, x int, frame []byte) []byte {
+	three := func(n int) []byte { return []byte{byte(n), byte(n >> 8), byte(n >> 16)} }
+	m, _ := decode(frame)
+	size := m.Bounds().Size()
+	out := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00"), append(three(width-1), three(height-1)...)...)
+	out = binary.LittleEndian.AppendUint32(append(out, "ANMF"...), uint32(16+len(frame)-12))
+	out = append(append(out, three(x/2)...), three(0)...)
+	out = append(append(append(out, three(size.X-1)...), three(size.Y-1)...), 0, 0, 0, 0)
+	out = append(out, frame[12:]...)
+	binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8))
+	return out
+}
+
 func TestBrokenImages(t *testing.T) {
 	var small bytes.Buffer
 	if err := png.Encode(&small, image.NewGray(image.Rect(0, 0, 3000, 2))); err != nil {
@@ -72,14 +88,27 @@ func TestBrokenImages(t *testing.T) {
 	binary.BigEndian.PutUint32(huge[16:], 60_000)
 	binary.BigEndian.PutUint32(huge[20:], 60_000)
 	binary.BigEndian.PutUint32(huge[29:], crc32.ChecksumIEEE(huge[12:29]))
+	var still bytes.Buffer
+	if err := webp.Encode(&still, image.NewNRGBA(image.Rect(0, 0, 8, 8)), webp.Options{Lossless: true}); err != nil {
+		t.Fatal(err)
+	}
+	frame := still.Bytes()
+	if m, err := decode(moving(20, 10, 4, frame)); err != nil || m.Bounds().Size() != image.Pt(20, 10) {
+		t.Fatal(err)
+	}
+	// Only the first header was checked, so a second one has no say.
+	if m, err := decode(append(moving(8, 8, 0, frame)[:30], moving(1<<24, 1<<24, 0, frame)[12:]...)); err != nil || m.Bounds().Size() != image.Pt(8, 8) {
+		t.Error(err)
+	}
 	for name, data := range map[string][]byte{
 		"nothing": nil, "text": []byte("hello"), "svg": []byte("<svg/>"), "cut": whole[:len(whole)/2], "huge": huge, "avif": []byte("\x00\x00\x00\x20ftypavif\x00\x00\x00\x00"),
+		"huge moving": moving(60_000, 60_000, 0, frame), "beyond the format": moving(1<<24, 1<<24, 0, frame), "frame outside": moving(8, 8, 4, frame),
 		"webp": []byte("RIFF\x10\x00\x00\x00WEBPVP8X\xff\xff\xff\xff"),
 	} {
 		source := provider.Media{MIME: "image/png", Data: data}
 		if out, err := normalize(source, 100, 100); err == nil || !bytes.Equal(out.Data, data) || out.MIME != "image/png" {
 			t.Errorf("%s: %v", name, err)
-		} else if errors.Is(err, errPixels) != (name == "huge") {
+		} else if errors.Is(err, errPixels) != strings.HasPrefix(name, "huge") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
