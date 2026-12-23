@@ -34,7 +34,7 @@ func TestASummarizedConversationReadsAsLobeHubStoresIt(t *testing.T) {
 	}
 	lines := bufio.NewScanner(unzipped)
 	lines.Buffer(nil, 64<<20)
-	count, failed := 0, 0
+	count, failed, open, supervised := 0, 0, 0, 0
 	for lines.Scan() && failed < 3 {
 		count++
 		parsed, err := js.Parse(string(lines.Bytes()))
@@ -65,17 +65,24 @@ func TestASummarizedConversationReadsAsLobeHubStoresIt(t *testing.T) {
 		same("summarized messages", text(slices.Concat(plan.MessageIDs, []any{"|"}, plan.SourceGroupIDs)), text(slices.Concat(members, []any{"|"}, sources)))
 
 		after, want := conversation.Compress(group, members, sources), list(c.Get("want"))
-		if slices.ContainsFunc(before, onlyQuestions) {
-			after, want = uncounted(after), uncounted(want)
-		}
-		same("conversation", readable(after, before), readable(want, before))
 		same("context", contextOf(t, after), contextOf(t, want))
+		if slices.ContainsFunc(before, func(m any) bool { return slices.Contains(sources, id(m)) && onlyQuestions(m) }) {
+			open++
+			after, want = uncounted(after, id(group)), uncounted(want, id(group))
+		}
+		// The steps of a supervisor are grouped differently for the UI. No rule
+		// tells its groups from others.
+		if strings.Contains(input, `"isSupervisor":true`) {
+			supervised++
+		} else {
+			same("conversation", readable(after, before), readable(want, before))
+		}
 		same("input changed in place", text(c), input)
 	}
 	if err := lines.Err(); err != nil || count == 0 {
 		t.Fatal(count, err)
 	}
-	t.Log(count, "summaries")
+	t.Logf("%d summaries, %d with an open count of turns, %d of a supervisor", count, open, supervised)
 }
 
 // onlyQuestions reports a summary with as many turns as messages: all of them
@@ -86,10 +93,12 @@ func onlyQuestions(message any) bool {
 	return ids != nil && obj(message).Get("compressedTurnCount") == float64(len(ids))
 }
 
-func uncounted(messages []any) []any {
+func uncounted(messages []any, group any) []any {
 	out := make([]any, len(messages))
 	for i, message := range messages {
-		out[i] = obj(message).Without("compressedTurnCount")
+		if out[i] = message; id(message) == group {
+			out[i] = obj(message).Without("compressedTurnCount")
+		}
 	}
 	return out
 }

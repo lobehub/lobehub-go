@@ -17,7 +17,7 @@ const { CompressionRepository } = load('packages/database/src/repositories/compr
 const schema = load('packages/database/src/schemas/index.ts');
 const { parse } = load('packages/conversation-flow/src/index.ts');
 const { findCompressionCutIndex } = load('packages/agent-runtime/src/utils/compressionCutPoint.ts');
-const { contextReplayMessageIds } = load('packages/context-engine/src/index.ts');
+const { contextReplayMessageIds, countContextTokens } = load('packages/context-engine/src/index.ts');
 
 const USER = 'user_1';
 const AGENT = 'agt_1';
@@ -45,6 +45,9 @@ const conversation = async (db: any, lines: string[]) => {
   let threadId: string | undefined;
   let last: string | undefined;
   let operationId: string;
+  // The supervisor of a group marks its first step, or in older rows every step.
+  const supervises = chance(0.85) ? 'no' : pick(['first', 'always']);
+  let marks = false;
 
   const insert = async (role: string, more: any = {}, plugin?: any) => {
     const createdAt = tick(role);
@@ -54,6 +57,7 @@ const conversation = async (db: any, lines: string[]) => {
     return row.id;
   };
   const question = async () => {
+    marks = supervises !== 'no';
     last = await insert('user', maybe({ metadata: () => pick([{ selectedToolIds: ['a'] }, {}]) }, 0.2));
   };
   /** One request with the calls it makes and their results. */
@@ -65,10 +69,11 @@ const conversation = async (db: any, lines: string[]) => {
     const usage = maybe({ cost: () => int(1000) / 1e5, totalInputTokens: () => int(5000), totalOutputTokens: () => int(500), totalTokens: () => int(5000) });
     const answer = await insert('assistant', {
       favorite: chance(0.05), model: 'm', provider: 'p', ...(calls && { tools }),
-      ...maybe({ metadata: () => maybe({ finishType: () => 'stop', operationId: () => operationId, performance: () => maybe({ duration: () => int(4000), latency: () => int(4000), tps: () => int(90), ttft: () => int(900) }) }), reasoning: () => ({ content: words(9) }), usage: () => usage }),
+      ...maybe({ metadata: () => ({ ...(marks && { isSupervisor: true, orchestrationRole: 'supervisor' }), ...maybe({ finishType: () => 'stop', operationId: () => operationId, performance: () => maybe({ duration: () => int(4000), latency: () => int(4000), tps: () => int(90), ttft: () => int(900) }) }) }), reasoning: () => ({ content: words(9) }), usage: () => usage }),
       ...maybe({ error: () => ({ message: 'y', type: 'x' }) }, 0.05),
     });
     last = answer;
+    marks &&= supervises === 'always';
     for (const { id: toolCallId, ...tool } of tools) {
       // A stopped answer can leave a call without a result.
       if (chance(0.04)) continue;
@@ -98,7 +103,9 @@ const conversation = async (db: any, lines: string[]) => {
     const shown = all.filter((row: any) => (row.role === 'compressedGroup' || inConversation(row)) && (visible.has(row.id) || (row.role === 'tool' && visible.has(row.parentId))));
     const sources = shown.filter((row: any) => row.role === 'compressedGroup' && row.threadId !== undefined && inConversation(row)).map((row: any) => row.id);
     const rows = shown.filter((row: any) => row.role !== 'compressedGroup');
-    const keep = pick([0, 40, int(200), int(1000), int(3000)]);
+    const sizes = countContextTokens({ messages: rows, options: { driftMultiplier: 1 } }).messages.map((message: any) => message.total);
+    // Mostly just enough to keep some of the last rows.
+    const keep = chance(0.2) ? 0 : sizes.slice(int(sizes.length + 1)).reduce((sum: number, size: number) => sum + size, 0);
     const cut = findCompressionCutIndex(rows, keep);
     const messageIds = rows.slice(0, cut).filter((row: any) => row.id !== user?.id).map((row: any) => row.id);
     if (messageIds.length + sources.length === 0) return;
