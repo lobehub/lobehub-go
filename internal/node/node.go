@@ -31,6 +31,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/service"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/trace"
 	"github.com/lobehub/lobehub-go/internal/upstream"
 	"github.com/lobehub/lobehub-go/internal/view"
 )
@@ -85,13 +86,15 @@ func (c *Config) check() error {
 
 // Node is one worker process.
 type Node struct {
-	cfg      Config
-	redis    *redis.Client
-	sql      *pgxpool.Pool
-	engine   *engine.Engine
-	views    *view.Hub
-	peers    *service.Peers
-	service  *service.Service
+	cfg     Config
+	redis   *redis.Client
+	sql     *pgxpool.Pool
+	engine  *engine.Engine
+	views   *view.Hub
+	peers   *service.Peers
+	service *service.Service
+	// traces is nil when nothing is recorded.
+	traces   *trace.Service
 	draining atomic.Bool
 }
 
@@ -104,6 +107,10 @@ func New(c Config) (*Node, error) {
 		c.Env = os.LookupEnv
 	}
 	if err := c.check(); err != nil {
+		return nil, err
+	}
+	recordings, finished, err := trace.FromEnv(func(name string) string { value, _ := c.Env(name); return value })
+	if err != nil {
 		return nil, err
 	}
 	pool, err := OpenDatabase(c.DatabaseURL, c.Slots)
@@ -140,13 +147,21 @@ func New(c Config) (*Node, error) {
 	if c.DeviceURL != "" {
 		devices.Gateway = device.Client{BaseURL: c.DeviceURL, ServiceToken: c.GatewayToken}
 	}
-	run := engine.New(turns, engine.Config{
+	runs := engine.Config{
 		Slots: c.Slots, Store: db, Host: server, Device: devicetool.New(devices), Models: models, Access: db, Snapshots: snapshots, Viewer: views, Names: c.names(), Log: c.Log,
-	})
-	return &Node{
-		cfg: c, redis: shared, sql: pool, engine: run, views: views, peers: peers,
-		service: service.New(service.Config{Ledger: turns, Engine: run, Views: views, Peers: peers, Snapshots: snapshots, Token: c.ServiceToken, Log: c.Log}),
-	}, nil
+	}
+	calls := service.Config{Ledger: turns, Views: views, Peers: peers, Snapshots: snapshots, Token: c.ServiceToken, Log: c.Log}
+	n := &Node{cfg: c, redis: shared, sql: pool, views: views, peers: peers}
+	if recordings != nil {
+		if n.traces, err = trace.New(trace.Config{Redis: shared, Deployment: c.Deployment, Recordings: *recordings, Snapshots: *finished, Log: c.Log}); err != nil {
+			return nil, errors.Join(err, n.Close())
+		}
+		runs.Recorder, calls.Traces = n.traces, n.traces
+	}
+	n.engine = engine.New(turns, runs)
+	calls.Engine = n.engine
+	n.service = service.New(calls)
+	return n, nil
 }
 
 func (c *Config) names() rules.ToolNames {
@@ -184,11 +199,20 @@ func (n *Node) Run(ctx context.Context) {
 	defer stop()
 	var others sync.WaitGroup
 	others.Go(func() { n.peers.Run(helpers) })
+	if n.traces != nil {
+		others.Go(func() { n.traces.Run(ctx) })
+	}
 	n.engine.Run(ctx)
 	// What is left for the browsers should still arrive.
 	last, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	n.views.Close(last)
+	if n.traces != nil {
+		// Another worker repeats what this one does not get done.
+		upload, giveUp := context.WithTimeout(ctx, time.Minute)
+		defer giveUp()
+		n.traces.Drain(upload)
+	}
 	stop()
 	others.Wait()
 }

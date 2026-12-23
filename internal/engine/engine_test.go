@@ -69,6 +69,9 @@ type world struct {
 	images    []string
 	noFiles   bool
 	snapshots map[string]object
+
+	recorder Recorder
+	traced   func() bool
 }
 
 type (
@@ -150,6 +153,9 @@ func (w *world) Call(ctx context.Context, r *Request, receive func(provider.Even
 	next := w.replies[min(len(w.requests), len(w.replies)-1)]
 	w.requests = append(w.requests, r)
 	w.mu.Unlock()
+	if r.Sent != nil {
+		r.Sent(js.Stringify(r.Payload))
+	}
 	return next(ctx, r)
 }
 
@@ -326,7 +332,7 @@ func (f *frail) FinishGroup(ctx context.Context, t store.Turn, id, summary strin
 // engine starts a worker. leave drains it, kill ends it like a power cut.
 func (w *world) engine() (leave, kill func()) {
 	e := New(w.ledger(""), Config{
-		Slots: 4, Store: &frail{store.New(w.worker), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
+		Slots: 4, Store: &frail{store.New(w.worker), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w, Recorder: w.recorder,
 		Names: rules.ToolNames{MaxLength: 64}, Mark: func() string { return "mark" },
 		Log: slog.New(slog.NewTextHandler(testLog{w.t}, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
@@ -372,6 +378,9 @@ func (w *world) request() *loopv1.StartRequest {
 
 func (w *world) start(r *loopv1.StartRequest) {
 	w.t.Helper()
+	if w.recorder != nil {
+		r.Trace = &loopv1.TracePolicy{Record: true, Prefix: "agent-traces/v1/" + strings.Repeat("0", 64) + "/" + digestOf(r.GetTurnId()) + "/"}
+	}
 	body, err := proto.Marshal(r)
 	w.ok(err)
 	_, err = w.ledger("").Start(context.Background(), r.GetTurnId(), "tpc", "u", body)
@@ -869,6 +878,7 @@ func (w *world) rows() string {
 func TestPowerCuts(t *testing.T) {
 	scenario := func(t *testing.T, cut int) (string, int, []string) {
 		w := newWorld(t)
+		trace := w.record()
 		w.cut = cut
 		w.replies = []reply{
 			says("reading", `read {"path":"a"}`, `write {"path":"b"}`), says("may I?", `remove {"path":"a"}`), says("done"),
@@ -930,7 +940,8 @@ func TestPowerCuts(t *testing.T) {
 				events = append(events, kind)
 			}
 		}
-		return w.rows(), w.changes, events
+		// Nor does the trace lose a step or have one twice.
+		return w.rows() + outline(trace()), w.changes, events
 	}
 	want, changes, events := scenario(t, 0)
 	t.Log(changes, events)
@@ -1151,25 +1162,31 @@ func TestMembersOfAGroup(t *testing.T) {
 	w.is(`"result of a1/0"`, `SELECT content FROM messages WHERE role = 'tool' AND id NOT IN ('m1', 'm2')`)
 }
 
+// long asks for a turn whose history has to be summarized first.
+func (w *world) long(answer reply) *loopv1.StartRequest {
+	var messages []string
+	w.exec(`DELETE FROM messages`)
+	for i := range 24 {
+		role := []string{"user", "assistant"}[i%2]
+		text := fmt.Sprintf("%d %s", i, strings.Repeat("words and words ", 40))
+		w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id, created_at) VALUES ($1, $2, $3, 'u', 'tpc', now() - interval '1 hour' + $4 * interval '1 second')`, fmt.Sprintf("h%02d", i), role, text, i)
+		messages = append(messages, fmt.Sprintf(`{"id":"h%02d","role":%q,"content":%q,"createdAt":%d,"updatedAt":%d}`, i, role, text, 1767323000000+i, 1767323000000+i))
+	}
+	w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id) VALUES ('q', 'user', 'hi', 'u', 'tpc'), ('a1', 'assistant', '...', 'u', 'tpc')`)
+	r := w.request()
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"messages":[`, `"messages":[`+strings.Join(messages, ",")+",", 1)
+	r.Route.CardJson = `{"id":"m","providerId":"p","contextWindowTokens":3000}`
+	r.Compression = &loopv1.Compression{Enabled: true, SummaryRoute: &loopv1.ModelRoute{Provider: "p", Model: "small", CardJson: `{"contextWindowTokens":100000}`}}
+	w.replies = []reply{answer}
+	return r
+}
+
 func TestLongHistoryIsSummarized(t *testing.T) {
 	for _, fails := range []bool{false, true} {
 		t.Run(fmt.Sprint(fails), func(t *testing.T) {
 			w := newWorld(t)
-			var messages []string
-			w.exec(`DELETE FROM messages`)
-			for i := range 24 {
-				role := []string{"user", "assistant"}[i%2]
-				text := fmt.Sprintf("%d %s", i, strings.Repeat("words and words ", 40))
-				w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id, created_at) VALUES ($1, $2, $3, 'u', 'tpc', now() - interval '1 hour' + $4 * interval '1 second')`, fmt.Sprintf("h%02d", i), role, text, i)
-				messages = append(messages, fmt.Sprintf(`{"id":"h%02d","role":%q,"content":%q,"createdAt":%d,"updatedAt":%d}`, i, role, text, 1767323000000+i, 1767323000000+i))
-			}
-			w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id) VALUES ('q', 'user', 'hi', 'u', 'tpc'), ('a1', 'assistant', '...', 'u', 'tpc')`)
-			r := w.request()
-			r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"messages":[`, `"messages":[`+strings.Join(messages, ",")+",", 1)
-			r.Route.CardJson = `{"id":"m","providerId":"p","contextWindowTokens":3000}`
-			r.Compression = &loopv1.Compression{Enabled: true, SummaryRoute: &loopv1.ModelRoute{Provider: "p", Model: "small", CardJson: `{"contextWindowTokens":100000}`}}
 			summaries := 0
-			w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+			answer := func(ctx context.Context, r *Request) (*provider.Completion, error) {
 				if r.Summary {
 					summaries++
 					if fails {
@@ -1178,8 +1195,8 @@ func TestLongHistoryIsSummarized(t *testing.T) {
 					return says("they talked")(ctx, r)
 				}
 				return says("done")(ctx, r)
-			}}
-			w.start(r)
+			}
+			w.start(w.long(answer))
 			w.engine()
 			w.finished("done", "done")
 			if summaries == 0 {

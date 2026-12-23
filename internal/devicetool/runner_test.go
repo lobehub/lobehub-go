@@ -139,16 +139,25 @@ func (w *world) connect() *laptop {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	ws, _, err := websocket.Dial(w.t.Context(), w.client.BaseURL+"/ws?userId=alice&deviceId=laptop&platform=test", nil)
-	if err != nil {
-		w.t.Fatal(err)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		ws, _, err := websocket.Dial(w.t.Context(), w.client.BaseURL+"/ws?userId=alice&deviceId=laptop&platform=test", nil)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		ws.SetReadLimit(16 << 20)
+		w.t.Cleanup(func() { ws.CloseNow() })
+		l := &laptop{w, ws}
+		l.send(map[string]any{"type": "auth", "tokenType": "jwt", "token": token})
+		var f frame
+		if err = wsjson.Read(w.t.Context(), ws, &f); err == nil && f.Type == "auth_success" {
+			return l
+		}
+		// The gateway takes no new connection while it writes to the last one,
+		// so devices try again.
+		if err == nil || time.Now().After(end) {
+			w.t.Fatal(f, err)
+		}
 	}
-	ws.SetReadLimit(16 << 20)
-	w.t.Cleanup(func() { ws.CloseNow() })
-	l := &laptop{w, ws}
-	l.send(map[string]any{"type": "auth", "tokenType": "jwt", "token": token})
-	l.next("auth_success")
-	return l
 }
 
 func (l *laptop) send(message any) {

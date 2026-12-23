@@ -5,10 +5,13 @@ import (
 	"errors"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/fleet"
 	"github.com/lobehub/lobehub-go/internal/ledger"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/trace"
 )
 
 var builtin = []Check{
@@ -18,6 +21,23 @@ var builtin = []Check{
 	{Name: "events", Every: 10 * time.Second, Run: checkEvents},
 	{Name: "running", Every: time.Minute, Run: checkRecords("running")},
 	{Name: "waiting", Every: 5 * time.Minute, Run: checkRecords("waiting_for_human", "waiting_for_async_tool", "waiting_for_client")},
+}
+
+// Traces looks after recordings of turns that ended.
+func Traces(db *redis.Client, deployment string) Check {
+	return Check{Name: "traces", Every: time.Minute, Run: func(ctx context.Context, w *Watchdog) error {
+		found, err := trace.Check(ctx, db, deployment)
+		if err != nil {
+			return err
+		}
+		w.Gauge("traces_waiting", float64(found.Waiting))
+		w.Gauge("traces_overdue", float64(found.Overdue))
+		w.Count("traces_requeued_total", float64(found.Closed+found.Requeued))
+		if found.Overdue > 0 {
+			w.Raise(ctx, "overdue", "finished traces are not written", "traces", found.Overdue, "oldest", found.Oldest.Round(time.Second))
+		}
+		return nil
+	}}
 }
 
 const (

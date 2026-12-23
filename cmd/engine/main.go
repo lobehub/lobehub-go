@@ -46,6 +46,9 @@ func run() error {
 	if os.Getenv("LOOP_DEVICE_GATEWAY_INTERNAL_URL") == "" {
 		slog.Info("LOOP_DEVICE_GATEWAY_INTERNAL_URL is not set: LobeHub Server makes the calls of devices")
 	}
+	if os.Getenv("LOOP_TRACE_S3_BUCKET") == "" {
+		slog.Info("LOOP_TRACE_S3_BUCKET is not set: turns are not recorded")
+	}
 	// Signals and views of long turns keep coming while this process drains.
 	server := &http.Server{
 		Addr: cmp.Or(os.Getenv("LOOP_WORKER_ADDR"), ":8080"), Handler: n.Handler(),

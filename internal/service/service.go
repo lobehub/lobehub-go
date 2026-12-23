@@ -21,6 +21,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/trace"
 )
 
 // Traces keeps the diagnostic record of turns. nil records nothing.
@@ -198,7 +199,9 @@ func (s *Service) AttachTrace(ctx context.Context, r *connect.Request[loopv1.Att
 		return nil, refuse(connect.CodeInvalidArgument, "turn_id and event_id are required")
 	}
 	if s.Traces != nil {
-		if err := s.Traces.Attach(ctx, r.Msg.GetTurnId(), r.Msg.GetEventId(), r.Msg.GetResultJson()); err != nil {
+		if err := s.Traces.Attach(ctx, r.Msg.GetTurnId(), r.Msg.GetEventId(), r.Msg.GetResultJson()); errors.Is(err, trace.ErrInvalid) {
+			return nil, refuse(connect.CodeInvalidArgument, "%w", err)
+		} else if err != nil {
 			return nil, s.failed(ctx, "the result could not be added to the trace", err)
 		}
 	}

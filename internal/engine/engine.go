@@ -60,6 +60,8 @@ type Request struct {
 	// Summary marks a request for a summary, Closing the last answer of a run
 	// that reached its limit.
 	Summary, Closing bool
+	// Sent is told the body of every request before it leaves, unless it is nil.
+	Sent func(body []byte)
 }
 
 // Models sends requests to models. The error of a call that failed upstream is
@@ -141,6 +143,7 @@ type Config struct {
 	Access    Access
 	Snapshots Snapshots
 	Viewer    Viewer
+	Recorder  Recorder
 	Names     rules.ToolNames
 	Log       *slog.Logger
 	Now       func() time.Time

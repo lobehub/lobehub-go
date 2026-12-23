@@ -82,6 +82,7 @@ type outcome struct {
 // runCalls carries out the calls of a step. It reports whether some of them
 // wait for something outside.
 func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) {
+	t.openStep(toolStep)
 	if s.Runs == nil {
 		t.openCalls(s)
 	}
@@ -571,6 +572,7 @@ func (t *turn) settle(ctx context.Context, s *step, at int, from *loopv1.ToolRes
 	if !ok || attempts > 0 {
 		attempts = float64(r.Attempt)
 	}
+	t.ran(call, result, more.Get("deviceExecutionTime"))
 	t.showResult(call, result, int(attempts), most)
 	t.change.Progress = true
 	return t.amended(ctx, from.GetMaterialsPatchJson())
