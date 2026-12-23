@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"math"
 	"regexp"
 	"strings"
@@ -57,8 +58,16 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 		}
 	}
 	model := js.AsString(payload.Get("model"))
+	if messages, ok := js.AsArray(payload.Get("messages")); ok {
+		payload = payload.With("messages", withAcceptedToolUseIDs(messages, model, c.mappedModel(model)))
+	}
 	canonical, err := runtime.payload(c, payload)
 	if err != nil {
+		// The runtime's error mapping knows no kind for a file it could not load.
+		var refused *RefusedError
+		if errors.As(err, &refused) && refused.Type == "AgentRuntimeError" {
+			err = &RefusedError{Type: "ProviderBizError", Message: refused.Message}
+		}
 		return nil, err
 	}
 
