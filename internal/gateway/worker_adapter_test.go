@@ -59,7 +59,7 @@ func (e *loadEndpoint) count() (active, idle, fresh int) {
 }
 
 type loadHost struct {
-	rpc.UnimplementedTurnServiceHandler
+	rpc.UnimplementedLeaseServiceHandler
 	rpc.UnimplementedAdapterServiceHandler
 	host, adapter               loadEndpoint
 	token                       string
@@ -69,7 +69,7 @@ type loadHost struct {
 
 func newLoadHost(t *testing.T) *loadHost {
 	h := &loadHost{token: rand.Text() + rand.Text(), sent: make(chan struct{}, 4), finish: make(chan struct{}, 4)}
-	_, turns := rpc.NewTurnServiceHandler(h)
+	_, turns := rpc.NewLeaseServiceHandler(h)
 	_, model := rpc.NewAdapterServiceHandler(h)
 	h.host.serve(t, turns)
 	h.adapter.serve(t, model)
@@ -123,7 +123,7 @@ func (h *loadHost) start(t *testing.T, client rpc.DispatchServiceClient) {
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	for range 4 {
-		q := connect.NewRequest(&v1.StartRequest{Digest: rand.Text(), Plan: loadPlan(), Wake: &v1.WakeRequest{TurnId: "op_go_" + rand.Text(), EventId: rand.Text(), Generation: 1, AcceptedSeq: 1, Kind: "start"}})
+		q := connect.NewRequest(&v1.LaunchRequest{Digest: rand.Text(), Plan: loadPlan(), Wake: &v1.WakeRequest{TurnId: "op_go_" + rand.Text(), EventId: rand.Text(), Generation: 1, AcceptedSeq: 1, Kind: "start"}})
 		q.Header().Set("Authorization", "Bearer "+h.token)
 		if _, err := client.Start(ctx, q); err != nil {
 			t.Fatal(err)

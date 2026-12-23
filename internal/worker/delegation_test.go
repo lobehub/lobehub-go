@@ -134,7 +134,7 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 	t.Helper()
 	receiptToken := strings.Repeat("h", 36)
 	mux := http.NewServeMux()
-	mux.Handle(rpc.NewTurnServiceHandler(h))
+	mux.Handle(rpc.NewLeaseServiceHandler(h))
 	mux.Handle(rpc.NewAdapterServiceHandler(h))
 	mux.Handle(rpc.NewActionServiceHandler(h))
 	mux.HandleFunc("POST /api/agent/device-tool-completion", func(w http.ResponseWriter, r *http.Request) {

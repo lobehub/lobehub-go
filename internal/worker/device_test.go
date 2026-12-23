@@ -22,7 +22,7 @@ import (
 )
 
 type receiptHost struct {
-	rpc.TurnServiceClient
+	rpc.LeaseServiceClient
 	rpc.ActionServiceClient
 	t        *testing.T
 	scenario string
