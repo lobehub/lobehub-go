@@ -25,7 +25,7 @@ func (e *Engine) Abandon(ctx context.Context, id string) (bool, error) {
 	if claim.Crashes < ledger.MaxCrashes {
 		return false, claim.Release(ctx, 0, false)
 	}
-	e.newTurn(claim).live(ctx)
+	_ = e.newTurn(claim).live(ctx)
 	return true, nil
 }
 

@@ -120,7 +120,7 @@ func (t *turn) summarized(s *summary) []any {
 
 func (t *turn) openSummary(ctx context.Context, plan *rules.SummaryPlan) (bool, error) {
 	sum := sha256.Sum256(js.Stringify([]any{t.id, "summary", float64(t.Steps)}))
-	s := &summary{ID: "mg_" + hex.EncodeToString(sum[:])[:18], Rows: plan.MessageIDs, Groups: plan.SourceGroupIDs, Parent: str(plan.ParentID)}
+	s := &summary{ID: t.rowID(Row{Role: "compressedGroup", ID: "mg_" + hex.EncodeToString(sum[:])[:18]}), Rows: plan.MessageIDs, Groups: plan.SourceGroupIDs, Parent: str(plan.ParentID)}
 	covered := t.summarized(s)
 	if denied, err := t.readsRevoked(ctx, covered); err != nil || denied {
 		return false, err
@@ -239,7 +239,11 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 func (t *turn) compressed(ctx context.Context, parent string) error {
 	t.reportStep(modelStep, "running", true, t.Step-1, js.Obj())
 	t.Next, t.Compress, t.Summary, t.Summarized, t.Begun, t.Parent = asking, nil, nil, true, false, parent
-	return t.save(ctx, false)
+	err := t.save(ctx, false)
+	if err == nil && t.Idle != nil {
+		t.Idle(t.id, nil)
+	}
+	return err
 }
 
 func texts(ids []any) []string {

@@ -25,7 +25,7 @@ func (t *turn) askPeople(s *step) {
 	if s.Cards == nil {
 		var rows []store.NewTool
 		for i, call := range s.Calls {
-			at := t.newPlace()
+			at := t.newPlace(obj(call))
 			rows = append(rows, t.openRow(at, obj(call), js.Obj("pluginIntervention", question(batch, i, t.id, index))))
 			s.Cards = append(s.Cards, &card{place: at, Asked: true})
 		}

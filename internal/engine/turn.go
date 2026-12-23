@@ -85,7 +85,7 @@ func (t *turn) load(ctx context.Context) error {
 	}
 	t.plan.route = start.GetRoute()
 	if last := start.GetLimits().GetStopMs(); last > 0 {
-		t.alarm = time.AfterFunc(time.Until(time.UnixMilli(last)), func() { nudge(t.signaled) })
+		t.alarm = time.AfterFunc(time.UnixMilli(last).Sub(t.Now()), func() { nudge(t.signaled) })
 	}
 	if saved := t.claim.Parts[planPart]; saved != nil {
 		if err := unmarshal(saved, &t.amend); err != nil {
