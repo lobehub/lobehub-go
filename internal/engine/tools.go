@@ -268,7 +268,7 @@ func (t *turn) startCalls(ctx context.Context, s *step, lanes [][]int, busy map[
 			t.show("tool_execute", js.Obj("call", call, "deadline", float64(s.Runs[i].Deadline), "dispatchId", s.Runs[i].Action, "toolMessageId", s.Runs[i].Row))
 			continue
 		}
-		start(i, t.toolRequest(s, i))
+		start(i, t.toolRequest(s, i, !slices.Contains(fresh, i)))
 	}
 	return nil
 }
@@ -323,8 +323,9 @@ func (t *turn) toolTime(call object) time.Duration {
 	return min(max(limit, leastToolTime), mostToolTime)
 }
 
-// toolRequest describes a call for whoever runs it.
-func (t *turn) toolRequest(s *step, i int) *loopv1.ExecuteToolRequest {
+// toolRequest describes a call for whoever runs it. Again is set when somebody
+// may have made it before.
+func (t *turn) toolRequest(s *step, i int, again bool) *loopv1.ExecuteToolRequest {
 	call, r := obj(s.Calls[i]), s.Runs[i]
 	identifier := js.String(call.Get("identifier"))
 	manifest, onDevice := "", t.executor(call) == "device"
@@ -333,7 +334,7 @@ func (t *turn) toolRequest(s *step, i int) *loopv1.ExecuteToolRequest {
 	}
 	runtime := js.Obj("run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined), "step", t.toolFacts(s, i))
 	if onDevice {
-		runtime.Set("device", t.deviceFacts(call))
+		runtime.Set("device", t.deviceFacts(call).Set("again", again))
 	}
 	return &loopv1.ExecuteToolRequest{
 		DispatchId: r.Action, TurnId: t.id, Scope: t.plan.start.GetScope(), StepIndex: uint32(max(0, t.Step-1)),

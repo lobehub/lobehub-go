@@ -645,8 +645,37 @@ func TestADeviceCall(t *testing.T) {
 	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
 	w.ok(err)
 	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
-		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
+		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000,"again":false}`)
 	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
+}
+
+func TestADeviceCallMovesToAnotherWorker(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	r.Toolset.Tools[0].Executor = "device"
+	cause := make(chan error, 1)
+	started := make(chan struct{})
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if strings.Contains(r.GetRuntimeJson(), `"again":true`) {
+			return gives("written")(ctx, r, receive)
+		}
+		close(started)
+		<-ctx.Done()
+		cause <- context.Cause(ctx)
+		return ctx.Err()
+	}
+	w.start(r)
+	_, kill := w.engine()
+	<-started
+	kill()
+	w.equal(errors.Is(<-cause, ErrStopped), false)
+	key := durable.Prefix(w.dep, durable.Partition("op")) + "run:"
+	w.ok(w.redis.HSet(context.Background(), key+digestOf("op")+":head", "leaseUntil", 0).Err())
+	w.ok(w.redis.ZAdd(context.Background(), key+"due", redis.Z{Member: "op"}).Err())
+	w.engine()
+	w.finished("done", "done")
+	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
 }
 
 func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
