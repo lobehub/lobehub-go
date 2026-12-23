@@ -1,0 +1,77 @@
+// Package upstream sends the model requests of the engine. What a request looks
+// like is decided by internal/provider. This package finds the key, keeps the
+// connections, downloads images and does the retries the TypeScript runtime
+// did inside one ModelRuntime.chat call. Retries of a whole call are the
+// engine's.
+//
+// # Credentials
+//
+// Credential.sealed is the text KeyVaultsGateKeeper.encrypt makes of a JSON
+// object with these fields. All are strings and all may be left out:
+//
+//	apiKey                 the key, or several separated by commas. For Vertex
+//	                       AI the JSON of a service account
+//	baseURL                an address the user typed. It replaces the baseURL of
+//	                       options_json, and connections to it are guarded
+//	                       against private addresses
+//	baseURLOrAccountID     the same for Cloudflare
+//	githubToken            the GitHub token behind Copilot, from an OAuth login
+//	                       or else a personal access token
+//	copilotToken           a Copilot token of an earlier login
+//	copilotTokenExpiresAt  when it expires, in milliseconds
+//	awsAccessKeyId, awsSecretAccessKey, awsSessionToken
+//
+// Addresses the deployment configured belong in options_json. They are not
+// guarded.
+//
+// ChatGPT and SuperGrok rotate their tokens. For them sealed stays empty and
+// provider_row_id is the "_id" of the row in ai_providers. This package reads
+// and writes the oauth fields of its key vault itself.
+//
+// # Routes
+//
+// api_type is a name RouterRuntime uses: "azureopenai" for the provider azure,
+// "azure" for azureai, otherwise the runtime's id. provider.APITypeOf lists the
+// exceptions. options_json holds the options of the runtime: baseURL,
+// defaultHeaders, modelIdMapping, sdkType, maxRetries, region, project,
+// location, chatgptAccountId and the like.
+//
+// rewrites_json may hold metadataUserId (a string, or null to remove the id)
+// and bodyDefaults. Any other key is refused.
+//
+// # Model gateway
+//
+// A route with billed set goes to POST {gateway}/internal/llm/{protocol} with
+// the body the vendor would get. protocol is messages, chat-completions,
+// responses, generate-content, bedrock-invoke, ollama-chat, cloudflare-run or
+// azure-inference. The request has the vendor's own headers, without credentials, and:
+//
+//	Authorization                Bearer and the service key
+//	Loop-Turn-Id                 the turn, which is the operation
+//	Loop-Llm-Call-Id             one attempt to call a model
+//	Loop-Step                    the step of the turn, from 1
+//	Loop-Trigger                 what the legacy metadata.trigger said:
+//	                             context_compression for a summary, agent_share
+//	                             for a visitor, otherwise the turn's trigger
+//	Loop-Estimated-Input-Tokens  tokens of messages and tools
+//	Loop-Route-Revision          revision of the route the body was built for
+//	Loop-Router-Id, Loop-Channel-Id
+//	Loop-Model                   the model of the route
+//	Loop-Upstream-Url            the vendor's address the body was built for
+//
+// The gateway answers with the status, headers and body of the vendor. It adds
+// Loop-Gateway only to an answer of its own, and must remove that header from
+// what a vendor says:
+//
+//   - 409 with "Loop-Gateway: route" and {"route": ModelRoute}, in protobuf's
+//     JSON form, when the body has to be built for another channel. The request
+//     comes again with the same Loop-Llm-Call-Id, and the rest of the turn uses
+//     that route. Nothing may have been charged.
+//   - any other status with "Loop-Gateway: refusal" and the error the previous
+//     engine threw: {"errorType": …, "error": {"message": …}, "provider": …}.
+//     It reaches the user as it is.
+//
+// The vendor SDKs repeated a request up to twice by themselves. This package
+// does not do so on a billed route, because a call id is charged once: the
+// gateway has to.
+package upstream

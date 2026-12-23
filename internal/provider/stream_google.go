@@ -246,7 +246,9 @@ func (r *reading) googleFailure(e *ModelError) *Failure {
 	return &Failure{Type: kind, Name: e.Name, Message: e.Message, Detail: js.Obj("error", parsed, "errorType", kind, "provider", r.provider)}
 }
 
-func unreachableGoogle(err error) *ModelError { return unreachable(err).Cause }
+func unreachableGoogle(err error) *ModelError {
+	return &ModelError{Name: "TypeError", Message: "fetch failed", Cause: &ModelError{Name: "Error", Message: err.Error()}}
+}
 
 var blankLines = regexp.MustCompile(`\n+`)
 var leadingStar = regexp.MustCompile(`^\*` + jsSpace + `*`)

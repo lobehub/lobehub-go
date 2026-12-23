@@ -14,6 +14,7 @@ require (
 	github.com/klauspost/compress v1.18.3
 	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/image v0.49.0
+	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
 )
