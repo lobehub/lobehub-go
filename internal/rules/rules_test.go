@@ -2,6 +2,7 @@ package rules
 
 import (
 	"bufio"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,8 @@ import (
 )
 
 type answer func(input *js.Object) (any, error)
+
+func messagesOf(in *js.Object) []any { return array(in.Get("messages")) }
 
 // compare checks a file written by scripts/record-rules.sh. LOOP_RULES_DIR
 // names a directory with a bigger set.
@@ -20,12 +23,16 @@ func compare(t *testing.T, area string, answers map[string]answer) {
 	if directory == "" {
 		directory = "testdata"
 	}
-	file, err := os.Open(filepath.Join(directory, area+".jsonl"))
+	file, err := os.Open(filepath.Join(directory, area+".jsonl.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
+	text, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(text)
 	scanner.Buffer(nil, 1<<26)
 	counts, failures := map[string]int{}, map[string]int{}
 	for scanner.Scan() {

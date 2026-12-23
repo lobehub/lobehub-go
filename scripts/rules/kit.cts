@@ -1,10 +1,11 @@
 /**
  * Shared by the recorders of internal/rules: loads modules of a LobeHub
- * checkout, freezes the clock, and writes one JSON line per case.
+ * checkout, freezes the clock, and writes one JSON line per case, gzipped.
  */
 const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
+const { gzipSync } = require('node:zlib');
 
 const [root, seed, count] = process.argv.slice(2);
 const rounds = Number(count);
@@ -68,6 +69,9 @@ const chance = (p: number) => random() < p;
 const maybe = (fields: Record<string, () => unknown>, p = 0.6) =>
   Object.fromEntries(Object.entries(fields).flatMap(([key, make]) => (chance(p) ? [[key, make()]] : [])));
 
+const lines: Buffer[] = [];
+process.on('exit', () => lines.length > 0 && fs.writeFileSync(1, gzipSync(Buffer.concat(lines), { level: 9 })));
+
 const seen = new Set<string>();
 /** Runs a legacy function on the JSON form of the input, as Go will read it. */
 const record = async (kind: string, input: unknown, run: (input: any) => unknown) => {
@@ -80,7 +84,7 @@ const record = async (kind: string, input: unknown, run: (input: any) => unknown
   } catch {
     result = { throws: true };
   }
-  process.stdout.write(JSON.stringify({ kind, input: JSON.parse(text), ...result }) + '\n');
+  lines.push(Buffer.from(JSON.stringify({ kind, input: JSON.parse(text), ...result }) + '\n'));
 };
 
 module.exports = { NOW, chance, int, load, loadInternals, maybe, pick, random, record, rounds, some };

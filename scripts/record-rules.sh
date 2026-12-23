@@ -12,5 +12,5 @@ out=${4:-internal/rules/testdata}
 mkdir -p "$out"
 export TZ=UTC LC_ALL=en_US.UTF-8
 for area in ${RULE_AREAS:-$(cd scripts/rules && ls record-*.cts | sed 's/record-//; s/\.cts//')}; do
-  "$root/node_modules/.bin/tsx" --tsconfig "$root/tsconfig.json" "scripts/rules/record-$area.cts" "$root" "$seed" "$rounds" > "$out/$area.jsonl"
+  "$root/node_modules/.bin/tsx" --tsconfig "$root/tsconfig.json" "scripts/rules/record-$area.cts" "$root" "$seed" "$rounds" > "$out/$area.jsonl.gz"
 done
