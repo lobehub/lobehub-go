@@ -92,7 +92,7 @@ const shell = () => {
   const type = maybe({ errorType: kinds, type: kinds }, 0.45);
   const top = { ...layer(2), ...maybe({ body: () => layer(2), _responseBody: () => layer(1), error: () => layer(2) }, 0.3), ...type };
   // JavaScript fails on a general type whose message is not text.
-  if (!('errorType' in type) && 'type' in type && typeof top.message !== 'string') delete top.message;
+  if (!('errorType' in type) && [...REFINABLE, '500'].includes(String(type.type)) && top.message && typeof top.message !== 'string') delete top.message;
   return Object.fromEntries(Object.entries(top).sort(() => (chance(0.3) ? 1 : -1)));
 };
 const agent = () => {
@@ -137,7 +137,9 @@ const exception = () => {
     if (!body && !error) for (const type of [{}, { errorType: 'ModelEmptyCompletion' }]) await all({ exception: { ...fields, ...type, message: 'boom', name: 'CustomError' } });
   }
   // Text is not always where it should be.
-  for (const kind of [{}, { type: '' }, { type: 0 }, { errorType: '' }, { errorType: 0, type: 'x' }, { errorType: '', type: 'x' }, { errorType: null, type: 'x' }, { errorType: 'x', type: 5 }])
+  for (const type of ['Nothing', 'ModelNotFound', 403]) for (const message of [5, 0, null, { a: 1 }, ['a']]) await all({ message, type });
+  for (const type of [...REFINABLE, 500]) for (const message of [0, null, false]) await all({ message, type });
+  for (const kind of [{}, { type: '' }, { type: 0 }, { errorType: '' }, { errorType: 0, type: 'x' }, { errorType: '', type: 'x' }, { errorType: null, type: 'x' }, { errorType: true, type: 'x' }, { errorType: ['a'], type: 'x' }, { errorType: 'x', type: 5 }])
     for (const rest of [{}, { message: 'error' }, { message: ' ' }, { body: { error: { message: 5 } } }, { body: { error: { message: '' }, message: 'body' } }, { body: 'text' }, { error: { error: { message: ['a'] } } }, { error: { message: 'inner' }, message: 'outer' }, { body: { a: 1 }, error: { message: 'inner' } }]) {
       await all({ ...kind, ...rest });
       if (!('body' in rest)) await all({ exception: { message: '', ...kind, ...rest } });
