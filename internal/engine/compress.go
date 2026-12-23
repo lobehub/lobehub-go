@@ -226,7 +226,7 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 		t.countProgress()
 	}
 	scope := t.plan.start.GetScope()
-	group := js.Obj("content", completion.Content, "id", s.ID, "metadata", js.Coalesce(objectOrNil(s.Metadata), nil), "threadId", threadOf(t), "topicId", scope.GetTopicId())
+	group := js.Obj("content", completion.Content, "id", s.ID, "metadata", js.Coalesce(objectOrNil(s.Metadata), nil), "threadId", threadOf(t), "topicId", scope.GetTopicId(), "updatedAt", t.nowText())
 	t.rebase(t.talk.Compress(group, s.Rows, s.Groups))
 	t.Found = nil
 	t.write(write{Summarized: &summaryText{ID: s.ID, Text: completion.Content, Sources: texts(s.Groups)}})

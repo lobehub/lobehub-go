@@ -100,7 +100,14 @@ func (t *Transcript) Messages() []any {
 			last := obj(out[len(out)-1])
 			out[len(out)-1] = group(answerOf(last), slices.Concat(list(last.Get("children")), blocks(chain)))
 		} else {
-			out = append(out, grouped(chain)...)
+			// The history can end with the first steps of the same answer.
+			for from == 0 && len(out) > 0 && obj(out[len(out)-1]).Get("role") == "assistant" && id(out[len(out)-1]) == obj(chain[0]).Get("parentId") {
+				chain, out = slices.Concat(out[len(out)-1:], chain), out[:len(out)-1]
+			}
+			asked := slices.ContainsFunc(out, func(m any) bool {
+				return obj(m).Get("role") == "user" && id(m) == obj(chain[0]).Get("parentId")
+			})
+			out = append(out, grouped(chain, asked)...)
 		}
 		from = to
 	}
@@ -118,8 +125,11 @@ func (t *Transcript) Flat() []any {
 			continue
 		}
 		parent := message.Get("parentId")
-		for _, b := range list(message.Get("children")) {
+		for i, b := range list(message.Get("children")) {
 			block := obj(b)
+			if i == 1 {
+				message = message.Without("error", "search") // Those are of the first step.
+			}
 			row := message.Without("children", "metadata", "usage", "performance", "signalCallbacks").Assign(block)
 			row.Set("role", "assistant").Set("parentId", parent)
 			parent = block.Get("id")
@@ -133,7 +143,11 @@ func (t *Transcript) Flat() []any {
 			out = append(out, row)
 			for _, tool := range list(block.Get("tools")) {
 				if js.Truthy(obj(tool).Get("result")) {
-					out = append(out, toolRow(obj(tool), block))
+					result := toolRow(obj(tool), block)
+					if thread := message.Get("threadId"); !js.IsUndefined(thread) {
+						result.Set("threadId", thread)
+					}
+					out = append(out, result)
 					parent = obj(tool).Get("result_msg_id")
 				}
 			}
@@ -186,19 +200,27 @@ func continues(last, row *js.Object) bool {
 	return false
 }
 
-// grouped joins an answer in several steps into one message.
-func grouped(chain []any) []any {
-	if !slices.ContainsFunc(chain, func(r any) bool { return len(list(obj(r).Get("tools"))) > 0 }) {
-		out := make([]any, len(chain))
-		for i, r := range chain {
-			out[i] = r
-			if used := obj(obj(r).Get("metadata")).Get("usage"); !js.Truthy(obj(r).Get("usage")) && js.Truthy(used) {
-				out[i] = obj(r).With("usage", used)
-			}
+// grouped joins an answer in several steps into one message. The steps before
+// the first call are part of it only while their question is there.
+func grouped(chain []any, asked bool) []any {
+	first := slices.IndexFunc(chain, func(r any) bool { return len(list(obj(r).Get("tools"))) > 0 })
+	alone := first
+	if first < 0 {
+		alone = len(chain)
+	} else if asked {
+		alone = 0
+	}
+	out := make([]any, alone)
+	for i, r := range chain[:alone] {
+		out[i] = r
+		if used := obj(obj(r).Get("metadata")).Get("usage"); !js.Truthy(obj(r).Get("usage")) && js.Truthy(used) {
+			out[i] = obj(r).With("usage", used)
 		}
+	}
+	if first < 0 {
 		return out
 	}
-	return []any{group(obj(chain[0]), blocks(chain))}
+	return append(out, group(obj(chain[alone]), blocks(chain[alone:])))
 }
 
 func blocks(chain []any) []any {
