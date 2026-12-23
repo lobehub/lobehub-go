@@ -430,11 +430,6 @@ func (t *turn) apply(commands []*v1.Command, high uint64) error {
 			switch cmd.Kind {
 			case "stop":
 				t.state.NextIntent = "stopped"
-			case "parent", "instruction":
-				t.state.Pending = append(t.state.Pending, &v1.ModelMessage{Id: cmd.MessageId, Role: "user", Content: cmd.Text})
-				if t.state.NextIntent == "finish" {
-					t.state.NextIntent = "model"
-				}
 			case "followUps":
 				t.j.FollowUps = true
 				t.j.FollowUpSeq = cmd.Seq

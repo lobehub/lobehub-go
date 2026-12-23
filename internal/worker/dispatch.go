@@ -101,10 +101,6 @@ func (s *Service) Append(ctx context.Context, req *connect.Request[v1.AppendRequ
 			return nil, invalid("follow-up must be a notification")
 		}
 		wake = false
-	case "parent", "instruction":
-		if c.Text == "" || !validID(c.MessageId) {
-			return nil, invalid("invalid parent instruction")
-		}
 	case "stop", "invalidate":
 		wake = true
 	case "expire":
