@@ -44,6 +44,8 @@ const changedContent = "The tool's definition, target or permission changed befo
 
 const unreadableContent = "The tool call arguments must be one JSON object, so the tool was not invoked. Resend the call with corrected arguments."
 
+const unreachableContent = "The device gateway could not be reached, so the call was not sent to the device and nothing ran. Try again later or continue without the device."
+
 // offered returns the definitions the model chose from. A setting can change
 // while it answers, and each call has to name what the model actually saw.
 func (t *turn) offered() map[string]*v1.ToolDefinition {
@@ -402,15 +404,14 @@ func (t *turn) launchOne(ctx, work context.Context, a *v1.Action) error {
 		return t.refused(ctx, id)
 	}
 	var info device.Info
+	unreachable := false
 	if a.Executor == "device" {
 		var err error
-		lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
-		info, err = t.deviceClient().Lookup(lookup, t.deviceTarget(p))
-		cancel()
-		if err != nil {
-			return err
+		if info, err = t.lookupDevice(ctx, t.deviceTarget(p)); ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if info.Target != t.deviceTarget(p) || !deviceRoute(t.input.Plan.Gateway, info.Authority, info.RouteVersion) {
+		unreachable = err != nil
+		if !unreachable && (info.Target != t.deviceTarget(p) || !deviceRoute(t.input.Plan.Gateway, info.Authority, info.RouteVersion)) {
 			return invalid("device gateway route changed")
 		}
 	}
@@ -463,6 +464,8 @@ func (t *turn) launchOne(ctx, work context.Context, a *v1.Action) error {
 		var persistErr error
 		if _, err := loop.Arguments(p.Call); err != nil {
 			receipt = localFailure(input, unreadableContent)
+		} else if unreachable {
+			receipt = localFailure(input, unreachableContent)
 		} else if a.Executor == "device" {
 			receipt = t.deviceCall(child, input, def, info)
 		} else {

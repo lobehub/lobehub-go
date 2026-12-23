@@ -219,8 +219,13 @@ if op=="reserve" then
 end
 if op=="save" then
   local revision=number("revision")
-  if revision~=tonumber(ARGV[4]) then return {"stale"} end
   local nextPhase=ARGV[5]
+  -- The lease token matches, so an identical job is this save repeated after
+  -- its reply was lost. Commands accepted since then do not undo it.
+  if phase==nextPhase and revision==tonumber(ARGV[4])+(ARGV[14]~="" and 1 or 0) and get("job")==ARGV[7] then
+    return {"ok",revision}
+  end
+  if revision~=tonumber(ARGV[4]) then return {"stale"} end
   if nextPhase=="parking" or nextPhase=="committing" or (nextPhase=="dispatched" and not get("attempt:"..ARGV[15])) then
     if number("acceptedSeq")~=tonumber(ARGV[6]) then return {"ahead"} end
   end
