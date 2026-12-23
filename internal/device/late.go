@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/lobehub/lobehub-go/internal/durable"
@@ -49,13 +51,23 @@ redis.call('ZADD', KEYS[2], now + ARGV[3], key)
 return {key,raw}
 `)
 
+const (
+	receiptDelay    = 750 * time.Millisecond
+	maxReceiptDelay = 5 * time.Minute
+)
+
+// A failed delivery waits twice as long each time. The callback itself stays
+// until the host answers.
 var finishReceipt = redis.NewScript(redisNow + `
 if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[2] then return 0 end
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('HDEL', KEYS[4], ARGV[1])
-if ARGV[3] == 'retry' and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
-  redis.call('ZADD', KEYS[2], now + 750, ARGV[1])
+if ARGV[3] ~= '' and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
+  local failures = redis.call('HINCRBY', KEYS[5], ARGV[1], 1)
+  local delay = math.min(tonumber(ARGV[3]) * 2 ^ math.min(failures - 1, 30), tonumber(ARGV[4]))
+  redis.call('ZADD', KEYS[2], now + delay, ARGV[1])
 else
+  redis.call('HDEL', KEYS[5], ARGV[1])
   redis.call('HDEL', KEYS[1], ARGV[1])
   redis.call('ZREM', KEYS[2], ARGV[1])
 end
@@ -64,7 +76,7 @@ return 1
 
 func (h *Hub) deliverReceipt(prefix, direct string) (string, bool) {
 	token := rand.Text()
-	keys := []string{prefix + "callbacks", prefix + "due", prefix + "leased", prefix + "leases"}
+	keys := []string{prefix + "callbacks", prefix + "due", prefix + "leased", prefix + "leases", prefix + "retries"}
 	res, err := leaseReceipt.Run(h.ctx, h.db, keys, direct, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Slice()
 	if err != nil || len(res) != 2 {
 		return "retry", false
@@ -76,11 +88,20 @@ func (h *Hub) deliverReceipt(prefix, direct string) (string, bool) {
 		return "retry", false
 	}
 	state := h.deliver(rec, rec.Outcome.Result)
+	delay := ""
+	switch state {
+	case "retry":
+		delay = strconv.FormatInt(receiptDelay.Milliseconds(), 10)
+	case "unauthorized":
+		// Every receipt is refused until the deployment is fixed.
+		slog.Error("host refused the gateway receipt token")
+		state, delay = "retry", strconv.FormatInt(maxReceiptDelay.Milliseconds(), 10)
+	}
 	// Return a failed callback to the pool during graceful drain too. A
 	// hard crash is recovered through the lease deadline.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), durable.Timeout)
 	defer cancel()
-	_, _ = finishReceipt.Run(ctx, h.db, keys, key, token, state).Int()
+	_, _ = finishReceipt.Run(ctx, h.db, keys, key, token, delay, maxReceiptDelay.Milliseconds()).Int()
 	return state, true
 }
 
