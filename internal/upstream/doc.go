@@ -75,6 +75,7 @@
 //
 // A billed request is sent to the gateway once. There the vendor's library
 // repeats it as it always did, and other channels are tried, as long as the
-// gateway has not begun to answer. All of that is paid as one call. The engine's
+// gateway has not begun to answer. All of that is paid as one call, and may take
+// any time: the gateway keeps the limits of each vendor's library. The engine's
 // next attempt has an id of its own.
 package upstream

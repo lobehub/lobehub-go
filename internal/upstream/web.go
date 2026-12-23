@@ -144,6 +144,10 @@ func (w *web) do(ctx context.Context, client *http.Client, kind provider.Client,
 	case provider.GoogleClient, provider.AWSClient, provider.AzureClient:
 		limit, idle = 0, 0
 	}
+	if client == w.host {
+		// It may ask several channels first, and gives each the time above.
+		limit = 0
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	if limit > 0 {
 		timer := time.AfterFunc(limit, func() { cancel(errHeaders) })

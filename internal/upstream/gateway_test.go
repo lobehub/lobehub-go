@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -167,5 +169,21 @@ func TestGatewayThatNeverAgrees(t *testing.T) {
 	}
 	if _, err := New(Config{Version: "1", HostURL: "http://x", Env: func(string) (string, bool) { return secret, true }}); err == nil {
 		t.Error("a gateway without a token was accepted")
+	}
+}
+
+// The gateway may ask several channels before it answers. It gives each of them
+// the time it always had, so the engine does not count.
+func TestBilledRequestWaitsForTheGateway(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		refuse(out, 500, "busy")
+	}))
+	defer gateway.Close()
+	u, _, _ := lonely(t, nil, nil)
+	u.HostURL, u.ServiceToken, u.web.anthropicTime = gateway.URL, "service", 20*time.Millisecond
+	_, err := u.Call(t.Context(), ask(paid("anthropic", "claude-sonnet-4-5", "v")), none)
+	if failure := failureOf(t, err); !strings.Contains(fmt.Sprint(failure), "busy") {
+		t.Fatal(failure)
 	}
 }
