@@ -90,6 +90,7 @@ func responseChunks(document any) []any {
 
 func (s *modelStream) responsesChunk(chunk any) {
 	s.recordCost(chunk)
+	get(chunk, "toString")
 	has(chunk, "_isFirstChunkError")
 	var events []Event
 	if thrown := try(func() { events = s.responsesEvents(chunk) }); thrown != nil {

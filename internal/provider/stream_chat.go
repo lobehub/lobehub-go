@@ -245,6 +245,7 @@ var minimaxErrors = map[float64]string{
 // chatChunk is transformOpenAIStream.
 func (s *modelStream) chatChunk(chunk any) (events []Event) {
 	s.index++
+	get(chunk, "toString")
 	has(chunk, "_isFirstChunkError")
 	id := get(chunk, "id")
 	event := func(kind string, data any) Event { return textEvent(kind, id, data) }
