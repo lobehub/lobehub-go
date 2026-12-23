@@ -57,6 +57,11 @@ const history = () => {
   return messages;
 };
 
+const repark = async (input: any) => {
+  const next: any = await decide({ config: {}, context: { phase: pick(['tool_result', 'tools_batch_result']), payload: {} }, state: input });
+  return next.type === 'request_human_approve' ? next : null;
+};
+
 (async () => {
   for (const raw of ['', undefined, '0', '64', ' 20', '-1', '+7', '12abc', 'abc', '1.9', '\u00a030', '- 5']) await record('nameLength', { raw }, (input: any) => parseToolNameMaxLength(input.raw) ?? 64);
   for (const identifier of IDENTIFIERS)
@@ -83,6 +88,12 @@ const history = () => {
     await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: '{}' } }] }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap, tools } }, maxLength: 64 }, decide);
   }
   for (const reason of ['time_limit', 'step_limit', undefined]) for (const calls of [[], [{ id: 'c' }], [{ id: 'c', function: { name: '' } }], [{ id: 'c' }, { id: 'd', function: { name: 'x' } }]]) await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state: { forceFinish: true, forceFinishReason: reason, messages: [], plan: {}, operationToolSet: { manifestMap: {}, tools: [] } }, maxLength: 64 }, decide);
+  for (const batches of [[{ batchId: 'b' }, {}], [{ operationId: 'o' }, {}], [{}, { batchId: 'b', operationId: 'o' }], [{ batchId: 'b', operationId: 'o' }, {}], [{ batchId: 'b', operationId: 'o' }, { batchId: 'b', operationId: 'o' }], [{ batchId: 'b' }, { batchId: 'b' }], [{ operationId: 'o' }, { operationId: 'o' }], [{}, {}]])
+    await record('repark', { messages: [{ id: 'a', role: 'assistant', tools: [{ id: 'c' }] }, ...batches.map((batch, i) => ({ id: `t${i}`, role: 'tool', parentId: 'a', tool_call_id: `c${i}`, plugin: { id: `c${i}` }, pluginIntervention: { status: 'pending', ...batch } }))] }, repark);
+  for (const allowedToolNames of [['web____read'], ['files____read'], [], undefined]) {
+    const calls = ['web', 'files'].map((identifier) => ({ id: identifier, identifier, apiName: 'read', arguments: '{}', type: 'builtin' }));
+    await record('reply', { config: { allowedToolNames }, context: { phase: 'llm_result', payload: { hasToolsCalling: true, parentMessageId: 'p', result: { content: '', tool_calls: calls.map(({ id }) => ({ id, function: { name: `${id}____read`, arguments: '{}' } })) }, toolsCalling: calls } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap: map, tools: [] } }, maxLength: 64 }, decide);
+  }
   for (const row of [{ parentId: 'a' }, { parentId: 'b' }]) for (const calls of [{ tools: [{ id: 'c' }] }, { tool_calls: [{ id: 'c' }] }, {}]) await record('pendingRows', { messages: [{ id: 'a', role: 'assistant', ...calls }, { id: 't', role: 'tool', tool_call_id: 'c', plugin: { id: 'c' }, pluginIntervention: { status: 'pending' }, ...row }] }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
   // Names that differ in one letter or digit only.
   for (const extra of ['a', 'z', '0', '9', '-', 'é']) {
@@ -110,10 +121,7 @@ const history = () => {
     await record('reply', { config: { allowedToolNames }, context: { phase: 'llm_result', payload }, state, maxLength }, decide);
 
     const messages = history();
-    await record('repark', { messages }, async (input: any) => {
-      const next: any = await decide({ config: {}, context: { phase: pick(['tool_result', 'tools_batch_result']), payload: {} }, state: input });
-      return next.type === 'request_human_approve' ? next : null;
-    });
+    await record('repark', { messages }, repark);
     await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
     await record('abort', { messages }, async (input: any) => {
       const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });

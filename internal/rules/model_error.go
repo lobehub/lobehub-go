@@ -80,16 +80,6 @@ func errorCode(value any) string {
 	return strings.ToUpper(b.String())
 }
 
-// either is `a || b || ...`.
-func either(values ...any) any {
-	for _, value := range values[:len(values)-1] {
-		if js.Truthy(value) {
-			return value
-		}
-	}
-	return values[len(values)-1]
-}
-
 func firstNumber(values ...any) float64 {
 	for _, value := range values {
 		if n, ok := value.(float64); ok {
@@ -115,15 +105,15 @@ func readModelError(err any) (signal errorSignal, ok bool) {
 		message = e
 	case Exception:
 		f := e.Fields
-		message = either(f.Get("message"), f.Get("name"))
-		code, kind = f.Get("code"), either(f.Get("errorType"), f.Get("type"))
+		message = or(f.Get("message"), f.Get("name"))
+		code, kind = f.Get("code"), or(f.Get("errorType"), f.Get("type"))
 		signal.status = firstNumber(f.Get("status"), f.Get("statusCode"), code)
 	case *js.Object:
 		inner := js.AsObject(e.Get("error"))
 		deepest := js.AsObject(inner.Get("error"))
-		message = either(e.Get("message"), inner.Get("message"), deepest.Get("message"), "unknown error")
-		code = either(e.Get("code"), inner.Get("code"), deepest.Get("code"))
-		kind = either(e.Get("errorType"), e.Get("type"), inner.Get("errorType"), inner.Get("type"), deepest.Get("type"))
+		message = or(e.Get("message"), inner.Get("message"), deepest.Get("message"), "unknown error")
+		code = or(e.Get("code"), inner.Get("code"), deepest.Get("code"))
+		kind = or(e.Get("errorType"), e.Get("type"), inner.Get("errorType"), inner.Get("type"), deepest.Get("type"))
 		signal.status = firstNumber(e.Get("status"), e.Get("statusCode"), inner.Get("status"), deepest.Get("status"), e.Get("code"), inner.Get("code"), deepest.Get("code"))
 	default:
 		return errorSignal{message: "unknown error", status: math.NaN()}, true
@@ -178,23 +168,14 @@ func (s errorSignal) isFinal() bool {
 func ClassifyModelError(err any) ModelFailure {
 	signal, ok := readModelError(err)
 	if !ok {
-		return ModelFailure{Message: errorText(err)}
+		// The message itself is not text here.
+		return ModelFailure{Message: js.String(or(js.AsString(get(err, "error", "message")), "unknown error"))}
 	}
 	failure := ModelFailure{Code: signal.code, Message: signal.message, Retry: !signal.isFinal() || lostEmptyReply(err)}
 	if failure.Code == "" {
 		failure.Code = signal.kind
 	}
 	return failure
-}
-
-func errorText(err any) string {
-	err = fieldsOf(err)
-	for _, message := range []any{get(err, "message"), get(err, "error", "message")} {
-		if s := js.AsString(message); s != "" {
-			return s
-		}
-	}
-	return "unknown error"
 }
 
 // lostEmptyReply reports a stream that broke before it sent anything, which

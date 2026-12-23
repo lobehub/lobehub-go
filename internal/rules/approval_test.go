@@ -84,7 +84,7 @@ func TestDryRunNamesAWidgetAndItsVersion(t *testing.T) {
 }
 
 func TestRegexpRefusesWhatItCannotMatch(t *testing.T) {
-	for _, pattern := range []string{`(a)\1`, `(?<n>a)\1`, `(?<n>a)(b)\2`, `(?<!a)(?<=b)(c)\1`, `(?i:a)`, `(?<n>a)\k<n>`, `(((a{99}){99}){99}){99}`, `(){2147483647}`, `a{99999999999}`, `((?=a{9999})){9999}`} {
+	for _, pattern := range []string{`(a)\1`, `[a](b)\1`, `(?<n>a)\1`, `(?<n>a)(b)\2`, `(?<!a)(?<=b)(c)\1`, `(?i:a)`, `(?<n>a)\k<n>`, `(((a{99}){99}){99}){99}`, `(){2147483647}`, `a{99999999999}`, `((?=a{9999})){9999}`} {
 		if _, err := compileRegexp(pattern); !errors.Is(err, errRegexpUnsupported) {
 			t.Errorf("%s: %v", pattern, err)
 		}

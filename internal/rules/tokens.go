@@ -89,6 +89,7 @@ func (c *tokenCount) reply(message any) {
 
 const taskTemplate = "[Task Result from {{agentName}}]\n\n**Task Instruction:**\n{{instruction}}\n\n**Task Result:**\n{{content}}"
 
+// or is `a || b || ...`.
 func or(values ...any) any {
 	for _, value := range values[:len(values)-1] {
 		if js.Truthy(value) {

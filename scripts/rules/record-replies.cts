@@ -96,6 +96,7 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
       const result = await limits(JSON.parse(JSON.stringify(input)));
       if (result.refused.length > 0) {
         for (const novelResults of [guard.novelResults, guard.novelResults + 1]) for (const shown of [messages, messages.slice(0, -1), []]) await record('limits', { ...input, state: stateOf({ ...guard, novelResults }, shown) }, limits);
+        await record('limits', { ...input, calls: [{ id: 's', identifier: 'web', apiName: 'search', arguments: '{}' }, ...input.calls], state: stateOf({ ...guard, apiCalls: { '["web","search"]': 3 } }, messages) }, limits);
         for (const shown of [messages, []]) await record('limits', { ...input, state: stateOf({ ...result.guard, pendingCallIds: [] }, shown) }, limits);
         break;
       }

@@ -58,7 +58,7 @@ func readToolError(err any) errorSignal {
 	}
 	if e, ok := err.(Exception); ok {
 		f := e.Fields
-		signal := errorSignal{code: toolErrorCode(f.Get("code")), message: js.ToLower(js.String(either(f.Get("message"), f.Get("name"))))}
+		signal := errorSignal{code: toolErrorCode(f.Get("code")), message: js.ToLower(js.String(or(f.Get("message"), f.Get("name"))))}
 		if signal.status = firstNumber(f.Get("status"), f.Get("statusCode")); math.IsNaN(signal.status) {
 			signal.status = statusIn(signal.message)
 		}
@@ -66,8 +66,8 @@ func readToolError(err any) errorSignal {
 	}
 	inner := get(err, "error")
 	return errorSignal{
-		code:    toolErrorCode(either(get(err, "code"), get(inner, "code"), get(err, "body", "code"))),
-		message: js.ToLower(js.String(either(get(err, "message"), get(inner, "message"), "unknown error"))),
+		code:    toolErrorCode(or(get(err, "code"), get(inner, "code"), get(err, "body", "code"))),
+		message: js.ToLower(js.String(or(get(err, "message"), get(inner, "message"), "unknown error"))),
 		status:  firstNumber(get(err, "status"), get(err, "statusCode"), get(inner, "status"), get(inner, "statusCode")),
 	}
 }
@@ -111,14 +111,14 @@ func shortText(value any) string {
 // `kind`, `message` and whatever else it held. The error is text, an object, an
 // Exception or nothing. Fallback is the text of the result.
 func NormalizeToolError(err any, fallback string) *js.Object {
-	signal := readToolError(either(err, fallback))
+	signal := readToolError(or(err, fallback))
 	code := optional(signal.code)
-	message := shortText(either(fallback, signal.message))
+	message := shortText(or(fallback, signal.message))
 	switch e := err.(type) {
 	case string:
 		return js.Obj("kind", signal.toolKind(), "message", shortText(e))
 	case Exception:
-		return js.Obj("code", code, "kind", signal.toolKind(), "message", either(shortText(e.Fields.Get("message")), message), "name", e.Fields.Get("name"))
+		return js.Obj("code", code, "kind", signal.toolKind(), "message", or(shortText(e.Fields.Get("message")), message), "name", e.Fields.Get("name"))
 	case *js.Object:
 		if e == nil {
 			break
@@ -127,14 +127,14 @@ func NormalizeToolError(err any, fallback string) *js.Object {
 		if e.Get("kind") == ToolStop {
 			kind = ToolStop
 		}
-		return e.With("code", either(e.Get("code"), code), "kind", kind, "message", either(shortText(e.Get("message")), message))
+		return e.With("code", or(e.Get("code"), code), "kind", kind, "message", or(shortText(e.Get("message")), message))
 	}
 	return js.Obj("kind", signal.toolKind(), "message", message)
 }
 
 // refusal describes a call that was denied access, or is nil.
 func refusal(err any, fallback string) *js.Object {
-	signal := readToolError(either(err, fallback))
+	signal := readToolError(or(err, fallback))
 	err = fieldsOf(err)
 	inner := js.AsObject(get(err, "errorBody", "error"))
 	if inner == nil {
@@ -146,11 +146,11 @@ func refusal(err any, fallback string) *js.Object {
 	}
 	own := js.AsString(err)
 	pick := func(key string) string {
-		return js.AsString(either(optional(js.AsString(get(err, key))), js.AsString(inner.Get(key))))
+		return js.AsString(or(optional(js.AsString(get(err, key))), js.AsString(inner.Get(key))))
 	}
 	message := pick("message")
 	if message == "" {
-		message = js.String(either(own, fallback, "Tool access was denied"))
+		message = js.String(or(own, fallback, "Tool access was denied"))
 	}
 	denied := bareForbidden.MatchString(js.Trim(message)) || slices.Contains(refusalCodes, code)
 	for _, status := range []any{get(err, "status"), get(err, "statusCode"), inner.Get("status"), inner.Get("statusCode")} {
@@ -166,7 +166,7 @@ func refusal(err any, fallback string) *js.Object {
 	if !math.IsNaN(signal.status) {
 		status = signal.status
 	}
-	return js.Obj("code", code, "doc_url", optional(pick("doc_url")), "hint", either(pick("hint"), accessHint), "kind", ToolStop, "message", message, "status", status)
+	return js.Obj("code", code, "doc_url", optional(pick("doc_url")), "hint", or(pick("hint"), accessHint), "kind", ToolStop, "message", message, "status", status)
 }
 
 // SettleFailedTool gives a failed result the text the model reads and the error

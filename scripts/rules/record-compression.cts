@@ -151,6 +151,8 @@ const inputRate = (pricing: any) => {
   return (rate !== undefined && pricing.currency === 'CNY' ? rate / USD_TO_CNY : rate) ?? null;
 };
 
+const contextOf = (input: any) => countContextTokens({ messages: input.messages, options: { previewFileIds: new Set(input.previews) } }).messages.map((m: any) => m.total);
+
 (async () => {
   await record('prompts', {}, () => [chainCompressContext([]).messages[0], compressContextPrefixInstruction({ hasPreservedUserMessage: false, keptRecentMessageCount: 0 })]);
   // A long idle conversation that is compressed early, and what stops that one by one.
@@ -175,6 +177,8 @@ const inputRate = (pricing: any) => {
   for (const step of [-2, -1, 0, 1]) await record('choose', { ...idle, window: 100_000, messages: [{ id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: 6310 + step } }, { id: 'tail', role: 'assistant', content: 'c', usage: { totalOutputTokens: 7400 } }, { id: 'now', role: 'user', content: 'more' }] }, choose);
   for (const gap of GAPS) for (const metadata of [undefined, { promptCache: { requestStartedAt: NOW - gap, ttlSeconds: 3600 } }]) await early({ window: 100_000 }, { createdAt: ago(gap), metadata });
   for (const pluginError of ['', 'broken', 0, { message: 'a', body: { message: 'b' } }, { body: { message: 'b' } }, { type: 'x' }]) await record('summarize', { messages: [{ role: 'tool', content: '', pluginError }], existing: '', kept: false }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
+  for (const row of [...[1, 0, -1, 2].map((totalOutputTokens) => ({ role: 'assistant', content: 'two words', usage: { totalOutputTokens } })), ...[{}, { agentName: 'Bot' }, { meta: { avatar: 'Avatar' } }].map((name) => ({ role: 'task', content: 'done', metadata: { instruction: 'go' }, ...name }))]) await record('context', { messages: [row], previews: [] }, contextOf);
+  for (const role of ['assistant', 'assistantGroup', 'supervisor', 'user', 'tool']) await early({ window: 100_000 }, { role, children: [], createdAt: ago(1000) });
   for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
   for (const length of [4000, 4001, 99_999, 100_000, 100_001]) for (const originalCharCount of [undefined, length, length + 1]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'word '.repeat(20_001).slice(0, length), originalCharCount }] }], threshold: 10 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
   for (const pricingParams of [['ttl'], ['size'], ['size', 'ttl'], undefined]) for (const prices of [{ '1h': 6, '5m': 4 }, { '1h': 6 }, {}]) await record('rate', { units: [{ name: 'textInput', strategy: 'lookup', lookup: { pricingParams, prices } }] }, inputRate);
@@ -217,7 +221,7 @@ const inputRate = (pricing: any) => {
     await record('cut', { rows: cutRows.map(({ was: _, ...row }) => row), keep: Math.max(0, tail + pick([-1, 0, 0, 1])) }, (input: any) => findCompressionCutIndex(input.rows, input.keep));
     await record('files', { message: { ...maybe({ id: () => `msg_${int(999)}` }, 0.9), ...maybe({ fileList: () => some(2, file), imageList: media, videoList: media, audioList: media }) }, previews: some(1, () => 'f1') }, renderFiles);
     await record('request', { messages: some(4, sent), tools: definitions() }, (input: any) => countRequestPayloadTokens(input));
-    await record('context', { messages: [...some(2, wrapped), ...rowsOf(1), { id: 'u1', role: 'user', content: line(), fileList: some(2, file), imageList: media(), videoList: media(), audioList: media() }], previews: some(2, () => pick(['f1', 'f2'])) }, (input: any) => countContextTokens({ messages: input.messages, options: { previewFileIds: new Set(input.previews) } }).messages.map((m: any) => m.total));
+    await record('context', { messages: [...some(2, wrapped), ...rowsOf(1), { id: 'u1', role: 'user', content: line(), fileList: some(2, file), imageList: media(), videoList: media(), audioList: media() }], previews: some(2, () => pick(['f1', 'f2'])) }, contextOf);
     const attached = [...rowsOf(1), { id: '😀u', role: 'user', content: line(), fileList: [file(), ...some(2, file)] }];
     await record('previews', { messages: attached, tools: definitions(), threshold: pick([100, 1000, 1600, 3000, 5000]) }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
     await record('threshold', { window: pick([null, 0, 1000, 8001, 32_768, 200_000, 1_000_000]), messages: pick([[], conversation(0), [{ id: 's', role: 'system', content: pick(['old', '']), metadata: pick([{ compressionSummary: true }, { compressionSummary: '' }, {}]) }], [{ id: 'g', messageGroupType: 'compression', content: pick(['x', '']) }]]) }, ({ window, messages }: any) => {
