@@ -48,8 +48,8 @@ func (e *internalError) Error() string { return e.api + " failed: " + e.content 
 
 // revoked returns the sources that the turn may no longer read.
 func (t *turn) revoked(ctx context.Context, sources []string) (out []string, err error) {
-	if t.trial != nil {
-		// Nothing is sent, and the host knows no such turn yet.
+	if len(sources) == 0 || t.trial != nil {
+		// A trial sends nothing, and the host knows no such turn yet.
 		return nil, nil
 	}
 	var state object

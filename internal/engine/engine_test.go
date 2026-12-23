@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
@@ -28,6 +26,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/testdb"
 	"github.com/lobehub/lobehub-go/internal/testredis"
 )
 
@@ -77,30 +76,14 @@ type (
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	url := os.Getenv("LOOP_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LOOP_TEST_DATABASE_URL is not set")
-	}
 	t.Parallel()
 	w := &world{t: t, dep: "engine-" + strings.ToLower(rand.Text()), tools: map[string]tool{}, snapshots: map[string]object{}}
 	var err error
 	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
 	w.ok(err)
-	admin, err := pgx.Connect(t.Context(), url)
-	w.ok(err)
-	schema := strings.ReplaceAll(w.dep, "-", "_")
-	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+schema)
-	w.ok(err)
-	config, err := pgxpool.ParseConfig(url)
-	w.ok(err)
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	w.sql, err = pgxpool.NewWithConfig(t.Context(), config)
-	w.ok(err)
+	w.sql, _ = testdb.Open(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		w.sql.Close()
-		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		_ = admin.Close(ctx)
 		for i := range durable.Partitions {
 			if keys, _ := w.redis.Keys(ctx, durable.Prefix(w.dep, i)+"*").Result(); len(keys) > 0 {
 				w.redis.Del(ctx, keys...)
@@ -108,9 +91,6 @@ func newWorld(t *testing.T) *world {
 		}
 		_ = w.redis.Close()
 	})
-	tables, err := os.ReadFile("../store/schema.sql")
-	w.ok(err)
-	w.exec(strings.ReplaceAll(string(tables), `"public".`, ""))
 	w.exec(`INSERT INTO users (id) VALUES ('u')`)
 	w.exec(`INSERT INTO topics (id, user_id, status, metadata) VALUES ('tpc', 'u', 'running',
 		'{"runningOperation":{"operationId":"op"},"loopBranch":{"id":"b","activeTurnId":"op","generation":1,"historyRev":4,"tailMessageId":"q"}}')`)

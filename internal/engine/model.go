@@ -347,9 +347,6 @@ func (t *turn) seed() object {
 
 // stillReadable fails when the turn lost access to something in its request.
 func (t *turn) stillReadable(ctx context.Context, sources []string) error {
-	if len(sources) == 0 {
-		return nil
-	}
 	revoked, err := t.revoked(ctx, sources)
 	if err == nil && len(revoked) > 0 {
 		err = &failure{thrown("Error", "Context source access revoked before dispatch")}

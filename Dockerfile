@@ -6,7 +6,7 @@ RUN go mod download && go mod verify
 COPY . .
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -tags nodynamic -trimpath -o /out/ ./cmd/worker ./cmd/gateway
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -tags nodynamic -trimpath -o /out/ ./cmd/worker ./cmd/gateway ./cmd/engine ./cmd/watchdog
 
 FROM scratch AS runtime
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
@@ -16,6 +16,16 @@ FROM runtime AS gateway
 COPY --from=build /out/gateway /gateway
 EXPOSE 8081
 ENTRYPOINT ["/gateway"]
+
+FROM runtime AS engine
+COPY --from=build /out/engine /engine
+EXPOSE 8080
+ENTRYPOINT ["/engine"]
+
+FROM runtime AS watchdog
+COPY --from=build /out/watchdog /watchdog
+EXPOSE 8082
+ENTRYPOINT ["/watchdog"]
 
 FROM runtime AS worker
 COPY --from=build /out/worker /worker

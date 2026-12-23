@@ -62,6 +62,13 @@ func nudge(c chan struct{}) {
 // requests and calls in flight end, and passes the turns on.
 func (e *Engine) Drain() { e.drain.Do(func() { close(e.draining) }) }
 
+// Running is how many turns this process holds.
+func (e *Engine) Running() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.running)
+}
+
 // Run works on turns until Drain was called and nothing is left to do. When
 // ctx ends it gives everything up at once.
 func (e *Engine) Run(ctx context.Context) {

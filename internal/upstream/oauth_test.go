@@ -2,26 +2,23 @@ package upstream
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/testdb"
 )
 
 const providerRow = "00000000-0000-4000-8000-000000000001"
@@ -29,38 +26,14 @@ const providerRow = "00000000-0000-4000-8000-000000000001"
 // database gives a test its own schema with one connected provider.
 func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	address := os.Getenv("LOOP_TEST_DATABASE_URL")
-	if address == "" {
-		t.Skip("LOOP_TEST_DATABASE_URL is not set")
-	}
-	raw := make([]byte, 6)
-	rand.Read(raw)
-	name := "upstream_" + hex.EncodeToString(raw)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	admin, err := pgx.Connect(t.Context(), address)
-	must(err)
-	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+name)
-	must(err)
-	config, err := pgxpool.ParseConfig(address)
-	must(err)
-	config.ConnConfig.RuntimeParams["search_path"] = name
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	must(err)
-	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+name+" CASCADE")
-		_ = admin.Close(context.Background())
-	})
-	schema, err := os.ReadFile("../store/schema.sql")
-	must(err)
-	_, err = pool.Exec(t.Context(), strings.ReplaceAll(string(schema), `"public".`, ""))
-	must(err)
-	_, err = pool.Exec(t.Context(), "INSERT INTO users (id) VALUES ('user_1')")
+	pool, _ := testdb.Open(t)
+	_, err := pool.Exec(t.Context(), "INSERT INTO users (id) VALUES ('user_1')")
 	must(err)
 	_, err = pool.Exec(t.Context(), "INSERT INTO ai_providers (_id, id, user_id) VALUES ($1, 'chatgpt', 'user_1')", providerRow)
 	must(err)
