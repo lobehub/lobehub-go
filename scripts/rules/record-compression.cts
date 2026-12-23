@@ -6,9 +6,11 @@ const { callLlm } = load('packages/agent-runtime/src/executors/callLlm.ts');
 const { compressContext } = load('packages/agent-runtime/src/executors/compressContext.ts');
 const { collectCompressionResources } = load('packages/context-engine/src/utils/compressionResources.ts');
 const { planAttachmentPreviews } = load('packages/context-engine/src/tokenAccounting/attachmentBudget.ts');
+const { findCompressionCutIndex } = load('packages/agent-runtime/src/utils/compressionCutPoint.ts');
 const { countContextTokens } = load('packages/context-engine/src/tokenAccounting/index.ts');
 const { countRequestPayloadTokens } = load('packages/context-engine/src/tokenAccounting/requestPayload.ts');
 const { chainCompressContext } = load('packages/prompts/src/chains/compressContext.ts');
+const { filesPrompts } = load('packages/prompts/src/prompts/files/index.ts');
 const { compressContextPrefixInstruction } = load('packages/prompts/src/prompts/compressContext/index.ts');
 const { USD_TO_CNY } = load('packages/const/src/currency.ts');
 const { resolveContextCompressionModel } = load('packages/const/src/settings/systemAgent.ts');
@@ -20,7 +22,7 @@ const body = () => (chance(0.4) ? line() : words(pick([20, 80, 200, 400])));
 const usage = () => maybe({ usage: () => ({ totalOutputTokens: pick([0, 50, 300, 900]) }), metadata: () => maybe({ usage: () => ({ totalOutputTokens: 70 }), compressionSummary: () => true, instruction: line }, 0.5) }, 0.3);
 const tool = (id: string) => ({ ...maybe({ id: () => id, apiName: () => pick(['search', 'read', '']), identifier: () => 'web', arguments: () => pick(['{"q":"x"}', words(30)]), type: () => 'builtin' }, 0.95), ...maybe({ thoughtSignature: () => 'c2ln', result: () => maybe({ content: body }, 0.9) }, 0.2) });
 const reasoning = () => pick([line(), { content: line(), signature: 'abc' }, null, {}]);
-const file = () => ({ id: pick(['f1', 'f2', 'f3']), name: 'a.csv', fileType: 'text/csv', size: 12, url: 'https://x/y', content: pick([line(), 'a,b\n'.repeat(1200), 'z'.repeat(4100), 'row '.repeat(1001), 'ab\n'.repeat(1300) + 'q'.repeat(4500) + '\nend', null]), ...maybe({ originalCharCount: () => pick([null, 3, 9000]) }, 0.3) });
+const file = () => ({ id: pick(['f1', 'f2', 'f3']), name: 'a.csv', fileType: 'text/csv', size: 12, url: 'https://x/y', content: pick(['', line(), 'a,b\n'.repeat(1200), 'z'.repeat(4100), 'row '.repeat(1001), 'ab\n'.repeat(1300) + 'q'.repeat(4500) + '\nend', null]), ...maybe({ originalCharCount: () => pick([null, 3, 9000]) }, 0.3) });
 const media = () => some(2, () => ({ id: 'i', url: 'u', ...maybe({ alt: () => 'pic.png' }, 0.8) }));
 const block = () => ({ ...maybe({ content: body, reasoning }, 0.8), ...maybe({ tools: () => some(2, () => tool('t')) }, 0.6), ...usage() });
 const wrapped = () => pick([
@@ -87,6 +89,9 @@ const choose = async ({ window, messages, accounting, previews, model, pendingId
   }
 };
 
+const renderFiles = ({ message, previews }: any) => filesPrompts({ addUrl: false, ...message, messageId: message.id, previewFileIds: new Set(previews) });
+/** The fixed part of the instruction is checked once, by the case `instruction`. */
+const FIXED = 'closing remarks or questions.';
 const same = (a: any, b: any) => a?.model === b?.model && a?.provider === b?.provider;
 const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolChoice, model, summarizer, stored }: any) => {
   const attempts: any[] = [];
@@ -102,7 +107,7 @@ const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolC
       operation: { agentId: 'agent', operationId: 'op', stepIndex: 1, threadId: threadId ?? undefined, topicId: 'topic' },
       transports: {
         compression: {
-          buildPrefixInstruction: (input: any) => (instruction = compressContextPrefixInstruction(input)),
+          buildPrefixInstruction: (input: any) => (instruction = compressContextPrefixInstruction(input).split(FIXED)[1]),
           buildPrompt: async (input: any) => ({ messages: [(hasKept = input.hasKeptRecentHistory)] }),
           createGroup: async (input: any) => ((created = input), { messageGroupId: 'new', messagesToSummarize: [] }),
           finalizeGroup: async () => ({ messages: stored }),
@@ -134,7 +139,7 @@ const resourceMessage = () => {
     ['lobe-web-browsing', 'crawlMultiPages', { urls: pick([['https://a', 'https://d', 5], 'https://e']) }], ['lobe-web-browsing', 'crawlSinglePage', { url: `https://p/${int(25)}` }],
     ['builtin-skills', 'activateSkill', {}], ['lobe-activator', 'activateTools', {}], ['lobe-skills', 'other', {}], ['web', 'x', {}],
   ] as const) as any;
-  return { ...maybe({ role: () => 'tool' }, 0.97), plugin: { identifier, apiName, arguments: chance(0.95) ? JSON.stringify(args) : pick(['{', 'null', '[]']) }, ...maybe({ pluginState: () => ({ name: pick(['One', 'Two']), activatedSkills: [{ name: `S${int(20)}` }, null] }) }, 0.9), ...maybe({ pluginError: () => 'x', pluginIntervention: () => ({ status: pick(['approved', 'none', 'rejected', null]) }) }, 0.15) };
+  return { ...maybe({ role: () => 'tool' }, 0.97), plugin: { identifier, apiName, arguments: chance(0.95) ? JSON.stringify(args) : pick(['{', 'null', '[]']) }, ...maybe({ pluginState: () => ({ name: pick(['One', 'Two']), activatedSkills: [{ name: `S${int(20)}` }, null] }) }, 0.9), ...maybe({ pluginError: () => pick(['x', '']), pluginIntervention: () => ({ status: pick(['approved', 'none', 'rejected', null]) }) }, 0.15) };
 };
 const older = () => pick([null, maybe({ modifiedFiles: () => some(25, () => `/e${int(30)}`), readFiles: () => some(25, () => `/e${int(30)}`), urls: () => ['https://a'], skills: () => pick([['One'], 'x']) })]);
 
@@ -142,12 +147,45 @@ const unit = () => ({ name: pick(['textInput', 'textInput', 'textOutput']), ...p
 const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () => 'p' }, 0.8);
 
 (async () => {
+  await record('prompts', {}, () => [chainCompressContext([]).messages[0], compressContextPrefixInstruction({ hasPreservedUserMessage: false, keptRecentMessageCount: 0 })]);
+  // A long idle conversation that is compressed early, and what stops that one by one.
+  const idle = { window: 1_000_000, model: MODELS[0], summarizer: MODELS[1], rates: [3, 0.3], previews: [], pendingId: 'pending', accounting: { bySource: { toolDefinition: 0 }, system: 0, total: 100_000 } };
+  const spoken = (last: object, tokens = 90_000) => [{ id: 'q', role: 'user', content: 'go' }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: tokens } }, { id: 'last', role: 'assistant', content: 'x', usage: { totalOutputTokens: 9000 }, createdAt: ago(9_000_000), ...last }, { id: 'now', role: 'user', content: 'more' }];
+  const early = (change: object, last: object = {}, tokens?: number) => record('choose', { ...idle, messages: spoken(last, tokens), ...change }, choose);
+  for (const rates of [[3, 0.3], [2, 0.3], [1.99, 0.3], [3, 3], [3, null], [null, 0.3]]) await early({ rates });
+  for (const summarizer of [null, MODELS[0], { ...MODELS[0], provider: 'deepseek' }]) await early({ summarizer });
+  for (const gap of GAPS) for (const row of [{ createdAt: ago(gap) }, { metadata: { promptCache: { requestStartedAt: NOW - gap, ttlSeconds: 300 } } }, { metadata: { promptCache: { requestStartedAt: NOW - gap, ttlSeconds: 7200 } }, createdAt: ago(9e6) }, { children: [{ createdAt: ago(gap) }] }, { children: [{ createdAt: ago(9e6) }, { createdAt: ago(gap) }, { createdAt: ago(8e6) }] }, { createdAt: undefined }]) await early({}, row);
+  for (const tokens of [70_999, 71_000, 79_998, 79_999, 80_000, 80_001]) await early({}, {}, tokens);
+  for (const total of [79_999, 80_000, 80_100]) for (const system of [0, 100]) for (const toolDefinition of [0, 100]) await early({ accounting: { bySource: { toolDefinition }, system, total } }, {}, 90_000);
+  // The smallest history worth compressing, around every bound.
+  for (const window of [10_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const enough of [Math.min(Math.max(window * 0.075, 8000), window / 4)]) for (const step of [-1, 0, 1, 30]) {
+    const older = Array.from({ length: summaries }, (_, i) => ({ id: `g${i}`, role: 'compressedGroup', content: 'word word' }));
+    const messages = [...older, { id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: Math.floor((enough * (summaries ? 1.3 : 1)) / 1.25) + step } }, { id: 'now', role: 'user', content: 'more' }];
+    await record('choose', { ...idle, window, messages, accounting: { ...idle.accounting, total: window } }, choose);
+  }
+  for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
+  for (const length of [4000, 4001, 99_999, 100_000, 100_001]) for (const originalCharCount of [undefined, length, length + 1]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'word '.repeat(20_001).slice(0, length), originalCharCount }] }], threshold: 10 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
+  // The first length a preview makes shorter, and the last it does not.
+  const isShorter = (length: number) => planAttachmentPreviews({ messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'z'.repeat(length) }] }], threshold: 0 }).previewFileIds.size > 0;
+  let edge = 4001;
+  while (!isShorter(edge)) edge++;
+  for (const length of [edge - 1, edge]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'z'.repeat(length) }] }], threshold: 0 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
+  for (const id of ['msg_abc', 'é', '😀', 'x😀y', '\ud83d', 'a'.repeat(30)]) await record('files', { message: { id, imageList: [{ alt: 'a' }, {}], videoList: [{ alt: 'b' }], audioList: [{ alt: 'c' }], fileList: [file(), file()] }, previews: [] }, renderFiles);
+  for (const roles of [['user'], ['assistant'], []]) await record('compress', { messages: roles.map((role) => ({ id: 'a', role, content: 'x' })), rows: [{ id: 'a', role: roles[0], content: 'x' }], threadId: null, keep: 0, warm: true, cheapOnly: false, model: MODELS[0], summarizer: null, stored: [] }, compress);
+
   for (let i = 0; i < rounds * 5; i++) {
+    const cutRows = [...rowsOf(int(3)), ...rowsOf(int(2))].map((row, n) => ({ ...row, id: `r${n}`, was: row.id, ...(row.role !== 'tool' && chance(0.5) && { content: 'x' }) }));
+    const placed = new Map(cutRows.map((row) => [row.was, row.id]));
+    for (const row of cutRows) if (row.parentId) row.parentId = chance(0.5) ? placed.get(row.parentId) : undefined;
+    const sizes = countContextTokens({ messages: cutRows }).messages.map((m: any) => m.total).reverse();
+    const tail = sizes.slice(0, 1 + int(sizes.length)).reduce((a: number, b: number) => a + b, 0);
+    await record('cut', { rows: cutRows.map(({ was: _, ...row }) => row), keep: Math.max(0, tail + pick([-1, 0, 0, 1])) }, (input: any) => findCompressionCutIndex(input.rows, input.keep));
+    await record('files', { message: { ...maybe({ id: () => `msg_${int(999)}` }, 0.9), ...maybe({ fileList: () => some(2, file), imageList: media, videoList: media, audioList: media }) }, previews: some(1, () => 'f1') }, renderFiles);
     await record('request', { messages: some(4, sent), tools: definitions() }, (input: any) => countRequestPayloadTokens(input));
     await record('context', { messages: [...some(2, wrapped), ...rowsOf(1), { id: 'u1', role: 'user', content: line(), fileList: some(2, file), imageList: media(), videoList: media(), audioList: media() }], previews: some(2, () => pick(['f1', 'f2'])) }, (input: any) => countContextTokens({ messages: input.messages, options: { previewFileIds: new Set(input.previews) } }).messages.map((m: any) => m.total));
     const attached = [...rowsOf(1), { id: '😀u', role: 'user', content: line(), fileList: [file(), ...some(2, file)] }];
     await record('previews', { messages: attached, tools: definitions(), threshold: pick([100, 1000, 1600, 3000, 5000]) }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
-    await record('threshold', { window: pick([null, 0, 1000, 8001, 32_768, 200_000, 1_000_000]), messages: pick([[], conversation(0)]) }, ({ window, messages }: any) => {
+    await record('threshold', { window: pick([null, 0, 1000, 8001, 32_768, 200_000, 1_000_000]), messages: pick([[], conversation(0), [{ id: 's', role: 'system', content: pick(['old', '']), metadata: pick([{ compressionSummary: true }, { compressionSummary: '' }, {}]) }], [{ id: 'g', messageGroupType: 'compression', content: pick(['x', '']) }]]) }, ({ window, messages }: any) => {
       const config = { maxWindowToken: window ?? undefined };
       return [budget.getCompressionThresholdFor(config, messages), budget.getKeepRecentTokensFor(config, messages)];
     });
@@ -176,7 +214,7 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
       await record('compress', { messages: shown, rows, threadId: pick([null, null, 't1']), keep: pick([0, 150, 300, 600, 1200]), warm: chance(0.5), cheapOnly: chance(0.25), toolChoice: pick([undefined, undefined, 'auto', 'required', { type: 'function' }]), model: main, summarizer: cheap, stored: stored.filter((row) => row.id) }, compress);
     }
     const history = [...rowsOf(2), ...some(2, () => ({ role: 'tool', content: pick(['r'.repeat(2001), 'r'.repeat(1999) + '😀', 'big'.repeat(27_000)]), plugin: { identifier: 'web' } })), ...(chance(0.3) ? [{ role: 'assistant', content: '', tools: [{ arguments: 'a'.repeat(1001) }] }] : [])];
-    await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages);
+    await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1].content);
     await record('resources', { messages: some(40, resourceMessage), previous: some(2, older) }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
     await record('rate', maybe({ currency: () => pick(['USD', 'CNY']), units: () => some(3, unit) }, 0.9), (pricing: any) => {
       const rate = getTextInputUnitRate(pricing);

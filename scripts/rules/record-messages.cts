@@ -42,7 +42,7 @@ const history = () => some(6, () => message(2));
 const LONG = 'long '.repeat(5000);
 const PATHS = ['/r/AGENTS.md', '/r/a/AGENTS.md', '/r/"q"/CLAUDE.md'];
 const found = () => ({ name: pick(['Lint', 'lint', 'LINT ', 'Test']), description: 'does', location: '/r/skill' });
-const pending = () => ({ ...maybe({ deviceId: () => pick(['d1', 'd1', 'd2']) }, 0.97), dirs: some(2, () => pick(['/r', '/r/a', '/r/b'])), instructions: some(3, () => ({ content: pick(['short', LONG, `${LONG}😀`, '']), path: pick(PATHS), source: pick(['project', 'a"b']) })), skills: some(3, found) });
+const pending = () => ({ ...maybe({ deviceId: () => pick(['d1', 'd1', 'd2']) }, 0.97), dirs: some(2, () => pick(['/r', '/r/a', '/r/b'])), instructions: some(3, () => ({ content: chance(0.85) ? pick(['short', 'other', '']) : pick([LONG, `${LONG}😀`]), path: pick(PATHS), source: pick(['project', 'a"b']) })), skills: some(3, found) });
 const reported = () => ({ deviceId: pick(['d1', 'd1', 'd2']), dirs: some(3, () => pick(['/r', '/r/a', '/r/b'])), instructionPaths: some(3, () => pick(PATHS)), skills: some(3, found) });
 const discovering = () => ({ content: pick(['text', '', null]), success: chance(0.9), state: { other: 1, ...maybe({ agentFileDiscovery: pending }, 0.95), ...maybe({ kept: () => 2 }) } });
 
@@ -54,7 +54,7 @@ const row = () => ({
   ...maybe({ role: () => 'tool', tool_call_id: () => 'c1' }, 0.97), content: pick(['result', 'result', '...', '', null]),
   ...maybe({ metadata: () => maybe({ toolExecutionTimeMs: () => pick([5, 0, null]), toolResultStop: () => true, toolResultSuccess: () => chance(0.5), toolWorkRegistration: () => ({ type: 'skill' }) }), pluginError: () => pick([{ kind: 'stop' }, null]), pluginState: () => maybe({ status: () => pick(['pending', 'done']), type: () => pick(['blocked', 'x']) }), pluginIntervention: () => ({ status: pick(['pending', 'aborted', 'rejected', 'approved']) }) }, 0.5),
 });
-const display = (depth: number): any => ({ id: 'm', ...maybe({ metadata: () => ({ a: 1, ...maybe({ toolWorkRegistration: () => ({ type: 'x' }) }), b: 2 }) }), ...(depth > 0 && maybe({ columns: () => some(2, () => some(2, () => display(depth - 1))), compressedMessages: () => some(2, () => display(depth - 1)), members: () => some(2, () => display(depth - 1)) }, 0.35)) });
+const display = (depth: number): any => ({ id: 'm', ...maybe({ metadata: () => ({ a: 1, ...maybe({ toolWorkRegistration: () => pick([{ type: 'x' }, { type: 'x' }, '', null]) }), b: 2 }) }), ...(depth > 0 && maybe({ columns: () => some(2, () => some(2, () => display(depth - 1))), compressedMessages: () => some(2, () => display(depth - 1)), members: () => some(2, () => display(depth - 1)) }, 0.35)) });
 
 const stream = { publishChunk: async () => {}, publishEvent: async () => {} };
 const host = (messages: any, tools?: any) => ({ operation: { operationId: 'op', stepIndex: 1, agentId: 'agent' }, transports: { messages, stream, tools } });
@@ -71,7 +71,8 @@ const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId:
       const [identifier, apiName] = pick(CALLS.slice(0, 6));
       return { id, identifier, apiName, arguments: '{}', type: 'builtin' };
     });
-    const tail = some(3, () => pick([flat(), { role: 'assistant' }, { role: 'tool', plugin: { identifier: 'lobe-agent', apiName: 'updateTodos' }, tool_call_id: pick([...IDS, 'old', 'older']) }]));
+    const change = (id: string) => ({ id, identifier: 'lobe-agent', apiName: 'updateTodos' });
+    const tail = some(3, () => pick([flat(), { role: 'assistantGroup', children: [{ tools: some(4, () => (chance(0.85) ? change(pick([...IDS, 'old', ''])) : { id: 'x', identifier: 'web', apiName: 'y' })) }] }, { role: 'assistant' }, { role: 'tool', plugin: { identifier: 'lobe-agent', apiName: 'updateTodos' }, tool_call_id: pick([...IDS, 'old', 'older']) }]));
     await record('streaks', { calls, messages: [...messages.slice(0, 2), ...tail] }, async (input: any) => {
       const streaks: Record<string, number> = {};
       const run = async (tool: any, context: any) => {
@@ -107,8 +108,8 @@ const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId:
     await record('refused', { call: tool, text: 'text', own: pick([undefined, { c1: 'own' }, { c2: 'other' }]), reply: { ...maybe({ content: () => pick(['said', '', null]), metadata: () => maybe({ isMultimodal: () => true }, 0.4) }, 0.8) }, note: pick([undefined, 'note']) }, async (input: any) => {
       let created: any;
       let update: any;
-      const { newState } = await resolveBlockedTools(host({ createToolMessage: async (value: any) => (created = value), findById: async () => input.reply, update: async (_: string, value: any) => (update = value) }))({ type: 'resolve_blocked_tools', payload: { blockedContent: input.text, blockedContentByCallId: input.own, blockedReason: 'why', parentMessageId: 'p', parentNote: input.note, toolsCalling: [input.call], unresolvedToolNames: true } }, { messages: [], stepCount: 1 });
-      return { note: update.content ?? null, result: { content: newState.messages[0].content, error: created.pluginError, state: created.pluginState } };
+      const { nextContext } = await resolveBlockedTools(host({ createToolMessage: async (value: any) => (created = value), findById: async () => input.reply, update: async (_: string, value: any) => (update = value) }))({ type: 'resolve_blocked_tools', payload: { blockedContent: input.text, blockedContentByCallId: input.own, blockedReason: 'why', parentMessageId: 'p', parentNote: input.note, toolsCalling: [input.call], unresolvedToolNames: true } }, { messages: [], stepCount: 1 });
+      return { note: update.content ?? null, result: nextContext.payload.toolResults[0].data, row: stored(created) };
     });
   }
   await record('aborted', { id: 'c1', identifier: 'web', apiName: 'search' }, async (input: any) => {

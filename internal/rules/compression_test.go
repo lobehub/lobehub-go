@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -21,6 +22,12 @@ func TestCompression(t *testing.T) {
 				totals = append(totals, count.total())
 			}
 			return totals, nil
+		},
+		"cut": func(in *js.Object) (any, error) {
+			return float64(cutHistory(array(in.Get("rows")), in.Get("keep").(float64))), nil
+		},
+		"files": func(in *js.Object) (any, error) {
+			return attachmentText(in.Get("message"), stringsOf(in.Get("previews"))), nil
 		},
 		"previews": func(in *js.Object) (any, error) {
 			return list(PlanPreviews(messagesOf(in), array(in.Get("tools")), in.Get("threshold").(float64))), nil
@@ -57,7 +64,8 @@ func TestCompression(t *testing.T) {
 			for _, attempt := range SummaryAttempts(choice, modelOf(in.Get("model")), modelOf(in.Get("summarizer")), in.Get("toolChoice")) {
 				attempts = append(attempts, js.Obj("strategy", attempt.Strategy, "model", attempt.Model.ID, "provider", attempt.Model.Provider))
 				if attempt.Strategy == "warm_prefix" {
-					instruction = plan.Instruction()
+					_, ending, _ := strings.Cut(plan.Instruction(), "closing remarks or questions.")
+					instruction = ending
 				} else {
 					hasKept = len(plan.Kept) > 0 || plan.User != nil
 				}
@@ -73,7 +81,11 @@ func TestCompression(t *testing.T) {
 			if in.Get("kept") == true {
 				plan.User = js.Obj()
 			}
-			return plan.Request(messagesOf(in), js.AsString(in.Get("existing"))), nil
+			return get(plan.Request(messagesOf(in), js.AsString(in.Get("existing")))[1], "content"), nil
+		},
+		"prompts": func(*js.Object) (any, error) {
+			plan := &SummaryPlan{}
+			return []any{plan.Request(nil, "")[0], plan.Instruction()}, nil
 		},
 		"resources": func(in *js.Object) (any, error) {
 			return orNull(CompressionResources(messagesOf(in), array(in.Get("previous")))), nil

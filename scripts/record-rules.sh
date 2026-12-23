@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(cd "$1" && pwd)
 seed=${2:-1}
-rounds=${3:-6}
+rounds=${3:-20}
 out=${4:-internal/rules/testdata}
 mkdir -p "$out"
 export TZ=UTC LC_ALL=en_US.UTF-8

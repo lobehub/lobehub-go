@@ -58,7 +58,7 @@ func readToolError(err any) errorSignal {
 	}
 	if e, ok := err.(Exception); ok {
 		f := e.Fields
-		signal := errorSignal{code: toolErrorCode(f.Get("code")), message: js.ToLower(js.String(either(f.Get("message"), f.Get("name"), "unknown error")))}
+		signal := errorSignal{code: toolErrorCode(f.Get("code")), message: js.ToLower(js.String(either(f.Get("message"), f.Get("name"))))}
 		if signal.status = firstNumber(f.Get("status"), f.Get("statusCode")); math.IsNaN(signal.status) {
 			signal.status = statusIn(signal.message)
 		}

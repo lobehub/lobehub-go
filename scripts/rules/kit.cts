@@ -69,8 +69,12 @@ const chance = (p: number) => random() < p;
 const maybe = (fields: Record<string, () => unknown>, p = 0.6) =>
   Object.fromEntries(Object.entries(fields).flatMap(([key, make]) => (chance(p) ? [[key, make()]] : [])));
 
-const lines: Buffer[] = [];
-process.on('exit', () => lines.length > 0 && fs.writeFileSync(1, gzipSync(Buffer.concat(lines), { level: 9 })));
+// One kind after another, which packs far better than the order of recording.
+const lines: Record<string, Buffer[]> = {};
+process.on('exit', () => {
+  const all = Object.values(lines).flat();
+  if (all.length > 0) fs.writeFileSync(1, gzipSync(Buffer.concat(all), { level: 9 }));
+});
 
 const seen = new Set<string>();
 /** Runs a legacy function on the JSON form of the input, as Go will read it. */
@@ -84,7 +88,7 @@ const record = async (kind: string, input: unknown, run: (input: any) => unknown
   } catch {
     result = { throws: true };
   }
-  lines.push(Buffer.from(JSON.stringify({ kind, input: JSON.parse(text), ...result }) + '\n'));
+  (lines[kind] ??= []).push(Buffer.from(JSON.stringify({ kind, input: JSON.parse(text), ...result }) + '\n'));
 };
 
 module.exports = { NOW, chance, int, load, loadInternals, maybe, pick, random, record, rounds, some };

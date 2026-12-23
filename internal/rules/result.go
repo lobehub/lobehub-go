@@ -28,13 +28,15 @@ func ResultMetadata(result *js.Object) *js.Object {
 	return metadata
 }
 
-// RefusedResult is the result of a call that a StepReject answers.
-func RefusedResult(step Step, call any) *js.Object {
-	content, ok := step.TextByCall[js.String(get(call, "id"))]
+// RefusedResult is the result of a call that a StepReject answers, and its row,
+// which remembers less than one of a call that was made.
+func RefusedResult(step Step, call *js.Object) (result, row *js.Object) {
+	content, ok := step.TextByCall[js.String(call.Get("id"))]
 	if !ok {
 		content = step.Text
 	}
-	return js.Obj("content", content, "error", step.Reason, "executionTime", 0.0, "state", js.Obj("reason", step.Reason, "type", "blocked"), "success", false)
+	result = js.Obj("content", content, "error", step.Reason, "executionTime", 0.0, "state", js.Obj("reason", step.Reason, "type", "blocked"), "success", false)
+	return result, ToolRow(call, result, true).Set("metadata", js.Obj("toolExecutionTimeMs", 0.0))
 }
 
 // NotedReply is the text of a reply with the note of a step after it. A reply

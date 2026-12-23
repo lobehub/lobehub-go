@@ -75,6 +75,11 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
   for (const source of [...REGEXPS, ...DEFAULT_SECURITY_BLACKLIST.flatMap((item: any) => Object.values(item.match).map((m: any) => m.pattern))])
     for (const command of chance(1) ? COMMANDS.filter((_, i) => (i + source.length) % 6 === 0) : []) await regexp(source, command);
   for (const piece of PIECES) for (const text of [subject(), subject()]) if (!isLeftOut(piece)) await regexp(piece, text);
+  // Each assertion with each quantifier, and the corners of escapes, names and counts.
+  for (const assertion of ['^', '$', '\\b', '\\B', '(?=a)', '(?!a)', '(?<=a)', '(?<!a)']) for (const quantifier of ['*', '+?', '{2}', '{0,1}', '']) for (const text of ['ab', 'cb', 'b', '']) await regexp(`${assertion}${quantifier}b`, text);
+  const units = ['\0', '\u0001', '\b', '\u0011', '\u003f', '\u00ff', '1', '8', 'c', 'k', '\\', 'aaaaaaaaaa', 'aaaaaaaaaaa', '\u00018', '\u00098', ' 0'];
+  for (const source of ['\\8', '\\18', '\\118', '\\377', '\\477', '\\400', '[\\c1]', '[\\c_]', '[\\b]', '\\c1', '\\k', '[\\k]', '[(]\\1', '(?:a)\\1', '(?=a)\\1', '(?<=a)\\1', '(?<!a)\\1', '\\(\\1', '^a{10}$', '^a{10,11}$', '(?<a1>a)', '(?<1a>a)', '(?<>a)', '(?<a', '(?<$_>a)', '^\\D$', '^\\W$', '^\\S$', '^[^b]$', '[\\d-x]', '[a-', '[a-\\'])
+    for (const text of units) await regexp(source, text);
   for (let unit = 0; unit < 0x3100; unit += 1 + int(600)) for (const source of ['\\s', '\\w', '.', '\\b']) await regexp(source, String.fromCharCode(unit));
   // Every built-in rule, run by the user who reads his own files.
   for (const command of COMMANDS) for (const mode of ['auto-run', 'headless', 'manual']) await record('approval', base({ arguments: JSON.stringify({ command }) }, 'never', { approvalMode: mode }), approve);
@@ -83,6 +88,18 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
     for (const workingDirectory of ['/w', '/', 'C:\\W\\', '~']) await record('approval', { ...base({ arguments: JSON.stringify({ path: file }) }, { dynamic: { type: 'pathScopeAudit', policy: 'required' } }, { approvalMode: 'manual' }), workingDirectory, securityBlacklist: [] }, approve);
     await record('scopePath', { path: file }, (input: any) => normalizePathForScope(input.path));
   }
+  // Every audit with every argument it reads, alone.
+  const audit = (type: string, given: unknown, rest: object = {}) => record('approval', { ...base({ arguments: JSON.stringify(given) }, { dynamic: { type, policy: 'required' } }, { approvalMode: 'manual' }), securityBlacklist: [], enabledToolIds: ['files'], ...rest }, approve);
+  for (const file of ['/tmp/x', '/w/a', '../a', 'C:', 'C:/', 'C', 'C:a']) for (const workingDirectory of ['/w', 'C:', 'C:/'])
+    for (const given of [...['path', 'file_path', 'directory', 'oldPath', 'newPath', 'pattern', 'scope'].map((name) => ({ [name]: file })), { items: [{ oldPath: file }] }, { items: [{ newPath: file }] }]) await audit('pathScopeAudit', given, { workingDirectory });
+  for (const holdEmail of [true, false]) for (const given of [{ threadKey: 't' }, { threadKey: ' ' }, {}, null]) await audit('agentEmailOutboundAudit', given, { holdEmail });
+  for (const regenerableOnly of [true, false, 'true', undefined]) await audit('cloudSandboxDeleteAudit', { regenerableOnly });
+  for (const identifiers of [['files'], ['files____read'], ['files', 'web'], ['web'], [], undefined, [5]]) await audit('activateToolsAudit', { identifiers });
+  const env = [{ connector: 'github' }, { name: 'N' }];
+  const network = { allow: ['API.github.com ', ' '] };
+  for (const manifest of [{}, { env }, { network }, { env, network }, { env: [{ connector: ' ' }] }, { network: { allow: [''] } }])
+    for (const grant of [{ connectors: ['github'], hosts: ['api.github.com'] }, { connectors: ['github'], hosts: [] }, { connectors: [], hosts: ['api.github.com'] }, { workspaceId: 'ws', connectors: ['github'], hosts: ['api.github.com'] }])
+      for (const given of [{ widgetId: 'w1', versionId: 'v1' }, { widgetId: 'w1', versionId: 'v2' }]) await audit('dashboardDryRunAudit', given, { widget: { workspaceId: null, manifest }, grants: [grant] });
   for (let i = 0; i < rounds * 9; i++) {
     const source = pattern(2);
     if (!isLeftOut(source)) for (let n = 0; n < 2; n++) await regexp(source, subject());

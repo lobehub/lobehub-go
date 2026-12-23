@@ -115,7 +115,7 @@ func readModelError(err any) (signal errorSignal, ok bool) {
 		message = e
 	case Exception:
 		f := e.Fields
-		message = either(f.Get("message"), f.Get("name"), "unknown error")
+		message = either(f.Get("message"), f.Get("name"))
 		code, kind = f.Get("code"), either(f.Get("errorType"), f.Get("type"))
 		signal.status = firstNumber(f.Get("status"), f.Get("statusCode"), code)
 	case *js.Object:

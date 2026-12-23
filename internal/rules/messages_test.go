@@ -69,8 +69,8 @@ func TestMessages(t *testing.T) {
 			if content, ok := NotedReply(js.AsObject(in.Get("reply")), js.AsString(in.Get("note"))); ok {
 				note = content
 			}
-			result := RefusedResult(step, in.Get("call"))
-			return js.Obj("note", note, "result", js.Obj("content", result.Get("content"), "error", result.Get("error"), "state", result.Get("state"))), nil
+			result, row := RefusedResult(step, js.AsObject(in.Get("call")))
+			return js.Obj("note", note, "result", result, "row", row), nil
 		},
 		"aborted": func(in *js.Object) (any, error) { return AbortedRow(in), nil },
 	})

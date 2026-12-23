@@ -64,6 +64,16 @@ const history = () => {
       await record('generate', { identifier, apiName, type, maxLength }, (input: any) => at(maxLength, () => names.generate(input.identifier, input.apiName, input.type)));
     }
   for (const total of [29, 30, 31]) await record('generate', { identifier: 'i'.repeat(10), apiName: 'n'.repeat(total - 14), maxLength: 30 }, (input: any) => at(30, () => names.generate(input.identifier, input.apiName)));
+  // Calls of tools that are not there, one kind at a time and together.
+  const reasons = ['web____read', 'web____write', 'lobe-remote-device____listOnlineDevices', 'typo____read'];
+  const map = { web: { api: [{ name: 'read' }, { name: 'write' }] }, files: { api: [{ name: 'read' }] } };
+  for (let set = 1; set < 16; set++)
+    for (const unresolvedToolFeedbackRounds of [0, 1, 2])
+      for (const plan of [{ execution: { kind: 'device', deviceId: 'd1' } }, {}]) {
+        const calls = reasons.filter((_, i) => set & (1 << i)).map((name, i) => ({ id: `c${i}`, type: 'function', function: { name, arguments: '{}' } }));
+        const state = { messages: [], plan, unresolvedToolFeedbackRounds, operationToolSet: { manifestMap: map, tools: ['files____read', 'lobe-activator____activateTools'].map((name) => ({ function: { name } })) } };
+        await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state, maxLength: 64 }, decide);
+      }
   for (let i = 0; i < rounds * 5; i++) {
     const map = manifests();
     const maxLength = pick([64, 64, 64, 30, 0]);

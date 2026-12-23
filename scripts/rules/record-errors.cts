@@ -53,6 +53,17 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
     await record('tool', { error: message, fallback: 'failed' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
     await record('settle', { content: message }, settle);
   }
+  // A word or a code decides differently next to another sign.
+  for (const word of ['unauthorized', 'forbidden', 'permission denied', 'api key', 'quota', 'billing', 'not configured', 'invalid', 'malformed', 'schema', 'parse', 'not found', 'missing required', 'not implemented', 'timeout', 'timed out', 'too many requests', 'temporarily unavailable', 'service unavailable', 'network', 'socket hang up', 'econnreset', 'econnrefused', 'enotfound'])
+    for (const rest of ['', ' invalid', ' network']) await record('tool', { error: word + rest, fallback: '' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
+  for (const code of CODES)
+    for (const status of [400, 403, 429]) {
+      await record('tool', { error: { code, status }, fallback: 'x' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
+      await record('settle', { content: 'x', error: { code, status } }, settle);
+      await record('model', { provider: 'p', error: { code, status } }, model);
+    }
+  for (const field of ['status', 'statusCode']) for (const error of [{ [field]: 403 }, { error: { [field]: 403 } }, { errorBody: { error: { [field]: 403 } } }]) await record('settle', { content: 'x', error }, settle);
+  for (const error of [{ message: 5 }, { error: { message: 5 } }, { message: 5, error: { message: 'inner' } }, {}]) await record('model', { provider: 'p', error }, model);
   for (const code of CODES) {
     await record('model', { provider: 'p', error: { code } }, model);
     await record('tool', { error: { code }, fallback: '' }, (input: any) => normalizeExecutionError(input.error, input.fallback));

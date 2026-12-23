@@ -49,8 +49,6 @@ func (w window) notice() string {
 		rest = fmt.Sprintf(" Lines %d-%d were left out.", w.endLine+1, w.totalLines)
 	}
 	switch {
-	case w.endLine == 0:
-		return fmt.Sprintf("[Line 1 is past the end of this text (%s); nothing was returned. The text is not empty.]", size)
 	case w.cut >= 0:
 		return fmt.Sprintf("[Showing lines 1-%d of %s. Line %d is %d characters long and was cut at %d; the rest of that line cannot be paged.%s]",
 			w.endLine, size, w.endLine, w.cutChars, w.cut, rest)

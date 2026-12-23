@@ -41,9 +41,6 @@ func same(a, b any) bool {
 	if _, ok := a.([]any); ok {
 		return false
 	}
-	if _, ok := b.([]any); ok {
-		return false
-	}
 	return a == b
 }
 
