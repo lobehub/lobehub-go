@@ -101,9 +101,11 @@ func (t *turn) park(ctx context.Context) error {
 	}
 	events := [][]byte{t.event("parked:"+w.ID, &loopv1.TurnEvent{Kind: &loopv1.TurnEvent_Parked{Parked: &loopv1.Parked{ParkId: w.ID, Status: w.Status}}})}
 	if cards := t.openCards(); w.Status == forPeople && len(cards) > 0 {
-		asked := &loopv1.ApprovalRequested{AssistantMessageId: t.Round.Answer}
+		asked := &loopv1.ApprovalRequested{AssistantMessageId: t.Round.Answer, Approval: t.plan.approval}
 		for _, c := range cards {
 			asked.ToolMessageIds = append(asked.ToolMessageIds, c.Row)
+			call := obj(t.rowOf(c.Row).Get("plugin"))
+			asked.UnknownApi = asked.UnknownApi || apiOf(t.manifest(call), call) == nil
 		}
 		events = append(events, t.event("approval:"+w.ID, &loopv1.TurnEvent{Kind: &loopv1.TurnEvent_ApprovalRequested{ApprovalRequested: asked}}))
 	}
