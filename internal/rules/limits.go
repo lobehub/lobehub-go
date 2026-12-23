@@ -51,7 +51,7 @@ type Limits struct {
 
 // LimitCalls counts the calls of a reply against the limits of the run. The
 // guard is the value it returned last, or nil. Messages are the history the
-// model can read. An aborted reply is counted but never stopped.
+// model can read. An aborted reply is only counted.
 func LimitCalls(calls []any, manifests, guard *js.Object, messages []any, aborted bool) Limits {
 	counts, repeated := countRepeats(calls, js.AsObject(guard.Get("counts")))
 
@@ -110,7 +110,7 @@ func LimitCalls(calls []any, manifests, guard *js.Object, messages []any, aborte
 	case rounds > ignoredRefusalLimit:
 		limits.Stop = text("Stopped after ", refusedCalls[0].Get("apiName"), " kept being called past its limit of ", refused[0].Limit, " calls.")
 	}
-	if limits.Stop == "" {
+	if limits.Stop == "" && !aborted {
 		limits.Refused = refused
 	}
 
