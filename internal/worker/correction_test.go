@@ -177,19 +177,22 @@ func TestRepeatedUnknownToolsStop(t *testing.T) {
 	}
 }
 
-func TestAmbiguousArgumentsAreNotExecuted(t *testing.T) {
+// A repeated key keeps its last value on both the approval card and the
+// executor, as in the legacy runtime.
+func TestOnlyUnreadableArgumentsAreNotExecuted(t *testing.T) {
+	const twice = `{"path":"a","path":"b"}`
 	h, _, send := newGroupHost(t, func(round int) []*v1.ToolCall {
 		if round > 1 {
 			return nil
 		}
-		return []*v1.ToolCall{toolCall("lookup", "twice", `{"path":"a","path":"b"}`), toolCall("lookup", "good", `{}`)}
+		return []*v1.ToolCall{toolCall("lookup", "list", `["a"]`), toolCall("lookup", "twice", twice)}
 	})
 	send(1)
 	result := h.result(t)
-	if result.ErrorMessage != "" || len(result.Runs) != 2 || h.invoked != 1 {
-		t.Fatal("ambiguous arguments", result.FinishReason, len(result.Runs), h.invoked)
+	if result.ErrorMessage != "" || len(result.Runs) != 2 || h.invoked != 1 || h.requests[0].Call.ArgumentsJson != twice {
+		t.Fatal("wrong calls", result.FinishReason, len(result.Runs), h.invoked)
 	}
-	if got := contents(result.Runs[1].Inputs); !strings.Contains(got[0], "duplicate") || got[1] != "tool:good:good done" {
+	if got := contents(result.Runs[1].Inputs); !strings.Contains(got[0], "one JSON object") || got[1] != "tool:twice:twice done" {
 		t.Fatal("wrong results", got)
 	}
 }

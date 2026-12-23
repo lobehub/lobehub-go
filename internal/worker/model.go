@@ -629,7 +629,8 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 				}
 				run.Response.Signature = f.ReasoningSignature
 				run.FinishReason, run.ErrorClass = f.FinishReason, ""
-				if content.Len() == 0 && len(run.FileIds) == 0 {
+				confirmed := f.Evidence.GetDisposition() == "sent" && f.Evidence.GetDigest() == req.PlanDigest && f.Evidence.GetErrorClass() == ""
+				if content.Len() == 0 && len(run.FileIds) == 0 && !confirmed {
 					run.ErrorClass = "empty"
 				}
 			}

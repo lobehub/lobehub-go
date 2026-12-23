@@ -43,7 +43,7 @@ const approvalWindow = 24 * time.Hour
 // changedContent answers a call that was approved but can no longer run.
 const changedContent = "The tool's definition, target or permission changed before this call ran, so it was not executed. Call the tool again if it is still available and needed."
 
-const ambiguousContent = "The tool call arguments must be one JSON object without duplicate keys, so the tool was not invoked. Resend the call with corrected arguments."
+const unreadableContent = "The tool call arguments must be one JSON object, so the tool was not invoked. Resend the call with corrected arguments."
 
 // offered returns the definitions the model chose from. A setting can change
 // while it answers, and each call has to name what the model actually saw.
@@ -479,7 +479,7 @@ func (t *turn) launchOne(ctx, work context.Context, a *v1.Action) error {
 		var receipt *v1.Receipt
 		var persistErr error
 		if _, err := loop.Arguments(p.Call); err != nil {
-			receipt = localFailure(input, ambiguousContent)
+			receipt = localFailure(input, unreadableContent)
 		} else if a.Executor == "device" {
 			receipt = t.deviceCall(child, p, binding, def, info, deadline, c, directoryAware)
 		} else {

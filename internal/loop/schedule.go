@@ -24,73 +24,20 @@ const toolCallFeedbackLimit = 2
 var ErrCalls = errors.New("invalid tool group")
 var ErrDependency = errors.New("dependency did not complete")
 
-// Require one JSON object and reject duplicate keys before a grant can
-// be requested. Different runtimes otherwise disagree on which argument wins.
-func value(d *json.Decoder, depth int) (any, error) {
-	if depth > 128 {
-		return nil, ErrCalls
-	}
-	token, err := d.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch token {
-	case json.Delim('{'):
-		m := map[string]any{}
-		for d.More() {
-			key, err := d.Token()
-			k, ok := key.(string)
-			if err != nil || !ok {
-				return nil, ErrCalls
-			}
-			if _, ok = m[k]; ok {
-				return nil, ErrCalls
-			}
-			m[k], err = value(d, depth+1)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if close, err := d.Token(); err != nil || close != json.Delim('}') {
-			return nil, ErrCalls
-		}
-		return m, nil
-	case json.Delim('['):
-		list := []any{}
-		for d.More() {
-			child, err := value(d, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, child)
-		}
-		if close, err := d.Token(); err != nil || close != json.Delim(']') {
-			return nil, ErrCalls
-		}
-		return list, nil
-	default:
-		return token, nil
-	}
-}
-
-// Arguments checks that a call carries one JSON object without duplicate keys.
-// Different runtimes otherwise disagree on which value wins. Absent arguments
-// mean an empty object.
+// Arguments reads a call's arguments, which must be one JSON object. A repeated
+// key keeps its last value, as it does for the host. Absent arguments mean an
+// empty object.
 func Arguments(call *v1.ToolCall) (map[string]any, error) {
 	if strings.TrimSpace(call.GetArgumentsJson()) == "" {
 		return map[string]any{}, nil
 	}
 	decoder := json.NewDecoder(strings.NewReader(call.ArgumentsJson))
 	decoder.UseNumber()
-	decoded, err := value(decoder, 0)
-	if err != nil {
+	var args map[string]any
+	if err := decoder.Decode(&args); err != nil || args == nil {
 		return nil, ErrCalls
 	}
-	args, ok := decoded.(map[string]any)
-	if !ok {
-		return nil, ErrCalls
-	}
-	if _, err = decoder.Token(); err != io.EOF {
+	if _, err := decoder.Token(); err != io.EOF {
 		return nil, ErrCalls
 	}
 	return args, nil

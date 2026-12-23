@@ -553,7 +553,7 @@ func (t *turn) seal(ctx context.Context) error {
 	if d.NextIntent != "finish" {
 		result.FinishReason = d.NextIntent
 		switch d.NextIntent {
-		case "stopped", "max_steps", "tool_call_repeat_limit", "queued_message_interrupt":
+		case "stopped", "max_steps", "deadline", "tool_call_repeat_limit", "queued_message_interrupt":
 			// Normal policy stops preserve the successful provider attempts
 			// and committed actions. The host projects the terminal notice.
 		default:
