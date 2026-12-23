@@ -83,8 +83,13 @@ func TestAtomicEvidence(t *testing.T) {
 	if err := s.DB.HSet(ctx, key, "leaseUntilMs", 1).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := write(4, item("d", 0)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatalf("expired lease: %v", err)
+	for _, phase := range []string{"claim", "running", "dispatched"} {
+		if err := s.DB.HSet(ctx, key, "phase", phase).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := write(4, item("d", 0)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("expired lease while %s: %v", phase, err)
+		}
 	}
 }
 

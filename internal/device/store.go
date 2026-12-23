@@ -210,6 +210,7 @@ if ARGV[4] == 'queue' then
   redis.call('ZADD', KEYS[4], 'NX', now + tonumber(ARGV[5]), KEYS[1])
 elseif ARGV[4] == 'ack' then
   redis.call('HDEL', KEYS[3], KEYS[1])
+  redis.call('HDEL', KEYS[5], KEYS[1])
   redis.call('ZREM', KEYS[4], KEYS[1])
 end
 redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
@@ -252,7 +253,7 @@ func (h *Hub) update(t Target, id string, change func(*record) error) error {
 				delay = handshakeTimeout.Milliseconds()
 			}
 		}
-		status, err := saveRecord.Run(h.ctx, h.db, []string{key, k.base + ":pending", k.partition + "callbacks", k.partition + "due"}, before, after, done, mode, delay).Int()
+		status, err := saveRecord.Run(h.ctx, h.db, []string{key, k.base + ":pending", k.partition + "callbacks", k.partition + "due", k.partition + "retries"}, before, after, done, mode, delay).Int()
 		if err != nil {
 			return err
 		}

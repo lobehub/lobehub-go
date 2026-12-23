@@ -128,7 +128,7 @@ local phase=redis.call('HGET',KEYS[1],'phase') or ''
 if epoch~=ARGV[1] then return {-1} end
 local t=redis.call('TIME')
 local now=t[1]*1000+math.floor(t[2]/1000)
-if phase=='running' or phase=='claim' or phase=='claimed' then
+if phase=='claim' or phase=='running' or phase=='dispatched' then
  local untilMs=tonumber(redis.call('HGET',KEYS[1],'leaseUntilMs') or '0')
  if untilMs<=now then return {-1} end
 end

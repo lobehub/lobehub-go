@@ -285,10 +285,13 @@ func (d *diagnostics) AttachSignals(ctx context.Context, r *connect.Request[v1.T
 var requestRetirement = redis.NewScript(`
 local key=KEYS[1]
 if redis.call('HEXISTS',key,'retired')==1 then return 0 end
--- A source can disappear before its first diagnostic checkpoint.
+-- Without a recording there is nothing to delete. A live turn could still
+-- start one, so its marker outlasts the longest wait for an approval.
 if redis.call('HEXISTS',key,'root')==0 then
+ local phase=redis.call('HGET',KEYS[6],'phase')
+ if ARGV[2]~='1' or not phase or phase=='done' or phase=='rejected' then return 0 end
  redis.call('HSET',key,'retired','revoked')
- redis.call('EXPIRE',key,3651*86400)
+ redis.call('EXPIRE',key,7*86400)
  return 1
 end
 redis.call('HSET',key,'retired','revoked')
@@ -301,7 +304,8 @@ func (d *diagnostics) Retire(ctx context.Context, r *connect.Request[v1.TraceRet
 	if !validID(id) {
 		return nil, invalid("invalid operation id")
 	}
-	_, err := requestRetirement.Run(ctx, d.service.store.db, d.keys(id)[:5], id).Int()
+	keys := append(d.keys(id)[:5:5], durable.TurnKey(d.service.cfg.DeploymentID, id))
+	_, err := requestRetirement.Run(ctx, d.service.store.db, keys, id, d.enabled.Load()).Int()
 	if err != nil {
 		return nil, unavailable()
 	}

@@ -184,6 +184,8 @@ func (h *Hub) deliver(r record, body json.RawMessage) string {
 	switch res.StatusCode {
 	case 400, 403, 404, 409, 410, 422:
 		state = "rejected"
+	case 401:
+		return "unauthorized"
 	default:
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
 			return "retry"

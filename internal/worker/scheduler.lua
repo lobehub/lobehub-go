@@ -185,6 +185,18 @@ if op=="finish" then
     redis.call("HDEL",scopes,get("member"))
     if ARGV[5]=="" then redis.call("ZADD",retire,now+120000,get("member")) end
     set("phase", ARGV[5]=="" and "done" or "rejected","settledAtMs",now,"rejection",ARGV[5])
+    -- Nobody continues a refused turn. Without a seal its recording would
+    -- look active until it expires.
+    if ARGV[8] and ARGV[8]~="" then
+      local meta=KEYS[7]
+      local function sealTrace()
+        if redis.call("HEXISTS",meta,"root")==0 or redis.call("HEXISTS",meta,"retired")==1 or redis.call("HEXISTS",meta,"blocked")==1
+          or redis.call("HSETNX",meta,"seal",ARGV[8])==0 then return end
+        redis.call("HSET",meta,"sealSeq",ARGV[9],"epoch",ARGV[3])
+        redis.call("ZADD",KEYS[10],"LT",now,get("member"))
+      end
+      if not pcall(sealTrace) then redis.pcall("HSET",meta,"loss",1) end
+    end
   end
   return {"ok"}
 end

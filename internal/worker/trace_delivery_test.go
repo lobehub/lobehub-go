@@ -168,6 +168,11 @@ func TestTracePressureAndQuarantine(t *testing.T) {
 			if mode != "quota" && (db.LLen(ctx, k[1]).Val() != 2 || db.HGet(ctx, k[0], "blocked").Val() != "1") {
 				t.Fatal("lost disputed evidence")
 			}
+			// Other operations of this partition record on. Only the evidence of
+			// a few conflicts stays, in its own allowance.
+			if mode != "quota" && (db.HGet(ctx, k[2], "bytes").Val() != "0" || db.HGet(ctx, k[2], "held").Val() == "0") {
+				t.Fatal("disputed evidence occupies the shared quota", db.HGetAll(ctx, k[2]).Val())
+			}
 			if err := d.ship(ctx, op); err != nil || readPublication(t, d, op).Revision != 1 {
 				t.Fatal("unbounded retry on disputed evidence")
 			}
@@ -180,7 +185,31 @@ func TestTracePressureAndQuarantine(t *testing.T) {
 			if db.LLen(ctx, k[1]).Val() != 0 || len(a.objects) != 0 {
 				t.Fatal("retained expired evidence")
 			}
+			if held := db.HGet(ctx, k[2], "held").Val(); mode != "quota" && held != "0" {
+				t.Fatal("leaked the evidence allowance", held)
+			}
 		})
+	}
+}
+
+func TestDisputedEvidenceIsBounded(t *testing.T) {
+	s, a := traceFixture(t)
+	ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-pressure"
+	k := d.keys(op)
+	const others = 8 << 20
+	if err := db.HSet(ctx, k[2], "held", others).Err(); err != nil {
+		t.Fatal(err)
+	}
+	stageTraceFixtureUnchecked(t, s, op, 2)
+	d.archive = &conflictingArchive{traceArchive: a}
+	if err := d.ship(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if db.LLen(ctx, k[1]).Val() != 0 || db.HGet(ctx, k[2], "bytes").Val() != "0" || db.HGet(ctx, k[2], "held").Val() != strconv.Itoa(others) {
+		t.Fatal("disputed evidence is unbounded", db.HGetAll(ctx, k[2]).Val())
+	}
+	if p := readPublication(t, d, op); p.State != "incomplete" {
+		t.Fatal(p)
 	}
 }
 
@@ -315,6 +344,10 @@ func TestTraceRevocationBeforeCapture(t *testing.T) {
 	s, a := traceFixture(t)
 	ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-early-retire"
 	k := d.keys(op)
+	// The source disappears while its turn runs, before the first checkpoint.
+	if err := db.HSet(ctx, s.store.keys(op)[0], "phase", "running").Err(); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if _, err := d.Retire(ctx, connect.NewRequest(&v1.TraceRetirement{OperationId: op})); err != nil {
 			t.Fatal(err)
@@ -424,5 +457,69 @@ func TestTraceDisabledPreservesCheckpoint(t *testing.T) {
 	}
 	if reopened := reopenLocal(t, tr); reopened.j.TraceSeq != 0 || reopened.state.NextIntent != "model" {
 		t.Fatal("disabled recording affected takeover")
+	}
+}
+
+// Most deleted operations have nothing recorded. Only a turn that can still
+// start a recording needs a marker, and only for as long as it can run.
+func TestRetirementLeavesNoIdleMarker(t *testing.T) {
+	for _, test := range []struct {
+		name, phase string
+		enabled     bool
+		marked      bool
+	}{
+		{name: "not recording", phase: "running"},
+		{name: "unknown turn", enabled: true},
+		{name: "finished turn", phase: "done", enabled: true},
+		{name: "running turn", phase: "running", enabled: true, marked: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, _ := traceFixture(t)
+			ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-deleted"
+			d.enabled.Store(test.enabled)
+			if test.phase != "" {
+				if err := db.HSet(ctx, durable.TurnKey(s.cfg.DeploymentID, op), "phase", test.phase).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := d.Retire(ctx, connect.NewRequest(&v1.TraceRetirement{OperationId: op}))
+			if err != nil || r.Msg.State != "revoked" {
+				t.Fatal(r, err)
+			}
+			key := d.keys(op)[0]
+			if marked := db.Exists(ctx, key).Val() == 1; marked != test.marked {
+				t.Fatal("marker", marked)
+			}
+			if !test.marked {
+				return
+			}
+			if ttl := db.TTL(ctx, key).Val(); ttl <= 24*time.Hour || ttl > 7*24*time.Hour {
+				t.Fatal("marker lifetime", ttl)
+			}
+			stageTraceFixtureUnchecked(t, s, op, 1)
+			if db.HExists(ctx, key, "root").Val() || db.LLen(ctx, d.keys(op)[1]).Val() != 0 {
+				t.Fatal("recorded a deleted operation")
+			}
+		})
+	}
+}
+
+// Nobody continues a turn the host refused, so its recording has to end too.
+func TestRejectedTurnEndsItsRecording(t *testing.T) {
+	h, s, send := newPlanHost(t, "tool")
+	h.progressErr = connect.NewError(connect.CodeAborted, errors.New("HISTORY_CHANGED"))
+	send(1)
+	waitPhase(t, s, "rejected")
+	d, op := s.diagnostics, "op1"
+	d.archive = h.archive
+	due, err := s.store.db.ZScore(t.Context(), d.keys(op)[3], op).Result()
+	if err != nil || due > float64(time.Now().UnixMilli()) {
+		t.Fatal("upload waits", due, err)
+	}
+	if err := d.ship(t.Context(), op); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPublication(t, d, op); p.State != "ready" || p.ExpectedSeq != 1 || p.CoveredSeq != 1 {
+		t.Fatal("still recording", p)
 	}
 }

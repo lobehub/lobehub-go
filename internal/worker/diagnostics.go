@@ -257,14 +257,18 @@ func (t *turn) capture(step *v1.TraceStep, fields, loop map[string]any) {
 	j.traceRecords = append(j.traceRecords, record)
 }
 
+func (j *job) traceSeal(status string, incomplete bool) ([]byte, error) {
+	seal := &v1.TraceSeal{OperationId: j.Operation, TurnId: j.Turn, Epoch: j.Epoch, ExpectedSeq: j.TraceSeq, Status: status, Incomplete: incomplete || j.TraceIncomplete || j.TraceSeq == 0}
+	if seal.Incomplete {
+		seal.Reason = "incomplete diagnostic capture"
+	}
+	return wire.Marshal(seal)
+}
+
 func (t *turn) finalize() error {
 	j := t.j
 	if j.TracePrefix != "" {
-		seal := &v1.TraceSeal{OperationId: j.Operation, TurnId: j.Turn, Epoch: j.Epoch, ExpectedSeq: j.TraceSeq, Status: j.Reason, Incomplete: j.TraceIncomplete || j.TraceSeq == 0}
-		if seal.Incomplete {
-			seal.Reason = "incomplete diagnostic capture"
-		}
-		raw, err := wire.Marshal(seal)
+		raw, err := j.traceSeal(j.Reason, false)
 		if err != nil {
 			return err
 		}
