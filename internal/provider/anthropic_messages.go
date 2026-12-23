@@ -1,7 +1,8 @@
 package provider
 
 import (
-	"net/url"
+	"encoding/base64"
+	"errors"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -36,11 +37,6 @@ func splitDataURI(uri string) (mime, data string, ok bool) {
 	return mime, data, data != ""
 }
 
-func isURL(s string) bool {
-	u, err := url.Parse(js.Trim(s))
-	return err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Path != "")
-}
-
 // anthropicBlock returns nil for a part Claude cannot take.
 func (c *conversion) anthropicBlock(part *js.Object) (*js.Object, error) {
 	switch part.Get("type") {
@@ -60,8 +56,24 @@ func (c *conversion) anthropicBlock(part *js.Object) (*js.Object, error) {
 			}
 			return base64Block("image", mime, data), nil
 		}
-		// Remote images were inlined with the budget. What is left is not http(s).
-		return nil, &RefusedError{Type: "ProviderBizError", Message: "Invalid image URL: " + uri}
+		if !isURL(uri) {
+			return nil, &RefusedError{Type: "ProviderBizError", Message: "Invalid image URL: " + uri}
+		}
+		// Remote images were inlined with the budget. What is left is mostly a
+		// file without content, which is dropped unless it is declared a picture.
+		source, err := c.download(uri, Picture, DownloadLimit)
+		if source == nil {
+			var refused *RefusedError
+			if errors.As(err, &refused) && refused.Type == "AgentRuntimeError" {
+				err = &RefusedError{Type: "ProviderBizError", Message: refused.Message}
+			}
+			return nil, err
+		}
+		mime := FileType(source.MIME, source.Data)
+		if !supportedClaudeImage(mime) {
+			return nil, nil
+		}
+		return base64Block("image", mime, base64.StdEncoding.EncodeToString(source.Data)), nil
 	case "video_url":
 		uri := js.AsString(js.AsObject(part.Get("video_url")).Get("url"))
 		if mime, data, ok := splitDataURI(uri); ok && !strings.HasPrefix(uri, "mm_file://") {

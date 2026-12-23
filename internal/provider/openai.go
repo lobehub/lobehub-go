@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -507,8 +508,16 @@ func dataURI(mime string, data []byte) string {
 
 // download returns nil without an error after noting the file as a missing input.
 func (c *conversion) download(uri string, use Use, limit int) (*Media, error) {
-	if !isRemoteURL(uri) {
-		return nil, badInput("cannot download " + uri)
+	switch scheme := urlScheme(uri); scheme {
+	case "http", "https":
+	case "data":
+		if source, ok := readDataURL(uri); ok {
+			return source, nil
+		}
+		return nil, undownloaded(errors.New("Fetch failed: malformed data: URI"), limit, "AgentRuntimeError")
+	default:
+		message := "Fetch failed: node-fetch cannot load " + uri + ". URL scheme \"" + scheme + "\" is not supported."
+		return nil, undownloaded(errors.New(message), limit, "AgentRuntimeError")
 	}
 	if c.Assets != nil {
 		asset, ok := c.Assets.Asset(uri, use)

@@ -114,7 +114,7 @@ func (c *conversion) ollamaMessage(message *js.Object) (*js.Object, error) {
 			uri := js.AsString(js.AsObject(part.Get("image_url")).Get("url"))
 			if _, data, ok := splitDataURI(uri); ok {
 				images = append(images, data)
-			} else if isRemoteURL(uri) {
+			} else if isURL(uri) {
 				if source, _ := c.download(uri, Content, DownloadLimit); source != nil {
 					images = append(images, base64.StdEncoding.EncodeToString(source.Data))
 				}
