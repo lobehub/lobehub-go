@@ -73,8 +73,8 @@
 //     engine threw: {"errorType": …, "error": {"message": …}, "provider": …}.
 //     It reaches the user as it is.
 //
-// A billed request is sent once. The vendors' libraries repeated it up to twice
-// inside one call, but here a call id is paid once, so the engine's next
-// attempt, with an id of its own, takes their place. Other channels are the
-// gateway's to try, as long as it has not begun to answer.
+// A billed request is sent to the gateway once. There the vendor's library
+// repeats it as it always did, and other channels are tried, as long as the
+// gateway has not begun to answer. All of that is paid as one call. The engine's
+// next attempt has an id of its own.
 package upstream
