@@ -1,0 +1,205 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/rules"
+)
+
+type object = *js.Object
+
+func obj(value any) object { return js.AsObject(value) }
+
+func list(value any) []any { items, _ := js.AsArray(value); return items }
+
+func str(value any) string { return js.AsString(value) }
+
+// plan is what a turn runs on: the request that started it, with the changes
+// that arrived since.
+type plan struct {
+	start *loopv1.StartRequest
+	// materials are the facts LobeHub read for the context and the rules, by
+	// name. See materials in the README.
+	materials object
+	// tools is the operation's tool set as the rules read it.
+	tools object
+	// known are the tools a call may name, by identifier.
+	known map[string]*loopv1.Tool
+	route *loopv1.ModelRoute
+	// approval holds the rules for calls that need a person.
+	approval *loopv1.Approval
+	device   *loopv1.Device
+}
+
+// A change of the plan that has to survive the worker.
+type amendment struct {
+	Materials object             `json:"materials,omitempty"`
+	Route     *loopv1.ModelRoute `json:"route,omitempty"`
+	// Definitions replace the ones offered at the start.
+	Definitions js.Array                `json:"definitions,omitempty"`
+	Tools       map[string]*loopv1.Tool `json:"tools,omitempty"`
+	Removed     map[string]bool         `json:"removed,omitempty"`
+	Device      *loopv1.Device          `json:"device,omitempty"`
+	// Approval is what a person set for later calls when they allowed one.
+	Approval *loopv1.Approval `json:"approval,omitempty"`
+}
+
+func parseObject(text, what string) (object, error) {
+	if text == "" {
+		return js.Obj(), nil
+	}
+	value, err := js.Parse(text)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if obj(value) == nil {
+		return nil, errors.New(what + " is not an object")
+	}
+	return obj(value), nil
+}
+
+// merge replaces materials by name. The context input is itself merged by name.
+func merge(into, patch object) object {
+	next := into.Clone()
+	for name, value := range patch.All() {
+		if name == "input" {
+			value = obj(into.Get(name)).Clone().Assign(obj(value))
+		}
+		next.Set(name, value)
+	}
+	return next
+}
+
+func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*plan, error) {
+	p := &plan{start: start, route: start.GetRoute(), known: map[string]*loopv1.Tool{}}
+	var err error
+	if p.materials, err = parseObject(start.GetContext().GetMaterialsJson(), "materials"); err != nil {
+		return nil, err
+	}
+	p.materials = merge(p.materials, change.Materials)
+	if change.Route != nil {
+		p.route = change.Route
+	}
+	if p.approval = start.GetApproval(); change.Approval != nil {
+		p.approval = change.Approval
+	}
+	if p.device = start.GetToolset().GetDevice(); change.Device != nil {
+		p.device = change.Device
+	}
+	set := start.GetToolset()
+	definitions := any([]any{})
+	if set.GetDefinitionsJson() != "" {
+		if definitions, err = js.Parse(set.GetDefinitionsJson()); err != nil {
+			return nil, fmt.Errorf("tool definitions: %w", err)
+		}
+	}
+	if change.Definitions != nil {
+		definitions = []any(change.Definitions)
+	}
+	tools := []*loopv1.Tool{}
+	for _, tool := range set.GetTools() {
+		if replaced := change.Tools[tool.GetIdentifier()]; replaced != nil {
+			tool = replaced
+		}
+		tools = append(tools, tool)
+		p.known[tool.GetIdentifier()] = tool
+	}
+	for id, tool := range change.Tools {
+		if p.known[id] == nil {
+			tools = append(tools, tool)
+			p.known[id] = tool
+		}
+	}
+	manifests, sources, executors := js.Obj(), js.Obj(), js.Obj()
+	enabled := []any{}
+	for _, id := range set.GetEnabledIds() {
+		if !change.Removed[id] {
+			enabled = append(enabled, id)
+		}
+	}
+	for _, tool := range tools {
+		id := tool.GetIdentifier()
+		if change.Removed[id] {
+			delete(p.known, id)
+			continue
+		}
+		manifest := obj(catalog.Get(id))
+		if tool.GetManifestJson() != "" {
+			if manifest, err = parseObject(tool.GetManifestJson(), "manifest of "+id); err != nil {
+				return nil, err
+			}
+		}
+		if manifest == nil {
+			return nil, fmt.Errorf("tool %s has no manifest", id)
+		}
+		manifests.Set(id, manifest)
+		if tool.GetSource() != "" {
+			sources.Set(id, tool.GetSource())
+		}
+		executors.Set(id, tool.GetExecutor())
+	}
+	p.tools = js.Obj("tools", definitions, "enabledToolIds", enabled, "manifestMap", manifests, "sourceMap", sources, "executorMap", executors)
+	if deferred := obj(p.materials.Get("deferredManifests")); deferred != nil {
+		p.tools.Set("deferredManifestMap", deferred)
+	}
+	return p, nil
+}
+
+func (p *plan) input() object { return obj(p.materials.Get("input")) }
+
+func (p *plan) policy() *rules.Policy {
+	approval, more := p.approval, obj(p.materials.Get("policy"))
+	allow := make([]any, len(approval.GetAllowList()))
+	for i, name := range approval.GetAllowList() {
+		allow[i] = name
+	}
+	out := &rules.Policy{
+		Intervention:     js.Obj("approvalMode", approval.GetMode(), "allowList", allow, "unattended", approval.GetUnattended()),
+		WorkingDirectory: p.device.GetWorkingDirectory(),
+		HoldEmail:        more.Get("holdEmail") == true,
+		WidgetGrants:     list(more.Get("widgetGrants")),
+	}
+	if approval.BlacklistJson != nil {
+		value, _ := js.Parse(approval.GetBlacklistJson())
+		out.Blacklist = append([]any{}, list(value)...)
+	}
+	for _, widget := range list(more.Get("widgets")) {
+		if out.Widgets == nil {
+			out.Widgets = map[rules.DryRun]object{}
+		}
+		out.Widgets[rules.DryRun{Widget: str(obj(widget).Get("widget")), Version: str(obj(widget).Get("version"))}] = obj(widget)
+	}
+	return out
+}
+
+// alone is set when nobody can answer a question.
+func (p *plan) alone() bool {
+	return p.approval.GetMode() == "headless" || p.approval.GetUnattended()
+}
+
+// allowed are the only tools this run may use, or nil.
+func (p *plan) allowed() []string {
+	names, ok := js.AsArray(p.materials.Get("allowedToolNames"))
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, str(name))
+	}
+	return out
+}
+
+func rawOf(value any) json.RawMessage {
+	if js.Nullish(value) {
+		return nil
+	}
+	if o, ok := value.(object); ok && o == nil {
+		return nil
+	}
+	return js.Stringify(value)
+}

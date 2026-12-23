@@ -89,6 +89,16 @@ func New(db *redis.Client, cfg Config) *Ledger {
 	return &Ledger{db: db, cfg: cfg}
 }
 
+// Report tells the scheduler that this worker lives. Leave takes it off the
+// list.
+func (l *Ledger) Report(ctx context.Context, state fleet.State, free int) error {
+	return fleet.Report(ctx, l.db, l.cfg.Deployment, fleet.Worker{ID: l.cfg.Worker, Release: l.cfg.Release, State: state, Free: free})
+}
+
+func (l *Ledger) Leave(ctx context.Context) error {
+	return fleet.Leave(ctx, l.db, l.cfg.Deployment, l.cfg.Worker)
+}
+
 func digest(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
@@ -138,7 +148,7 @@ func unexpected(status string) error { return fmt.Errorf("execution state: unexp
 // Start stores a new turn and queues it. owner names the conversation, group
 // shares the workers fairly. A repeated start keeps the first request.
 func (l *Ledger) Start(ctx context.Context, turn, owner, group string, request []byte) (duplicate bool, err error) {
-	status, _, err := l.run(ctx, startScript, turn, digest(owner), group, request, l.cfg.Limit)
+	status, _, err := l.run(ctx, startScript, turn, digest(owner), group, request, l.cfg.Limit, l.channel())
 	if err != nil {
 		return false, err
 	}
