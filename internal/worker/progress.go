@@ -43,8 +43,8 @@ func (t *turn) sync(ctx context.Context) error {
 		}
 		return nil
 	}
-	if r.HistoryRev != j.Revision {
-		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
+	if err := t.rebase(r.HistoryRev); err != nil {
+		return err
 	}
 	if r.Plan != nil {
 		if err := t.replacePlan(r.Plan); err != nil {
@@ -80,6 +80,26 @@ func (t *turn) sync(ctx context.Context) error {
 		}
 	}
 	return t.readCommands(ctx)
+}
+
+// rebase follows a revision the host reported while it still authorizes this
+// turn. Edits made after admission belong to the next turn: this one keeps the
+// history it started from and only fences its later writes with the new number.
+func (t *turn) rebase(revision uint64) error {
+	j := t.j
+	if revision < j.Revision {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
+	}
+	if revision == j.Revision {
+		return nil
+	}
+	j.Revision, t.input.HistoryRev, t.state.HistoryRev = revision, revision, revision
+	if t.view != nil {
+		t.view.mu.Lock()
+		t.view.data.HistoryRev = revision
+		t.view.mu.Unlock()
+	}
+	return nil
 }
 
 func (t *turn) readCommands(ctx context.Context) error {
@@ -173,8 +193,8 @@ func (t *turn) progress(ctx context.Context, q *v1.SaveProgressRequest) (*v1.Sav
 	if err != nil {
 		return nil, err
 	}
-	if response.Msg.HistoryRev != q.HistoryRev {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("stale history"))
+	if err := t.rebase(response.Msg.HistoryRev); err != nil {
+		return nil, err
 	}
 	if q.Run != nil {
 		t.j.ProgressThrough = max(t.j.ProgressThrough, q.Run.IterationNo)

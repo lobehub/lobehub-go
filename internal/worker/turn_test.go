@@ -32,6 +32,8 @@ type planHost struct {
 	adoptions                     []*v1.AdoptFollowUpsRequest
 	adopt                         func(*v1.AdoptFollowUpsRequest) (*v1.AdoptFollowUpsResponse, error)
 	syncHook                      func() (*v1.SyncResponse, error)
+	progressErr                   error
+	edits                         uint64 // history edits after admission
 	failReceipt                   bool
 	failProgress                  bool
 	rawCommits                    []*v1.CommitRequest
@@ -125,6 +127,10 @@ func (h *planHost) SaveProgress(ctx context.Context, req *connect.Request[v1.Sav
 	q := req.Msg
 	h.mu.Lock()
 	h.progress = append(h.progress, proto.CloneOf(q))
+	if h.progressErr != nil {
+		defer h.mu.Unlock()
+		return nil, h.progressErr
+	}
 	if h.failProgress {
 		h.failProgress = false
 		h.mu.Unlock()
@@ -190,7 +196,7 @@ func (h *planHost) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 		h.t.Error("worker did not negotiate actions")
 	}
 	h.acquisitions++
-	input := &v1.AcquireResponse{TurnId: "op1", OperationId: "op1", UserId: "owner", AssistantMessageId: "a", UserMessageId: "u", TopicId: "topic", AgentId: "agent", AcceptedSeq: uint64(1 + len(h.commands)), Epoch: r.Msg.Epoch, HistoryRev: 3, Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: "task"}}}
+	input := &v1.AcquireResponse{TurnId: "op1", OperationId: "op1", UserId: "owner", AssistantMessageId: "a", UserMessageId: "u", TopicId: "topic", AgentId: "agent", AcceptedSeq: uint64(1 + len(h.commands)), Epoch: r.Msg.Epoch, HistoryRev: 3 + h.edits, Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: "task"}}}
 	input.Messages = append(slices.Clone(h.history), input.Messages...)
 	if h.waiting != nil {
 		input.Recovery = proto.CloneOf(h.waiting)
@@ -203,7 +209,7 @@ func (h *planHost) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 func (h *planHost) Sync(_ context.Context, r *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if r.Msg.WorkerId == "" || r.Msg.HistoryRev != 3 || r.Msg.Epoch == 0 {
+	if r.Msg.WorkerId == "" || r.Msg.HistoryRev < 3 || r.Msg.HistoryRev > 3+h.edits || r.Msg.Epoch == 0 {
 		h.t.Error("bad sync identity")
 	}
 	if h.syncHook != nil {
@@ -214,7 +220,7 @@ func (h *planHost) Sync(_ context.Context, r *connect.Request[v1.SyncRequest]) (
 			return connect.NewResponse(res), nil
 		}
 	}
-	res := &v1.SyncResponse{HistoryRev: 3, AcceptedSeq: uint64(len(h.commands) + 1), Commands: h.commands[min(len(h.commands), int(r.Msg.LastApplied)-1):]}
+	res := &v1.SyncResponse{HistoryRev: 3 + h.edits, AcceptedSeq: uint64(len(h.commands) + 1), Commands: h.commands[min(len(h.commands), int(r.Msg.LastApplied)-1):]}
 	if !proto.Equal(r.Msg.Versions, h.plan.Versions) {
 		res.Plan = proto.CloneOf(h.plan)
 	}
@@ -236,7 +242,7 @@ func (h *planHost) Commit(_ context.Context, r *connect.Request[v1.CommitRequest
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b, err := wire.Marshal(r.Msg.GetResult())
-	if err != nil || r.Msg.HistoryRev != 3 || !bytes.Equal(r.Msg.Digest, sum(b)) || r.Msg.GetResult().CauseId != "origin" {
+	if err != nil || r.Msg.HistoryRev != 3+h.edits || !bytes.Equal(r.Msg.Digest, sum(b)) || r.Msg.GetResult().CauseId != "origin" {
 		h.t.Error("invalid commit")
 	}
 	h.rawCommits = append(h.rawCommits, r.Msg)

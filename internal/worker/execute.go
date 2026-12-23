@@ -70,12 +70,15 @@ func (s *Service) advance(ctx context.Context, j *job) error {
 	if in.TurnId != j.Turn || in.Epoch != j.Epoch || in.OperationId == "" || in.UserId == "" || in.AssistantMessageId == "" || in.UserMessageId == "" || in.Plan == nil {
 		return invalid("incomplete or stale acquisition")
 	}
-	if j.RecordRevision > 0 && (j.Operation != in.OperationId || j.User != in.UserId || j.Topic != in.TopicId || j.Agent != in.AgentId || j.Revision != in.HistoryRev ||
+	if j.RecordRevision > 0 && (j.Operation != in.OperationId || j.User != in.UserId || j.Topic != in.TopicId || j.Agent != in.AgentId ||
 		j.Workspace != in.GetWorkspaceId() || j.Viewer != in.GetViewerUserId() || j.Scope != in.ViewScope || j.Source != in.UserMessageId) {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("acquisition scope changed"))
 	}
 	j.Operation, j.User, j.Topic, j.Agent = in.OperationId, in.UserId, in.TopicId, in.AgentId
-	j.Revision, j.SharedID = in.HistoryRev, s.storeID()
+	j.SharedID = s.storeID()
+	if j.RecordRevision == 0 {
+		j.Revision = in.HistoryRev
+	}
 	return s.executePlan(ctx, j, in)
 }
 

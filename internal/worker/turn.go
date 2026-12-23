@@ -97,6 +97,9 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		return err
 	}
 	if authorized != nil {
+		if err := t.rebase(authorized.HistoryRev); err != nil {
+			return err
+		}
 		if err := t.replacePlan(authorized.Plan); err != nil {
 			return err
 		}
@@ -578,11 +581,8 @@ func (t *turn) boundary(ctx context.Context) error {
 	}
 	if err != nil {
 		var fault *connect.Error
-		if !errors.As(err, &fault) || fault.Code() != connect.CodeAborted {
+		if !errors.As(err, &fault) || fault.Code() != connect.CodeAborted || fault.Message() != "INBOX_AHEAD" {
 			return err
-		}
-		if fault.Message() != "INBOX_AHEAD" {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("host revision changed"))
 		}
 	}
 	return t.inboxAhead(ctx, true)
