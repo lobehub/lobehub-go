@@ -429,7 +429,10 @@ func (t *turn) launchOne(ctx, work context.Context, a *v1.Action) error {
 	}
 	t.action(c.Action)
 	if t.grants == nil {
-		t.grants, t.expiry = map[string]string{}, map[string]int64{}
+		t.grants = map[string]string{}
+	}
+	if t.expiry == nil {
+		t.expiry = map[string]int64{}
 	}
 	t.grants[id], t.expiry[id] = c.Grant, c.ExpiresAtMs
 	t.view.action(ctx, t.pub, j, c.Action)
