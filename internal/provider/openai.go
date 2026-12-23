@@ -492,7 +492,7 @@ func (c *conversion) completionPart(runtime openAIRuntime, part *js.Object) (*js
 		}
 		mime := source.MIME
 		if kind == "image_url" {
-			mime = resolveBytesType(mime, source.Data)
+			mime = FileType(mime, source.Data)
 		} else if !strings.HasPrefix(mime, "video/") {
 			return part, nil
 		}

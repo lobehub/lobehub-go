@@ -181,7 +181,7 @@ func (c *conversion) inlineVideos(messages []any) ([]any, error) {
 			if len(source.Data) > left {
 				return nil, tooLarge(kimiVideoLimit)
 			}
-			encoded := dataURI(resolveBytesType(source.MIME, source.Data), source.Data)
+			encoded := dataURI(FileType(source.MIME, source.Data), source.Data)
 			left -= (len(source.Data) + 2) / 3 * 4 * 3 / 4
 			if next == nil {
 				next = slices.Clone(parts)

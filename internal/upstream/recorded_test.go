@@ -16,17 +16,22 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
-// recorded calls check with every line of a kind in testdata/upstream.jsonl,
-// which scripts/record-upstream.mts writes.
+// recorded calls check with every line of a kind that scripts/record-upstream.mts
+// or scripts/record-images.mts wrote.
 func recorded(t *testing.T, kind string, check func(t *testing.T, line string, row *js.Object)) {
 	t.Helper()
-	file, err := os.Open("testdata/upstream.jsonl")
+	name := "testdata/upstream.jsonl"
+	if kind == "image" {
+		name = "testdata/images.jsonl"
+	}
+	file, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
 	count := 0
-	for lines := bufio.NewScanner(file); lines.Scan(); {
+	lines := bufio.NewScanner(file)
+	for lines.Buffer(nil, 1<<20); lines.Scan(); {
 		value, err := js.Parse(lines.Text())
 		if err != nil {
 			t.Fatal(err)

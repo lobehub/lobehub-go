@@ -61,7 +61,7 @@ func runVector(kind string, input any) any {
 		return string(js.Stringify(value))
 	case "bytes":
 		data, _ := base64.StdEncoding.DecodeString(js.AsString(record.Get("data")))
-		return resolveBytesType(js.AsString(record.Get("mime")), data)
+		return FileType(js.AsString(record.Get("mime")), data)
 	case "base64":
 		if mime := resolveBase64ImageType(js.AsString(record.Get("mime")), js.AsString(record.Get("data"))); mime != "" {
 			return mime

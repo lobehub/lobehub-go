@@ -179,7 +179,7 @@ func (c *conversion) googlePart(sent googleModel, part *js.Object) (*js.Object, 
 	if source == nil {
 		return nil, err
 	}
-	mime := resolveBytesType(source.MIME, source.Data)
+	mime := FileType(source.MIME, source.Data)
 	switch kind {
 	case "image_url":
 		if !supportedGoogleImage(mime) {

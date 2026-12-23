@@ -52,6 +52,7 @@ type Upstream struct {
 	renewals *lru[*sync.Mutex]
 	// moved are the routes a gateway chose, by turn and the route it had.
 	moved  *lru[*loopv1.ModelRoute]
+	media  *media
 	plans  plans
 	sleep  func(context.Context, time.Duration) error
 	random func() float64
@@ -88,6 +89,10 @@ func New(c Config) (*Upstream, error) {
 		Config: c, vault: vault, web: newWeb(c.Env, c.Hosted), sleep: pause, random: rand.Float64,
 		copilots: newLRU[*provider.CopilotTokens](accounts), vertex: newLRU[*vertexToken](accounts), turns: newLRU[*counter](accounts),
 		renewals: newLRU[*sync.Mutex](accounts), moved: newLRU[*loopv1.ModelRoute](accounts),
+	}
+	u.media = &media{
+		web: u.web, agent: "lobehub/" + c.Version, files: newLRU[*provider.Media](mediaKept), heads: newLRU[*provider.Head](headsKept),
+		encoders: make(chan struct{}, encoding), warn: c.Log.Warn,
 	}
 	return u, nil
 }
@@ -147,7 +152,15 @@ func (u *Upstream) chat(ctx context.Context, request *engine.Request, ch *channe
 // convert builds the request. One that cannot be built is an error the turn can
 // end with.
 func (u *Upstream) convert(ctx context.Context, ch *channel) (*provider.Request, error) {
+	files := u.media.open(ctx)
+	ch.call.Assets = files
 	converted, err := provider.Convert(&ch.call)
+	for refused := (*provider.RefusedError)(nil); !errors.As(err, &refused) && files.fetch(); {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		converted, err = provider.Convert(&ch.call)
+	}
 	var missing *provider.MissingError
 	var unsupported *provider.UnsupportedError
 	if errors.As(err, &missing) || errors.As(err, &unsupported) {

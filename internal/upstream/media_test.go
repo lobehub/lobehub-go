@@ -1,0 +1,206 @@
+package upstream
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/lobehub/lobehub-go/internal/engine"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/provider"
+)
+
+func picture(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	if err := png.Encode(&out, image.NewGray(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// shown is a request with a file next to the question.
+func (u *Upstream) shown(api, model string, kind string, addresses ...string) *engine.Request {
+	route := u.route(api, "", js.Obj("apiKey", "k"))
+	route.Model = model
+	request := ask(route)
+	parts := []any{js.Obj("text", "what is it", "type", "text")}
+	for _, address := range addresses {
+		parts = append(parts, js.Obj(kind, js.Obj("url", address), "type", kind))
+	}
+	request.Payload = request.Payload.With("messages", []any{js.Obj("content", parts, "role", "user")})
+	return request
+}
+
+// library is a world with files, and a model that says no.
+func library(t *testing.T, files http.HandlerFunc) (*Upstream, *world, *world) {
+	u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 400, "invalid request") })
+	shelf := &world{answers: files}
+	u.web.media, u.web.mediaHead = shelf, shelf
+	return u, w, shelf
+}
+
+func TestPicturesAreLoadedOnce(t *testing.T) {
+	small, large := picture(t, 30, 20), picture(t, 2400, 1200)
+	u, w, shelf := library(t, func(out http.ResponseWriter, r *http.Request) {
+		out.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/large" {
+			_, _ = out.Write(large)
+		} else {
+			_, _ = out.Write(small)
+		}
+	})
+	inline := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture(t, 2100, 700))
+	request := u.shown("anthropic", "claude-sonnet-4-5", "image_url", "https://files/small", "https://files/large", inline)
+	for range 2 {
+		_, err := u.Call(t.Context(), request, none)
+		failureOf(t, err)
+	}
+	if len(shelf.said) != 2 || len(w.said) != 2 || w.said[0].body != w.said[1].body {
+		t.Fatalf("%d downloads and %d requests", len(shelf.said), len(w.said))
+	}
+	value, _ := js.Parse(w.said[0].body)
+	messages, _ := js.AsArray(js.AsObject(value).Get("messages"))
+	parts, _ := js.AsArray(js.AsObject(messages[0]).Get("content"))
+	var sizes []image.Point
+	for _, part := range parts[1:] {
+		data, _ := base64.StdEncoding.DecodeString(js.AsString(js.AsObject(js.AsObject(part).Get("source")).Get("data")))
+		m, err := decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes = append(sizes, m.Bounds().Size())
+	}
+	if len(sizes) != 3 || sizes[0] != image.Pt(30, 20) || sizes[1] != image.Pt(2000, 1000) || sizes[2] != image.Pt(2000, 667) {
+		t.Errorf("%v", sizes)
+	}
+}
+
+func TestLinksForGemini(t *testing.T) {
+	small := picture(t, 30, 20)
+	u, w, shelf := library(t, func(out http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone" && r.Method == http.MethodHead {
+			out.WriteHeader(403)
+			return
+		}
+		out.Header().Set("Content-Type", "image/png")
+		out.Header().Set("Content-Length", strconv.Itoa(len(small)))
+		if r.Method == http.MethodGet {
+			_, _ = out.Write(small)
+		}
+	})
+	for range 2 {
+		_, err := u.Call(t.Context(), u.shown("google", "gemini-3-pro-preview", "image_url", "https://files/open", "https://files/gone"), none)
+		failureOf(t, err)
+	}
+	var asked []string
+	for _, s := range shelf.said {
+		if s.header.Get("User-Agent") == "" {
+			t.Error("no user agent")
+		}
+		asked = append(asked, s.path)
+	}
+	// The link that is open for all is never loaded. The answer that it is not is asked for again.
+	if got := strings.Join(asked, " "); strings.Count(got, "/open") != 1 || strings.Count(got, "/gone") != 3 {
+		t.Errorf("asked for %s", got)
+	}
+	if body := w.said[0].body; !strings.Contains(body, `"fileUri":"https://files/open"`) || !strings.Contains(body, "inlineData") {
+		t.Errorf("%.300s", body)
+	}
+}
+
+func TestFilesThatDoNotCome(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		answer          http.HandlerFunc
+		kind, wantKind  string
+		message, absent string
+	}{
+		{"unreachable", func(out http.ResponseWriter, _ *http.Request) { out.WriteHeader(599) }, "image_url", "", "Fetch failed: request to https://files failed", "signature"},
+		{"declared too large", func(out http.ResponseWriter, _ *http.Request) { out.Header().Set("Content-Length", "104857601") }, "image_url", "InputFileTooLarge", "exceeds", "signature"},
+	} {
+		u, w, _ := library(t, test.answer)
+		_, err := u.Call(t.Context(), u.shown("anthropic", "claude-sonnet-4-5", test.kind, "https://files/a?signature=1"), none)
+		refused := refusalOf(t, err)
+		if !strings.Contains(refused.Message, test.message) || strings.Contains(refused.Message, test.absent) || test.wantKind != "" && refused.Type != test.wantKind || len(w.said) != 0 {
+			t.Errorf("%s: %+v after %d requests", test.name, refused, len(w.said))
+		}
+	}
+	// Private addresses are refused for links, even where a user may name one as an endpoint.
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the file was asked for") }))
+	defer server.Close()
+	u := newUpstream(t, Config{}, nil)
+	if _, err := u.Call(t.Context(), u.shown("anthropic", "claude-sonnet-4-5", "image_url", server.URL+"/a?signature=1"), none); !strings.HasPrefix(refusalOf(t, err).Message, "SSRF blocked: 127.0.0.1 is not allowed") {
+		t.Error(err)
+	}
+	if head := u.media.head(t.Context(), server.URL); head.OK {
+		t.Error("a private link was checked")
+	}
+}
+
+func TestNoFilesWithoutAKey(t *testing.T) {
+	u, _, shelf := library(t, func(http.ResponseWriter, *http.Request) {})
+	request := u.shown("anthropic", "claude-sonnet-4-5", "image_url", "https://files/a")
+	request.Route.Credential = nil
+	_, err := u.Call(t.Context(), request, none)
+	if refusalOf(t, err); len(shelf.said) != 0 {
+		t.Errorf("%d downloads", len(shelf.said))
+	}
+}
+
+func TestVideosAreChecked(t *testing.T) {
+	kind, status := "video/mp4", 200
+	u, _, _ := library(t, func(out http.ResponseWriter, _ *http.Request) {
+		out.Header().Set("Content-Type", kind)
+		out.WriteHeader(status)
+	})
+	if _, err := u.media.load(t.Context(), "https://files/1", true); err != nil {
+		t.Error(err)
+	}
+	kind = "text/html"
+	if _, err := u.media.load(t.Context(), "https://files/2", true); err == nil {
+		t.Error("a page is no video")
+	}
+	if _, err := u.media.load(t.Context(), "https://files/2", false); err != nil {
+		t.Error(err)
+	}
+	kind, status = "video/mp4", 404
+	if _, err := u.media.load(t.Context(), "https://files/3", true); err == nil {
+		t.Error("a missing video was taken")
+	}
+}
+
+func TestMemoryIsBounded(t *testing.T) {
+	kept := newLRU[*provider.Media](100)
+	for _, key := range []string{"a", "b", "c"} {
+		kept.put(key, &provider.Media{}, 40)
+	}
+	_, a := kept.get("a")
+	_, b := kept.get("b")
+	kept.put("d", &provider.Media{}, 40)
+	_, c := kept.get("c")
+	kept.put("huge", &provider.Media{}, 101)
+	_, d := kept.get("d")
+	if a || !b || c || !d || kept.used != 80 {
+		t.Errorf("a %t, b %t, c %t, d %t, %d used", a, b, c, d, kept.used)
+	}
+	kept.put("d", &provider.Media{}, 10)
+	if kept.used != 50 || kept.order.Len() != 2 {
+		t.Errorf("%d used by %d", kept.used, kept.order.Len())
+	}
+}
+
+func TestStopWhileLoading(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	u, w, _ := library(t, func(http.ResponseWriter, *http.Request) { cancel() })
+	if _, err := u.Call(ctx, u.shown("anthropic", "claude-sonnet-4-5", "image_url", "https://files/a"), none); err != context.Canceled || len(w.said) != 0 {
+		t.Errorf("%v after %d requests", err, len(w.said))
+	}
+}

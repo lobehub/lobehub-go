@@ -140,7 +140,7 @@ func (c *conversion) resolveImage(uri string) (*inlineImage, error) {
 		}
 		if asset.Source != nil {
 			raw = asset.Source.Data
-			original = inlineImage{resolveBytesType(asset.Source.MIME, raw), base64.StdEncoding.EncodeToString(raw)}
+			original = inlineImage{FileType(asset.Source.MIME, raw), base64.StdEncoding.EncodeToString(raw)}
 		}
 	} else {
 		return nil, nil
