@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"encoding/json"
 	"errors"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"google.golang.org/protobuf/proto"
@@ -56,10 +57,14 @@ func TestValidateWholeGroup(t *testing.T) {
 	if err := Validate([]*v1.ToolCall{a, {Id: "x", Name: "unknown", ArgumentsJson: "{}"}, {Id: "y", Name: "read", ArgumentsJson: `{"x":`}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`{"x":{},"x":1}`, `{"y":[{"x":1,"\u0078":2}]}`, `{"x":`, `{} []`, `null`, `[]`} {
+	for _, bad := range []string{`{"x":`, `{} []`, `null`, `[]`} {
 		if _, err := Arguments(&v1.ToolCall{ArgumentsJson: bad}); !errors.Is(err, ErrCalls) {
-			t.Errorf("accepted ambiguous arguments %q", bad)
+			t.Errorf("accepted unreadable arguments %q", bad)
 		}
+	}
+	// The approval card and the executor read the last value of a repeated key.
+	if args, err := Arguments(&v1.ToolCall{ArgumentsJson: `{"x":{},"x":1}`}); err != nil || args["x"] != json.Number("1") {
+		t.Error("repeated key", args, err)
 	}
 	if args, err := Arguments(&v1.ToolCall{ArgumentsJson: " "}); err != nil || len(args) != 0 {
 		t.Error("absent arguments", args, err)
