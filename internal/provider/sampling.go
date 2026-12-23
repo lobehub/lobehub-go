@@ -16,6 +16,14 @@ func (r numberRange) clamp(n float64) float64 {
 	return n
 }
 
+// apply clamps a given number and turns null into undefined.
+func (r numberRange) apply(value any) any {
+	if n, ok := value.(float64); ok {
+		return r.clamp(n)
+	}
+	return js.Undefined
+}
+
 type samplingRules struct {
 	conflict, halveTemperature bool
 	temperature, topP          numberRange

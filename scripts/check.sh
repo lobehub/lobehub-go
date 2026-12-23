@@ -9,26 +9,48 @@ if [ -n "$unformatted" ]; then
   exit 1
 fi
 go vet ./...
-# Exercise the Redis implementation even on machines with no system daemon.
+# Exercise the real Redis and PostgreSQL even on machines that run neither.
 # An explicit endpoint must point to an isolated loopback test database.
-if [ -z "${LOOP_TEST_REDIS_URL:-}" ] && ! command -v redis-server >/dev/null 2>&1; then
+containers=
+trap 'for id in $containers; do docker stop "$id" >/dev/null 2>&1 || true; done' EXIT
+need_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    echo "Set LOOP_TEST_REDIS_URL or install redis-server or Docker for the integration suite" >&2
+    echo "Set $1 or install Docker for the integration suite" >&2
     exit 1
   fi
-  id=$(docker run --rm -d -p 127.0.0.1::6379 --tmpfs /data:rw,size=1g \
-    "${LOOP_TEST_REDIS_IMAGE:-redis:7-alpine}" redis-server --save "" \
-    --appendonly yes --appendfsync always --maxmemory-policy noeviction)
-  trap 'docker stop "$id" >/dev/null 2>&1 || true' EXIT
+}
+# wait_for <container> <expected output> <command...>
+wait_for() {
+  container=$1 expected=$2
+  shift 2
   ready=0
   while [ "$ready" -lt 30 ]; do
-    if [ "$(docker exec "$id" redis-cli ping 2>/dev/null || true)" = 'PONG' ]; then break; fi
+    if [ "$(docker exec "$container" "$@" 2>/dev/null || true)" = "$expected" ]; then return; fi
     ready=$((ready+1))
     sleep 1
   done
-  if [ "$ready" -eq 30 ]; then echo "Test Redis unavailable" >&2; exit 1; fi
-  LOOP_TEST_REDIS_URL=redis://$(docker port "$id" 6379/tcp)
+  echo "Test service unavailable: $*" >&2
+  exit 1
+}
+if [ -z "${LOOP_TEST_REDIS_URL:-}" ] && ! command -v redis-server >/dev/null 2>&1; then
+  need_docker LOOP_TEST_REDIS_URL
+  redis=$(docker run --rm -d -p 127.0.0.1::6379 --tmpfs /data:rw,size=1g \
+    "${LOOP_TEST_REDIS_IMAGE:-redis:7-alpine}" redis-server --save "" \
+    --appendonly yes --appendfsync always --maxmemory-policy noeviction)
+  containers="$containers $redis"
+  wait_for "$redis" PONG redis-cli ping
+  LOOP_TEST_REDIS_URL=redis://$(docker port "$redis" 6379/tcp)
   export LOOP_TEST_REDIS_URL
+fi
+if [ -z "${LOOP_TEST_DATABASE_URL:-}" ]; then
+  need_docker LOOP_TEST_DATABASE_URL
+  postgres=$(docker run --rm -d -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,size=1g \
+    -e POSTGRES_PASSWORD=test "${LOOP_TEST_POSTGRES_IMAGE:-postgres:17-alpine}")
+  containers="$containers $postgres"
+  # The image starts once without TCP to create its files.
+  wait_for "$postgres" 1 psql -h 127.0.0.1 -U postgres -Atc 'SELECT 1'
+  LOOP_TEST_DATABASE_URL=postgres://postgres:test@$(docker port "$postgres" 5432/tcp)/postgres
+  export LOOP_TEST_DATABASE_URL
 fi
 go test -race -count=1 ./...
 if [ "${1:-}" = "--images" ]; then

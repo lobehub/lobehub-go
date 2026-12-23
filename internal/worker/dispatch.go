@@ -46,7 +46,7 @@ func (s *Service) readyQueue() {
 	}
 }
 
-func (s *Service) Start(ctx context.Context, req *connect.Request[v1.StartRequest]) (*connect.Response[v1.WakeResponse], error) {
+func (s *Service) Start(ctx context.Context, req *connect.Request[v1.LaunchRequest]) (*connect.Response[v1.WakeResponse], error) {
 	if !s.ready.Load() {
 		return nil, unavailable()
 	}

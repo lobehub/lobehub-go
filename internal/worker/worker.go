@@ -38,7 +38,7 @@ type Service struct {
 	metrics         workerMetrics
 	cfg             Config
 	store           *journal
-	host            rpc.TurnServiceClient
+	host            rpc.LeaseServiceClient
 	adapter         rpc.AdapterServiceClient
 	actions         rpc.ActionServiceClient
 	views           sync.Map // operation ID -> *liveView
@@ -100,7 +100,7 @@ func New(cfg Config) (*Service, error) {
 	s := &Service{
 		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), idle: make(chan struct{}), cancel: cancel,
 		pools:   pools,
-		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
+		host:    rpc.NewLeaseServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
 		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
 		actions: rpc.NewActionServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(8<<20)),
 	}

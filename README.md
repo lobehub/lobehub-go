@@ -92,9 +92,10 @@ when the store is unavailable. A lost Commit response retries the immutable
 request. An uncertain model dispatch ends in interruption without another
 provider call.
 
-For tests, set `LOOP_TEST_REDIS_URL` to a disposable loopback database.
+For tests, set `LOOP_TEST_REDIS_URL` and `LOOP_TEST_DATABASE_URL` to disposable
+loopback databases. Tests that need a missing one are skipped.
 The test harness can also launch a temporary local `redis-server`.
-`scripts/check.sh` runs the integration suite against an isolated Redis 7
+`scripts/check.sh` runs the integration suite against an isolated PostgreSQL 17 and Redis 7
 container when neither the endpoint nor a local server executable is present.
 Use `LOOP_TEST_TRACE_OSS` to point at a compatible host checkout with its
 dependencies installed. The trace fixture then opens Go-generated archives
@@ -243,19 +244,28 @@ never stops the others. The exit code is 1 when a call failed or is
 unsupported, otherwise 2 when inputs are missing, otherwise 0.
 
 Images over the size limits are not encoded again here. The input has to name
-the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`,
-`openai`, `azureopenai`, `deepseek`, `moonshot`, `minimax`, `zhipu`, `qwen`,
-`xai`, `meta`, `volcengine`, `xiaomimimo`, `google` and `vertexai`.
+the bytes LobeHub sent as `sent`. `apiType` is one of LobeHub's channel types or,
+for a user's own key, the id of the provider's runtime. Providers without a chat
+runtime are `refused`.
 
 - `route.routerId` and `route.channelId` decide whether a stored reasoning
   signature is sent back, so include them when the call had them.
+- `bedrock` takes `route.options.region`, `us-east-1` by default. The rendered
+  request carries a bearer token; an AWS signature is added when it is sent.
+- `cloudflare` needs `route.options.baseURLOrAccountID`.
 - `vertexai` needs `route.options.project`, and `location` unless it is `global`.
+- `chatgpt` needs the random session id of the call as `options.sessionId`.
+  `opencodecodingplan` takes `options.metadata.topicId` and `taskId` before it.
+- `opencodecodingplan` chooses a protocol from what models.dev says about the
+  model. `modelsDev` holds the models of that answer by id; without it the call
+  is rendered as if models.dev was unreachable.
 - Gemini 3 and later get a link instead of the content when a `HEAD` request
   for the file succeeds. Such an asset needs `head`: `{"mimeType": "image/png",
   "bytes": 123}` with the response headers, or `null` when the request failed.
 
-After a change of the OSS revision, record the reference requests and contexts
-again:
+How responses are read is compared the same way, with recorded answers instead
+of a network. After a change of the OSS revision, record the references and
+contexts again:
 
 ```sh
 scripts/record-parity.sh <LobeHub checkout at scripts/oss-revision>

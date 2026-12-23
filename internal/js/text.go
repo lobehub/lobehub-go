@@ -136,13 +136,15 @@ func CodePoints(s string) iter.Seq[rune] {
 	}
 }
 
-// ToString is String(value) for the values a message field holds.
+// ToString is String(value).
 func ToString(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
 	case nil:
 		return "null"
+	case undefined:
+		return "undefined"
 	case float64:
 		switch {
 		case math.IsNaN(v):
@@ -152,9 +154,16 @@ func ToString(value any) string {
 		case math.IsInf(v, -1):
 			return "-Infinity"
 		}
-	}
-	if IsUndefined(value) {
-		return "undefined"
+	case []any:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			if !Nullish(item) {
+				parts[i] = ToString(item)
+			}
+		}
+		return strings.Join(parts, ",")
+	case *Object:
+		return "[object Object]"
 	}
 	return string(Stringify(value))
 }
@@ -190,4 +199,50 @@ func FromUnits(units []uint16) string {
 		out = append(out, 0xED, byte(0x80|c>>6&0x3F), byte(0x80|c&0x3F))
 	}
 	return string(out)
+}
+
+// DecodeUTF8 is TextDecoder.decode: each invalid sequence becomes U+FFFD.
+func DecodeUTF8(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	var out strings.Builder
+	for i := 0; i < len(b); {
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			size = brokenSequence(b[i:])
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String()
+}
+
+// brokenSequence is how many bytes one replacement character stands for: as
+// far as the bytes could still have started a character.
+func brokenSequence(b []byte) int {
+	need, low, high := 0, byte(0x80), byte(0xBF)
+	switch c := b[0]; {
+	case c >= 0xC2 && c <= 0xDF:
+		need = 1
+	case c >= 0xE0 && c <= 0xEF:
+		need = 2
+		if c == 0xE0 {
+			low = 0xA0
+		} else if c == 0xED {
+			high = 0x9F
+		}
+	case c >= 0xF0 && c <= 0xF4:
+		need = 3
+		if c == 0xF0 {
+			low = 0x90
+		} else if c == 0xF4 {
+			high = 0x8F
+		}
+	}
+	size := 1
+	for size <= need && size < len(b) && b[size] >= low && b[size] <= high {
+		size, low, high = size+1, 0x80, 0xBF
+	}
+	return size
 }

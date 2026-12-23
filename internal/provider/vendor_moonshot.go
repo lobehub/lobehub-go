@@ -192,6 +192,16 @@ func (c *conversion) inlineVideos(messages []any) ([]any, error) {
 	return out, nil
 }
 
+func kimiThinking(given *js.Object, limit any) *js.Object {
+	budget, _ := given.Get("budget_tokens").(float64)
+	if budget == 0 {
+		budget = 1024
+	} else if most, ok := limit.(float64); ok {
+		budget = math.Min(budget, most-1)
+	}
+	return js.Obj("budget_tokens", budget, "type", "enabled")
+}
+
 func moonshotMessagesPayload(c *conversion, payload *js.Object) (*js.Object, error) {
 	model := js.AsString(payload.Get("model"))
 	kimi := parseKimi(model)
@@ -230,13 +240,7 @@ func moonshotMessagesPayload(c *conversion, payload *js.Object) (*js.Object, err
 	if !thinks {
 		return body.Set("thinking", js.Obj("type", "disabled")), nil
 	}
-	budget, _ := given.Get("budget_tokens").(float64)
-	if budget == 0 {
-		budget = 1024
-	} else if most, ok := limit.(float64); ok {
-		budget = math.Min(budget, most-1)
-	}
-	thinking := js.Obj("budget_tokens", budget, "type", "enabled")
+	thinking := kimiThinking(given, limit)
 	if js.Truthy(payload.Get("preserveThinking")) && kimi.keepsThinking() {
 		thinking.Set("keep", "all")
 	}

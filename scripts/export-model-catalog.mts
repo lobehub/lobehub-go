@@ -19,6 +19,7 @@ process.stdout.write(
           id: m.id,
           maxOutput: m.maxOutput,
           contextWindowTokens: m.contextWindowTokens,
+          pricing: m.pricing,
         }),
       )
       .join(',\n') +

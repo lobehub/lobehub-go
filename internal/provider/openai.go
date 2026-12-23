@@ -2,6 +2,8 @@ package provider
 
 import (
 	"encoding/base64"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,6 +35,34 @@ type openAIRuntime struct {
 	responses func(*conversion, *js.Object) *js.Object
 	// responsesAnchoring picks how the Responses API declares activated tools.
 	responsesAnchoring func(c *conversion, base, model string) string
+	// chat reads the response; the zero value reads it as OpenAI's.
+	chat *chatReader
+	// refuse replaces the usual classification of a failed call.
+	refuse func(*reading, *ModelError) *Failure
+
+	// apiKey stands in for a key that is not configured.
+	apiKey string
+	// headers are sent unless the channel sets its own. client, when set, makes
+	// the headers out of the channel's.
+	headers *js.Object
+	client  func(c *conversion, configured *js.Object) *js.Object
+	// plainClient marks a runtime on the vendor SDK's own client, which reads
+	// only the error field of an error document.
+	plainClient     bool
+	noUser, noUsage bool
+	// rebase moves the call to the address that serves the model.
+	rebase func(model string) string
+	// prepare finishes a Responses body and adds headers.
+	prepare func(body *js.Object) (*js.Object, *js.Object)
+	// bareErrors marks a vendor whose JSON errors may come without the wrapper.
+	bareErrors bool
+	// classifyStream and invalidKeyType name errors the vendor's own way.
+	classifyStream func(*js.Object) string
+	invalidKeyType string
+	// custom sends the finished payload with a client of the vendor's own.
+	custom func(payload *js.Object, base string) (*Request, error)
+	// alsoResponses finds more models that use the Responses API.
+	alsoResponses *regexp.Regexp
 }
 
 // badInput is an error the TypeScript runtime throws before the request.
@@ -45,6 +75,10 @@ func defaultStream(payload *js.Object) any {
 		return stream
 	}
 	return true
+}
+
+func matchesPrefix(model string, prefixes ...string) bool {
+	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(model, prefix) })
 }
 
 func matchesAny(model string, parts []string) bool {
@@ -67,10 +101,14 @@ func (c *conversion) wantsResponses(runtime openAIRuntime, payload *js.Object) b
 	if list := channel.Get("useResponseModels"); !js.Nullish(list) {
 		models = stringList(list)
 	}
-	if mode == "responses" && (model == "" || len(models) == 0) {
+	also := runtime.alsoResponses
+	if !js.Nullish(channel.Get("useResponseModels")) {
+		also = nil
+	}
+	if mode == "responses" && (model == "" || len(models) == 0 && also == nil) {
 		return true
 	}
-	return use && mode != "responses" || model != "" && matchesAny(model, models)
+	return use && mode != "responses" || model != "" && (matchesAny(model, models) || also != nil && also.MatchString(model))
 }
 
 func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*Request, error) {
@@ -78,7 +116,14 @@ func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*R
 	if base == "" || runtime.fixedBase {
 		base = runtime.baseURL
 	}
+	if base == "" {
+		// The OpenAI SDK's own default.
+		base = openAI.baseURL
+	}
 	c.base = base
+	if err := c.useKey(runtime); err != nil {
+		return nil, err
+	}
 	payload = payload.Without("responseMode")
 	if tools, ok := js.AsArray(payload.Get("tools")); ok {
 		payload.Set("tools", normalizeTools(tools))
@@ -107,8 +152,15 @@ func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*R
 			return nil, err
 		}
 	}
+	if handled.Get("apiMode") == "responses" && runtime.custom != nil {
+		return nil, badInput("the vendor has no Responses API")
+	}
 	if handled.Get("apiMode") == "responses" {
 		return c.openAIResponses(runtime, payload, plan, base)
+	}
+	if runtime.rebase != nil {
+		base = runtime.rebase(model)
+		c.base = base
 	}
 
 	handled = withModelSampling(handled)
@@ -118,14 +170,55 @@ func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*R
 	if err != nil {
 		return nil, err
 	}
-	body := handled.Without("apiMode", "preserveThinking").Set("messages", messages).Set("user", c.user())
+	if runtime.custom != nil {
+		return runtime.custom(handled.With("model", c.requestModelValue(requested, model)), js.Trim(js.AsString(c.option("baseURL"))))
+	}
+	body := handled.Without("apiMode", "preserveThinking").Set("messages", messages)
+	if !runtime.noUser {
+		body.Set("user", c.user())
+	}
 	c.setCacheKey(runtime, body)
 	usage := js.Undefined
-	if js.Truthy(handled.Get("stream")) {
+	if js.Truthy(handled.Get("stream")) && !runtime.noUsage {
 		usage = js.Obj("include_usage", true)
 	}
 	body.Set("stream_options", usage).Set("model", c.requestModelValue(body.Get("model"), model))
-	return c.openAIRequest(base, "/chat/completions", "*/*", body), nil
+	request, err := c.openAIRequest(runtime, base, "/chat/completions", "*/*", body, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.reading = c.openAIReading(runtime, base)
+	request.reading.streaming = js.Truthy(handled.Get("stream"))
+	request.reading.includeUsage = !js.IsUndefined(usage)
+	request.reading.thoughtScope = c.signatureScope("thought_signature", c.requestModel(requested, model), "chat_completions")
+	reader := openAIChat(runtime.classifyStream)
+	if runtime.chat != nil {
+		reader = *runtime.chat
+	}
+	request.reading.open = reader.open
+	return request, nil
+}
+
+// openAIReading is what reading any response of an OpenAI-compatible runtime needs.
+func (c *conversion) openAIReading(runtime openAIRuntime, base string) *reading {
+	model := js.AsString(c.Payload.Get("model"))
+	r := &reading{
+		provider: c.Route.Provider, model: model, pricing: c.catalog().pricing(c.Route.Provider, model),
+		endpoint: base, address: base, deployment: c.Payload.Get("deploymentName"), unreachable: unreachable,
+		invalidKeyType: runtime.invalidKeyType, classifyStream: runtime.classifyStream, nested: nestedError,
+	}
+	if runtime.plainClient {
+		r.nested = onlyError
+	}
+	r.bareErrors = runtime.bareErrors
+	if base != runtime.baseURL {
+		r.endpoint = desensitizeURL(base)
+	}
+	r.refuse = r.openAIFailure
+	if runtime.refuse != nil {
+		r.refuse = func(e *ModelError) *Failure { return runtime.refuse(r, e) }
+	}
+	return r
 }
 
 func (c *conversion) user() any {
@@ -184,20 +277,50 @@ func (c *conversion) setCacheKey(runtime openAIRuntime, body *js.Object) {
 	}
 }
 
-func (c *conversion) openAIRequest(base, path, accept string, body *js.Object) *Request {
+func errNoKey() error {
+	return &RefusedError{Type: "InvalidProviderAPIKey", Message: "no API key is configured"}
+}
+
+// useKey settles which key authenticates the request.
+func (c *conversion) useKey(runtime openAIRuntime) error {
+	if c.key = js.Trim(c.Route.APIKey); c.key == "" {
+		c.key = runtime.apiKey
+	}
+	if c.key == "" {
+		kind := runtime.invalidKeyType
+		if kind == "" {
+			kind = "InvalidProviderAPIKey"
+		}
+		return &RefusedError{Type: kind, Message: "no API key is configured"}
+	}
+	return nil
+}
+
+func (c *conversion) openAIRequest(runtime openAIRuntime, base, path, accept string, body, extra *js.Object) (*Request, error) {
 	var headers headerSet
 	headers.set("accept", "application/json")
 	headers.set("content-type", "application/json")
-	headers.set("authorization", "Bearer "+c.Route.APIKey)
-	headers.setAll(js.AsObject(c.option("defaultHeaders")))
+	headers.set("authorization", "Bearer "+c.key)
+	configured := js.AsObject(c.option("defaultHeaders"))
+	if runtime.client != nil {
+		configured = runtime.client(c, configured)
+	} else if configured == nil {
+		configured = runtime.headers
+	}
+	headers.setAll(configured)
 	headers.set("content-type", "application/json")
 	if accept != "" {
 		headers.set("accept", accept)
 	}
+	headers.setAll(c.requestHeaders)
+	headers.setAll(extra)
 	target := strings.TrimSuffix(base, "/") + path
+	if u, err := url.Parse(target); err != nil || u.Scheme == "" {
+		return nil, badInput("Invalid URL")
+	}
 	return &Request{
 		Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
-	}
+	}, nil
 }
 
 // completionMessages is convertOpenAIMessages.

@@ -45,10 +45,10 @@ func TestStartAppendInspectAcrossReplicas(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	for _, mutate := range []func(*v1.StartRequest){
-		func(q *v1.StartRequest) { q.Digest = "changed" },
-		func(q *v1.StartRequest) { q.Wake.WorkspaceKey = "other" },
-		func(q *v1.StartRequest) { q.Plan.Generation++; q.Wake.Generation++ },
+	for _, mutate := range []func(*v1.LaunchRequest){
+		func(q *v1.LaunchRequest) { q.Digest = "changed" },
+		func(q *v1.LaunchRequest) { q.Wake.WorkspaceKey = "other" },
+		func(q *v1.LaunchRequest) { q.Plan.Generation++; q.Wake.Generation++ },
 	} {
 		changed := proto.CloneOf(q)
 		mutate(changed)

@@ -1,0 +1,1002 @@
+package engine
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+	"google.golang.org/protobuf/proto"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/provider"
+	"github.com/lobehub/lobehub-go/internal/rules"
+	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/testredis"
+)
+
+// world is a LobeHub with real stores around the engine, and a scripted model
+// and host.
+type world struct {
+	t       *testing.T
+	redis   *redis.Client
+	sql     *pgxpool.Pool
+	dep     string
+	engines atomic.Int32
+
+	mu sync.Mutex
+	// replies answer the model requests in order, the last one again and again.
+	replies  []reply
+	requests []*Request
+	// tools run the calls by API name.
+	tools map[string]tool
+	calls []*loopv1.ExecuteToolRequest
+	// events are what the host confirmed.
+	events []*loopv1.TurnEvent
+	shown  []Update
+
+	// cut ends the worker before or after its nth change of the database.
+	cut     int
+	changes int
+	power   func()
+
+	denied    string
+	revoked   []string
+	snapshots map[string]object
+}
+
+type (
+	reply func(ctx context.Context, r *Request) (*provider.Completion, error)
+	tool  func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error
+)
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	url := os.Getenv("LOOP_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("LOOP_TEST_DATABASE_URL is not set")
+	}
+	w := &world{t: t, dep: "engine-" + strings.ToLower(rand.Text()), tools: map[string]tool{}, snapshots: map[string]object{}}
+	var err error
+	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
+	w.ok(err)
+	admin, err := pgx.Connect(t.Context(), url)
+	w.ok(err)
+	schema := strings.ReplaceAll(w.dep, "-", "_")
+	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+schema)
+	w.ok(err)
+	config, err := pgxpool.ParseConfig(url)
+	w.ok(err)
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	w.sql, err = pgxpool.NewWithConfig(t.Context(), config)
+	w.ok(err)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		w.sql.Close()
+		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		_ = admin.Close(ctx)
+		for i := range durable.Partitions {
+			if keys, _ := w.redis.Keys(ctx, durable.Prefix(w.dep, i)+"*").Result(); len(keys) > 0 {
+				w.redis.Del(ctx, keys...)
+			}
+		}
+		_ = w.redis.Close()
+	})
+	tables, err := os.ReadFile("../store/schema.sql")
+	w.ok(err)
+	w.exec(strings.ReplaceAll(string(tables), `"public".`, ""))
+	w.exec(`INSERT INTO users (id) VALUES ('u')`)
+	w.exec(`INSERT INTO topics (id, user_id, status, metadata) VALUES ('tpc', 'u', 'running',
+		'{"runningOperation":{"operationId":"op"},"loopBranch":{"id":"b","activeTurnId":"op","generation":1,"historyRev":4,"tailMessageId":"q"}}')`)
+	w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id) VALUES ('q', 'user', 'hi', 'u', 'tpc'), ('a1', 'assistant', '...', 'u', 'tpc')`)
+	w.exec(`INSERT INTO agent_operations (id, user_id, topic_id, status, started_at, metadata) VALUES ('op', 'u', 'tpc', 'running', now(), '{"loop":{"generation":1}}')`)
+	return w
+}
+
+func (w *world) ok(err error) {
+	w.t.Helper()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) exec(sql string, args ...any) {
+	w.t.Helper()
+	_, err := w.sql.Exec(context.Background(), sql, args...)
+	w.ok(err)
+}
+
+// read returns one value as JSON.
+func (w *world) read(sql string, args ...any) string {
+	w.t.Helper()
+	var out *string
+	w.ok(w.sql.QueryRow(context.Background(), "SELECT to_jsonb(("+sql+"))::text", args...).Scan(&out))
+	if out == nil {
+		return "null"
+	}
+	return *out
+}
+
+func (w *world) is(want, sql string, args ...any) {
+	w.t.Helper()
+	var a, b any
+	got := w.read(sql, args...)
+	w.ok(json.Unmarshal([]byte(got), &a))
+	w.ok(json.Unmarshal([]byte(want), &b))
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	if string(x) != string(y) {
+		w.t.Fatalf("%s\ngot  %s\nwant %s", sql, x, y)
+	}
+}
+
+func (w *world) Call(ctx context.Context, r *Request, _ func(provider.Event) error) (*provider.Completion, error) {
+	w.mu.Lock()
+	next := w.replies[min(len(w.requests), len(w.replies)-1)]
+	w.requests = append(w.requests, r)
+	w.mu.Unlock()
+	return next(ctx, r)
+}
+
+func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	w.mu.Lock()
+	w.calls = append(w.calls, r)
+	run := w.tools[r.GetApiName()]
+	w.mu.Unlock()
+	if run == nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("no tool "+r.GetApiName()))
+	}
+	return run(ctx, r, receive)
+}
+
+func (w *world) OnTurnEvent(_ context.Context, event *loopv1.TurnEvent) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// An event can arrive again under its ID.
+	if !slices.ContainsFunc(w.events, func(e *loopv1.TurnEvent) bool { return e.GetEventId() == event.GetEventId() }) {
+		w.events = append(w.events, event)
+	}
+	return nil
+}
+
+func (w *world) Allowed(context.Context, *loopv1.StartRequest) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.denied, nil
+}
+
+func (w *world) Revoked(_ context.Context, _ *loopv1.StartRequest, ids []string) (out []string, _ error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, id := range ids {
+		if slices.Contains(w.revoked, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (w *world) Load(_ context.Context, _ string, ids []string) (map[string]object, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := map[string]object{}
+	for _, id := range ids {
+		if one := w.snapshots[id]; one != nil {
+			out[id] = one
+		}
+	}
+	return out, nil
+}
+
+func (w *world) Commit(_ context.Context, _, id string, snapshot object) (object, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.snapshots[id] == nil {
+		w.snapshots[id] = snapshot
+	}
+	return w.snapshots[id], nil
+}
+
+func (w *world) Show(_ string, u Update) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.shown = append(w.shown, u)
+}
+
+func (w *world) ledger(release string) *ledger.Ledger {
+	return ledger.New(w.redis, ledger.Config{Deployment: w.dep, Worker: fmt.Sprintf("w%d", w.engines.Add(1)), Release: release})
+}
+
+type testLog struct{ t *testing.T }
+
+func (l testLog) Write(p []byte) (int, error) {
+	l.t.Log(strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+// frail is a store whose worker can lose its power around a change.
+type frail struct {
+	Store
+	w *world
+}
+
+func (f *frail) around(ctx context.Context, change func() error) error {
+	hit := func() bool {
+		f.w.mu.Lock()
+		defer f.w.mu.Unlock()
+		f.w.changes++
+		if f.w.changes == f.w.cut {
+			f.w.power()
+			return true
+		}
+		return false
+	}
+	if hit() {
+		return ctx.Err()
+	}
+	err := change()
+	if err == nil && hit() {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (f *frail) SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p store.Progress, r []store.NewTool) error {
+	return f.around(ctx, func() error { return f.Store.SaveAnswer(ctx, t, a, p, r) })
+}
+
+func (f *frail) OpenAnswer(ctx context.Context, t store.Turn, a store.NewAnswer) error {
+	return f.around(ctx, func() error { return f.Store.OpenAnswer(ctx, t, a) })
+}
+
+func (f *frail) OpenTools(ctx context.Context, t store.Turn, parent string, tools []store.NewTool) error {
+	return f.around(ctx, func() error { return f.Store.OpenTools(ctx, t, parent, tools) })
+}
+
+func (f *frail) FinishTool(ctx context.Context, t store.Turn, r store.ToolOutcome, p store.Progress, next *store.NewAnswer) error {
+	return f.around(ctx, func() error { return f.Store.FinishTool(ctx, t, r, p, next) })
+}
+
+func (f *frail) Decide(ctx context.Context, t store.Turn, d store.Decision) error {
+	return f.around(ctx, func() error { return f.Store.Decide(ctx, t, d) })
+}
+
+func (f *frail) Park(ctx context.Context, t store.Turn, status string, at time.Time, totals store.Totals) error {
+	return f.around(ctx, func() error { return f.Store.Park(ctx, t, status, at, totals) })
+}
+
+func (f *frail) Finish(ctx context.Context, t store.Turn, end store.End) error {
+	return f.around(ctx, func() error { return f.Store.Finish(ctx, t, end) })
+}
+
+func (f *frail) OpenGroup(ctx context.Context, t store.Turn, g store.Group) error {
+	return f.around(ctx, func() error { return f.Store.OpenGroup(ctx, t, g) })
+}
+
+func (f *frail) FinishGroup(ctx context.Context, t store.Turn, id, summary string, sources []string) error {
+	return f.around(ctx, func() error { return f.Store.FinishGroup(ctx, t, id, summary, sources) })
+}
+
+// engine starts a worker. leave drains it, kill ends it like a power cut.
+func (w *world) engine() (leave, kill func()) {
+	e := New(w.ledger(""), Config{
+		Slots: 4, Store: &frail{store.New(w.sql), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
+		Names: rules.ToolNames{MaxLength: 64}, Mark: func() string { return "mark" },
+		Log: slog.New(slog.NewTextHandler(testLog{w.t}, &slog.HandlerOptions{Level: slog.LevelWarn})),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	w.mu.Lock()
+	w.power = cancel
+	w.mu.Unlock()
+	go func() {
+		e.Run(ctx)
+		close(done)
+	}()
+	w.t.Cleanup(func() { cancel(); <-done })
+	return func() { e.Drain(); <-done }, func() { cancel(); <-done }
+}
+
+const manifests = `[
+	{"identifier":"files","meta":{"title":"Files"},"type":"builtin","api":[
+		{"name":"read","description":"Reads","readOnly":true,"parameters":{"type":"object","properties":{"path":{"type":"string"}}}},
+		{"name":"write","description":"Writes","parameters":{"type":"object","properties":{"path":{"type":"string"}}}},
+		{"name":"remove","description":"Removes","humanIntervention":"required","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}]}]`
+
+func (w *world) request() *loopv1.StartRequest {
+	var all []json.RawMessage
+	w.ok(json.Unmarshal([]byte(manifests), &all))
+	definitions := []any{}
+	for _, name := range []string{"read", "write", "remove"} {
+		definitions = append(definitions, js.Obj("function", js.Obj("description", name, "name", "files____"+name+"____builtin", "parameters", js.Obj("type", "object", "properties", js.Obj())), "type", "function"))
+	}
+	return &loopv1.StartRequest{
+		TurnId: "op", UserMessageId: "q", AssistantMessageId: "a1",
+		Scope: &loopv1.TurnScope{UserId: "u", AgentId: "agt", TopicId: "tpc", BranchId: "b", HistoryRev: 4, Generation: 1},
+		Context: &loopv1.TurnContext{MaterialsJson: `{"input":{"systemRole":"Be brief.","messages":[{"id":"q","role":"user","content":"hi","createdAt":1767323045000,"updatedAt":1767323045000}]},
+			"model":{"agent":{"chatConfig":{}},"facts":{"cards":[{"id":"m","providerId":"p","abilities":{"functionCall":true}}]}}}`},
+		Toolset: &loopv1.Toolset{
+			Tools:           []*loopv1.Tool{{Identifier: "files", ManifestJson: string(all[0]), Source: "builtin", Executor: "server"}},
+			DefinitionsJson: string(js.Stringify(definitions)), EnabledIds: []string{"files"},
+		},
+		Approval: &loopv1.Approval{Mode: "manual"},
+		Route:    &loopv1.ModelRoute{Provider: "p", Model: "m", CardJson: `{"id":"m","providerId":"p","contextWindowTokens":100000}`},
+	}
+}
+
+func (w *world) start(r *loopv1.StartRequest) {
+	w.t.Helper()
+	body, err := proto.Marshal(r)
+	w.ok(err)
+	_, err = w.ledger("").Start(context.Background(), r.GetTurnId(), "tpc", "u", body)
+	w.ok(err)
+}
+
+func (w *world) signal(id string, s *loopv1.SignalRequest) {
+	w.t.Helper()
+	s.TurnId, s.SignalId, s.SentAtMs = "op", id, time.Now().UnixMilli()
+	body, err := proto.Marshal(s)
+	w.ok(err)
+	kind := ledger.Signal{Turn: "op", ID: id, Body: body, Subject: id}
+	switch k := s.GetKind().(type) {
+	case *loopv1.SignalRequest_Stop:
+		kind.Kind = ledger.Stop
+	case *loopv1.SignalRequest_Steer:
+		kind.Kind, kind.Subject = ledger.Steer, k.Steer.GetId()
+	case *loopv1.SignalRequest_FinishEarly:
+		kind.Kind, kind.Subject = ledger.Early, k.FinishEarly.GetEntryId()
+	case *loopv1.SignalRequest_Decision:
+		kind.Kind, kind.Subject = ledger.Decision, k.Decision.GetToolMessageId()
+	case *loopv1.SignalRequest_ToolResult:
+		kind.Kind, kind.Subject = ledger.Result, k.ToolResult.GetDispatchId()
+	default:
+		w.t.Fatalf("unexpected signal %T", k)
+	}
+	receipt, err := w.ledger("").Signal(context.Background(), kind)
+	w.ok(err)
+	if receipt.Status != ledger.Accepted {
+		w.t.Fatalf("signal %s: %+v", id, receipt)
+	}
+}
+
+func (w *world) until(what string, done func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		w.mu.Lock()
+		ok := done()
+		w.mu.Unlock()
+		if ok {
+			return
+		}
+	}
+	w.t.Fatalf("no %s, events: %v", what, w.events)
+}
+
+// event waits for an event of some kind and returns it.
+func event[T any](w *world, pick func(*loopv1.TurnEvent) *T) (out *T) {
+	w.t.Helper()
+	w.until(fmt.Sprintf("%T", out), func() bool {
+		for _, e := range w.events {
+			if out = pick(e); out != nil {
+				return true
+			}
+		}
+		return false
+	})
+	return out
+}
+
+func (w *world) finished(status, reason string) *loopv1.Finished {
+	w.t.Helper()
+	f := event(w, (*loopv1.TurnEvent).GetFinished)
+	if f.GetStatus() != status || f.GetReason() != reason {
+		w.t.Fatalf("finished %v, want %s %s", f, status, reason)
+	}
+	w.is(fmt.Sprintf(`{"s":%q,"r":%q}`, status, reason), `SELECT jsonb_build_object('s', status, 'r', completion_reason) FROM agent_operations WHERE id = 'op'`)
+	w.is("null", `SELECT metadata -> 'runningOperation' FROM topics WHERE id = 'tpc'`)
+	return f
+}
+
+func says(text string, calls ...string) reply {
+	return func(context.Context, *Request) (*provider.Completion, error) {
+		c := &provider.Completion{Content: text, FinishReason: "stop", Usage: js.Obj("cost", 0.25, "totalInputTokens", 10.0, "totalOutputTokens", 5.0, "totalTokens", 15.0)}
+		for i, call := range calls {
+			name, arguments, _ := strings.Cut(call, " ")
+			c.FinishReason = "tool_calls"
+			c.ToolCalls = append(c.ToolCalls, js.Obj("function", js.Obj("arguments", arguments, "name", "files____"+name+"____builtin"), "id", fmt.Sprintf("call_%s_%d", name, i), "type", "function"))
+		}
+		return c, nil
+	}
+}
+
+func gives(content string) tool {
+	return func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: content, Success: true}}})
+	}
+}
+
+// sent is a request as "role: content" lines.
+func (w *world) sent(n int) string {
+	w.t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.requests) <= n {
+		w.t.Fatalf("only %d requests", len(w.requests))
+	}
+	var out []string
+	for _, m := range list(w.requests[n].Payload.Get("messages")) {
+		text, _, _ := strings.Cut(js.ToString(obj(m).Get("content")), "\n\n<!-- SYSTEM CONTEXT")
+		if strings.HasPrefix(text, "<runtime_context") {
+			continue
+		}
+		text, _, _ = strings.Cut(text, "\n\nNative media")
+		line := str(obj(m).Get("role")) + ": " + text
+		if calls := list(obj(m).Get("tool_calls")); len(calls) > 0 {
+			line += fmt.Sprintf(" +%d", len(calls))
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+func (w *world) equal(got, want any) {
+	w.t.Helper()
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		w.t.Fatalf("got  %v\nwant %v", got, want)
+	}
+}
+
+func TestAnswer(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("hello")}
+	w.start(w.request())
+	w.engine()
+	f := w.finished("done", "done")
+	w.equal(f.GetFinalMessageId(), "a1")
+	w.is(`{"c":"hello","m":"m"}`, `SELECT jsonb_build_object('c', content, 'm', model) FROM messages WHERE id = 'a1'`)
+	w.is(`{"llm":1,"cost":0.25,"steps":1}`, `SELECT jsonb_build_object('llm', llm_calls, 'cost', total_cost, 'steps', step_count) FROM agent_operations WHERE id = 'op'`)
+	w.is(`"a1"`, `SELECT metadata #> '{loopBranch,tailMessageId}' FROM topics WHERE id = 'tpc'`)
+	w.equal(w.sent(0), "system: Be brief.\nuser: hi")
+}
+
+func TestToolsRunAndTheModelReadsTheirResults(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {"path":"a"}`, `read {"path":"b"}`), says("done")}
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return gives("content of "+r.GetArgumentsJson())(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +2\ntool: content of {\"path\":\"a\"}\ntool: content of {\"path\":\"b\"}")
+	w.is(`[{"r":"user","p":null},{"r":"assistant","p":null},{"r":"tool","p":"a1"},{"r":"tool","p":"a1"},{"r":"assistant","p":"a1"}]`,
+		`SELECT jsonb_agg(jsonb_build_object('r', role, 'p', parent_id) ORDER BY created_at, id <> 'q') FROM messages`)
+	w.is(`{"llm":2,"tools":2,"steps":3}`, `SELECT jsonb_build_object('llm', llm_calls, 'tools', tool_calls, 'steps', step_count) FROM agent_operations WHERE id = 'op'`)
+}
+
+func TestApproval(t *testing.T) {
+	for _, kind := range []string{"approve", "reject", "reject_continue", "answer", "skip"} {
+		t.Run(kind, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("may I?", `remove {"path":"a"}`), says("done")}
+			w.tools["remove"] = gives("removed")
+			w.start(w.request())
+			w.engine()
+			asked := event(w, (*loopv1.TurnEvent).GetApprovalRequested)
+			w.equal(asked.GetAssistantMessageId(), "a1")
+			card := asked.GetToolMessageIds()[0]
+			w.is(`"waiting_for_human"`, `SELECT status FROM agent_operations WHERE id = 'op'`)
+			w.is(`"pending"`, `SELECT intervention -> 'status' FROM message_plugins WHERE id = $1`, card)
+			w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{
+				Kind: kind, ToolMessageId: card, ResolutionId: "r1", Reason: "because", Answer: &loopv1.ToolAnswer{Content: "blue", StateJson: `{"askUserAnswers":{"c":"blue"}}`},
+			}}})
+			status := "done"
+			if kind == "reject" {
+				status = "interrupted"
+			}
+			w.finished(status, status)
+			want := map[string]string{
+				"approve":         `{"c":"removed","s":"approved"}`,
+				"reject":          `{"c":"User reject this tool calling with reason: because","s":"rejected"}`,
+				"reject_continue": `{"c":"User reject this tool calling with reason: because","s":"rejected"}`,
+				"answer":          `{"c":"blue","s":"approved"}`,
+				"skip":            `{"c":"blue","s":"rejected"}`,
+			}[kind]
+			w.is(want, `SELECT jsonb_build_object('c', m.content, 's', p.intervention -> 'status') FROM messages m JOIN message_plugins p USING (id) WHERE m.id = $1`, card)
+			w.equal(len(w.calls), map[bool]int{true: 1}[kind == "approve"])
+			if kind == "reject" {
+				w.equal(len(w.requests), 1)
+			} else {
+				w.equal(strings.Contains(w.sent(1), "tool: "), true)
+			}
+		})
+	}
+}
+
+func TestSteerJoinsBetweenSteps(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("done")}
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		for _, text := range []string{"one", "two"} {
+			w.signal(text, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: text, Text: text, SentAtMs: 1767323045000, TimeZone: "Asia/Shanghai"}}})
+		}
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: x\nuser: one\n\ntwo")
+	w.is(`{"c":"one\n\ntwo","s":true,"t":{"time":"2026-01-02T11:04:05+08:00","timezone":"Asia/Shanghai"}}`,
+		`SELECT jsonb_build_object('c', content, 's', metadata -> 'steer', 't', metadata -> 'sentAt') FROM messages WHERE role = 'user' AND id <> 'q'`)
+}
+
+func TestSteerAfterTheLastReplyGoesBack(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		w.signal("late", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: "late", Text: "late"}}})
+		return says("done")(ctx, r)
+	}}
+	w.start(w.request())
+	w.engine()
+	f := w.finished("done", "done")
+	w.equal(len(f.GetSteers()), 1)
+	w.equal(f.GetSteers()[0].GetId(), "late")
+}
+
+func TestStopWhileTheModelWrites(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{Reason: "user"}}})
+		<-ctx.Done()
+		return &provider.Completion{Content: "half an ans"}, ctx.Err()
+	}}
+	w.start(w.request())
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	w.is(`{"c":"half an ans","i":true}`, `SELECT jsonb_build_object('c', content, 'i', metadata -> 'interruptedMidStream') FROM messages WHERE id = 'a1'`)
+}
+
+func TestStopWhileAToolRuns(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, _ func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	w.start(w.request())
+	w.engine()
+	cancelled := event(w, (*loopv1.TurnEvent).GetToolCancelled)
+	w.equal(cancelled.GetDispatchIds(), []string{"a1/0"})
+	w.finished("interrupted", "interrupted")
+	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
+}
+
+func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
+	w := newWorld(t)
+	fails := func(context.Context, *Request) (*provider.Completion, error) {
+		return nil, &provider.Failure{Type: "InvalidProviderAPIKey", Message: "no key", Detail: js.Obj("errorType", "InvalidProviderAPIKey", "error", js.Obj("message", "no key"), "provider", "p")}
+	}
+	w.replies = []reply{func(context.Context, *Request) (*provider.Completion, error) {
+		return nil, &provider.Failure{Type: "ProviderBizError", Message: "busy", Status: 529, Detail: js.Obj("errorType", "ProviderBizError", "error", js.Obj("message", "overloaded", "status", 529.0), "provider", "p")}
+	}, fails}
+	w.start(w.request())
+	w.engine()
+	f := w.finished("error", "error")
+	w.equal(len(w.requests), 2)
+	w.is(`"InvalidProviderAPIKey"`, `SELECT error -> 'type' FROM messages WHERE id = 'a1'`)
+	w.equal(strings.Contains(f.GetErrorJson(), "InvalidProviderAPIKey"), true)
+}
+
+func TestAnotherWorkerTakesOver(t *testing.T) {
+	w := newWorld(t)
+	started := make(chan struct{}, 2)
+	w.replies = []reply{says("", `write {}`), func(ctx context.Context, _ *Request) (*provider.Completion, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, says("done")}
+	w.tools["write"] = gives("written")
+	w.start(w.request())
+	_, kill := w.engine()
+	<-started
+	kill()
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.calls), 1)
+	w.equal(w.sent(1), w.sent(2))
+}
+
+func TestDrainLetsTheModelFinish(t *testing.T) {
+	w := newWorld(t)
+	started, finish := make(chan struct{}), make(chan struct{})
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		close(started)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return says("", `write {}`)(ctx, r)
+	}, says("done")}
+	w.tools["write"] = gives("written")
+	w.start(w.request())
+	leave, _ := w.engine()
+	<-started
+	left := make(chan struct{})
+	go func() { leave(); close(left) }()
+	time.Sleep(50 * time.Millisecond)
+	close(finish)
+	<-left
+	w.equal(len(w.requests), 1)
+	w.equal(len(w.calls), 0)
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.requests), 2)
+}
+
+func TestATurnThatKeepsLosingItsWorkerIsGivenUp(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("never")}
+	w.start(w.request())
+	for range ledger.MaxCrashes {
+		claim, _, err := w.ledger("").Next(context.Background(), nil, false)
+		w.ok(err)
+		// The worker dies, and the lease ends.
+		key := durable.Prefix(w.dep, durable.Partition("op")) + "run:"
+		w.ok(w.redis.HSet(context.Background(), key+digestOf("op")+":head", "leaseUntil", 0).Err())
+		w.ok(w.redis.ZAdd(context.Background(), key+"due", redis.Z{Member: claim.Turn}).Err())
+	}
+	w.engine()
+	w.finished("abandoned", "lease_expired")
+	w.equal(len(w.requests), 0)
+	w.is(`{"body":{"message":"Operation abandoned: lease_expired","reason":"lease_expired"},"message":"Operation abandoned: lease_expired","type":"OperationInactivityTimeout"}`,
+		`SELECT error FROM messages WHERE id = 'a1'`)
+}
+
+func TestDeletedConversation(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		w.exec(`DELETE FROM topics`)
+		return says("hello")(ctx, r)
+	}}
+	w.start(w.request())
+	w.engine()
+	f := event(w, (*loopv1.TurnEvent).GetFinished)
+	w.equal(f.GetStatus(), "error")
+}
+
+func TestLostRights(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		w.mu.Lock()
+		w.denied = "not a member"
+		w.mu.Unlock()
+		return says("", `write {}`)(ctx, r)
+	}}
+	w.tools["write"] = gives("written")
+	w.start(w.request())
+	w.engine()
+	w.finished("error", "error")
+	w.equal(len(w.calls), 0)
+}
+
+func TestAsyncToolAnswersThroughASignal(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(_ context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2", RequestJson: `{"state":{"threadId":"thd"}}`}}})
+	}
+	w.start(w.request())
+	w.engine()
+	parked := event(w, (*loopv1.TurnEvent).GetParked)
+	w.equal(parked.GetStatus(), "waiting_for_async_tool")
+	w.is(`{"s":"waiting_for_async_tool","i":"async_tool"}`, `SELECT jsonb_build_object('s', status, 'i', interruption -> 'reason') FROM agent_operations WHERE id = 'op'`)
+	w.is(`{"threadId":"thd"}`, `SELECT state FROM message_plugins`)
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{DispatchId: "a1/0", Content: "child says", Success: true}}})
+	w.finished("done", "done")
+	event(w, (*loopv1.TurnEvent).GetResumed)
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: child says")
+}
+
+func TestFinishEarly(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("never")}
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("e", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_FinishEarly{FinishEarly: &loopv1.FinishEarly{EntryId: "entry"}}})
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	f := w.finished("done", "done")
+	w.equal(f.GetFinishEarlyEntryId(), "entry")
+	w.equal(len(w.requests), 1)
+	w.is(`1`, `SELECT count(*) FROM messages WHERE role = 'assistant'`)
+}
+
+func digestOf(id string) string {
+	return strings.TrimPrefix(durable.TurnKey("x", id), durable.Prefix("x", durable.Partition(id))+"turn:")
+}
+
+// rows is everything the turn left in the database, without the times.
+func (w *world) rows() string {
+	return w.read(`SELECT jsonb_build_object(
+		'messages', (SELECT jsonb_agg(jsonb_build_object('id', m.id, 'role', role, 'content', content, 'parent', parent_id, 'group', message_group_id, 'tools', tools, 'error', m.error,
+			'metadata', m.metadata, 'state', p.state, 'intervention', p.intervention, 'pluginError', p.error) ORDER BY m.id) FROM messages m LEFT JOIN message_plugins p USING (id)),
+		'groups', (SELECT jsonb_agg(jsonb_build_object('id', id, 'content', content, 'type', type)) FROM message_groups),
+		'operation', (SELECT jsonb_build_object('status', status, 'reason', completion_reason, 'llm', llm_calls, 'tools', tool_calls, 'steps', step_count, 'cost', total_cost, 'approvals', human_interventions) FROM agent_operations),
+		'topic', (SELECT jsonb_build_object('status', status, 'usage', usage, 'branch', metadata -> 'loopBranch') FROM topics))`)
+}
+
+// A worker that dies around any change leaves the same rows as one that lives.
+func TestPowerCuts(t *testing.T) {
+	scenario := func(t *testing.T, cut int) (string, int, []string) {
+		w := newWorld(t)
+		w.cut = cut
+		w.replies = []reply{
+			says("reading", `read {"path":"a"}`, `write {"path":"b"}`), says("may I?", `remove {"path":"a"}`), says("done"),
+		}
+		// The host runs an attempt once, whoever asks.
+		ran := map[string]bool{}
+		for name := range map[string]bool{"read": true, "write": true, "remove": true} {
+			w.tools[name] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+				w.mu.Lock()
+				ran[r.GetDispatchId()+r.GetApiName()] = true
+				w.mu.Unlock()
+				return gives("result of "+r.GetApiName())(ctx, r, receive)
+			}
+		}
+		// The model answers by what it reads, not by how often it was asked.
+		script := w.replies
+		w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+			answers := 0
+			for _, m := range list(r.Payload.Get("messages")) {
+				if obj(m).Get("role") == "assistant" {
+					answers++
+				}
+			}
+			return script[answers](ctx, r)
+		}}
+		w.start(w.request())
+		w.engine()
+		var asked *loopv1.ApprovalRequested
+		restarted := cut == 0
+		w.until("question", func() bool {
+			if !restarted && w.changes >= cut {
+				restarted = true
+				w.mu.Unlock()
+				w.engine()
+				w.mu.Lock()
+			}
+			for _, e := range w.events {
+				if asked = e.GetApprovalRequested(); asked != nil {
+					return true
+				}
+			}
+			return false
+		})
+		w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{Kind: "approve", ToolMessageId: asked.GetToolMessageIds()[0], ResolutionId: "r1"}}})
+		w.until("end", func() bool {
+			if !restarted && w.changes >= cut {
+				restarted = true
+				w.mu.Unlock()
+				w.engine()
+				w.mu.Lock()
+			}
+			return slices.ContainsFunc(w.events, func(e *loopv1.TurnEvent) bool { return e.GetFinished() != nil })
+		})
+		w.finished("done", "done")
+		w.equal(len(ran), 3)
+		var events []string
+		for _, e := range w.events {
+			if kind, _, _ := strings.Cut(strings.TrimPrefix(e.GetEventId(), "op/"), ":"); !slices.Contains(events, kind) {
+				events = append(events, kind)
+			}
+		}
+		return w.rows(), w.changes, events
+	}
+	want, changes, events := scenario(t, 0)
+	t.Log(changes, events)
+	for cut := 1; cut <= changes; cut++ {
+		t.Run(fmt.Sprint(cut), func(t *testing.T) {
+			t.Parallel()
+			got, _, seen := scenario(t, cut)
+			if got != want {
+				t.Fatalf("got  %s\nwant %s", got, want)
+			}
+			if !slices.Equal(seen, events) {
+				t.Fatalf("got %v want %v", seen, events)
+			}
+		})
+	}
+}
+
+func TestSeveralDecisionsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`, `remove {"path":"c"}`), says("done")}
+	w.tools["remove"] = gives("removed")
+	w.start(w.request())
+	w.engine()
+	cards := event(w, (*loopv1.TurnEvent).GetApprovalRequested).GetToolMessageIds()
+	w.equal(len(cards), 3)
+	decide := func(id, card, kind string, size uint32) {
+		w.signal(id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{Kind: kind, ToolMessageId: card, ResolutionId: "r" + id[:1], BatchSize: size}}})
+	}
+	decide("a1", cards[0], "approve", 2)
+	time.Sleep(100 * time.Millisecond)
+	w.mu.Lock()
+	w.equal(len(w.calls), 0)
+	w.mu.Unlock()
+	decide("a2", cards[1], "reject_continue", 2)
+	w.until("the open card", func() bool {
+		n := 0
+		for _, e := range w.events {
+			if asked := e.GetApprovalRequested(); asked != nil {
+				n++
+				if n == 2 {
+					w.equal(asked.GetToolMessageIds(), cards[2:])
+				}
+			}
+		}
+		return n == 2
+	})
+	w.equal(len(w.requests), 1)
+	decide("b1", cards[2], "approve", 0)
+	w.finished("done", "done")
+	w.equal(len(w.calls), 2)
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +3\ntool: removed\ntool: User reject this tool calling without reason\ntool: removed")
+}
+
+func TestATurnThatAnswersAnEarlierOne(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`UPDATE messages SET created_at = now() - interval '1 hour', content = 'may I?', tools = '[{"id":"c1","identifier":"files","apiName":"remove","arguments":"{}","type":"builtin"}]' WHERE id = 'a1'`)
+	w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id, parent_id) VALUES ('t1', 'tool', '', 'u', 'tpc', 'a1'), ('a2', 'assistant', '...', 'u', 'tpc', 't1')`)
+	w.exec(`INSERT INTO message_plugins (id, user_id, tool_call_id, identifier, api_name, arguments, type, intervention) VALUES ('t1', 'u', 'c1', 'files', 'remove', '{}', 'builtin', '{"status":"pending"}')`)
+	r := w.request()
+	r.AssistantMessageId = "a2"
+	call := `{"id":"c1","identifier":"files","apiName":"remove","arguments":"{}","type":"builtin"}`
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"updatedAt":1767323045000}]`, `"updatedAt":1767323045000},
+		{"id":"a1","role":"assistant","content":"may I?","parentId":"q","createdAt":1767323045001,"updatedAt":1767323045001,"tools":[`+call+`]},
+		{"id":"t1","role":"tool","content":"","parentId":"a1","createdAt":1767323045002,"updatedAt":1767323045002,"tool_call_id":"c1","plugin":`+call+`,"pluginIntervention":{"status":"pending"}}]`, 1)
+	r.Cause = &loopv1.Cause{ToolMessageId: "t1", OriginTurnId: "op0", Decision: &loopv1.Decision{Kind: "approve", ResolutionId: "r1"}}
+	w.replies = []reply{says("done")}
+	w.tools["remove"] = gives("removed")
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.equal(w.sent(0), "system: Be brief.\nuser: hi\nassistant: may I? +1\ntool: removed")
+	w.is(`{"c":"removed","s":"approved"}`, `SELECT jsonb_build_object('c', m.content, 's', p.intervention -> 'status') FROM messages m JOIN message_plugins p USING (id) WHERE m.id = 't1'`)
+	w.is(`"done"`, `SELECT content FROM messages WHERE id = 'a2'`)
+}
+
+func TestLimits(t *testing.T) {
+	t.Run("steps", func(t *testing.T) {
+		w := newWorld(t)
+		w.replies = []reply{says("", `read {}`), says("so far")}
+		w.tools["read"] = gives("x")
+		r := w.request()
+		r.Limits = &loopv1.TurnLimits{MaxSteps: 2}
+		w.start(r)
+		w.engine()
+		w.finished("done", "done")
+		w.equal(len(w.requests), 2)
+		w.equal(js.IsUndefined(w.requests[1].Payload.Get("tools")), true)
+		w.is(`true`, `SELECT force_finish FROM agent_operations`)
+	})
+	t.Run("cost", func(t *testing.T) {
+		w := newWorld(t)
+		w.replies = []reply{says("", `read {}`)}
+		w.tools["read"] = gives("x")
+		r := w.request()
+		r.Limits = &loopv1.TurnLimits{MaxCost: 0.4}
+		w.start(r)
+		w.engine()
+		w.finished("done", "cost_limit")
+		w.equal(len(w.requests), 2)
+	})
+}
+
+func TestToolsAreRetriedWhenTheySaySo(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if attempt := obj(obj(must(js.Parse(r.GetRuntimeJson()))).Get("step")).Get("attempt"); attempt == 3.0 {
+			return gives("third time")(ctx, r, receive)
+		}
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{ErrorJson: `{"kind":"retry","message":"busy"}`}}})
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.calls), 3)
+	w.equal(strings.Contains(w.sent(1), "tool: third time"), true)
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func TestMembersOfAGroup(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child",
+			RequestJson: `{"anchors":[{"id":"m1","toolCallId":"x1","childTurnId":"op_1"},{"id":"m2","toolCallId":"x2","childTurnId":"op_2"}]}`}}})
+	}
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.is(`2`, `SELECT count(*) FROM messages WHERE id IN ('m1', 'm2') AND parent_id = 'a1' AND role = 'tool'`)
+	for _, id := range []string{"m2", "m1", "a1/0"} {
+		w.signal("r"+id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{DispatchId: id, Content: "result of " + id, Success: true}}})
+	}
+	w.finished("done", "done")
+	w.is(`["result of m1","result of m2"]`, `SELECT jsonb_agg(content ORDER BY id) FROM messages WHERE id IN ('m1', 'm2')`)
+	w.is(`"result of a1/0"`, `SELECT content FROM messages WHERE role = 'tool' AND id NOT IN ('m1', 'm2')`)
+}
+
+func TestLongHistoryIsSummarized(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprint(fails), func(t *testing.T) {
+			w := newWorld(t)
+			var messages []string
+			w.exec(`DELETE FROM messages`)
+			for i := range 24 {
+				role := []string{"user", "assistant"}[i%2]
+				text := fmt.Sprintf("%d %s", i, strings.Repeat("words and words ", 40))
+				w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id, created_at) VALUES ($1, $2, $3, 'u', 'tpc', now() - interval '1 hour' + $4 * interval '1 second')`, fmt.Sprintf("h%02d", i), role, text, i)
+				messages = append(messages, fmt.Sprintf(`{"id":"h%02d","role":%q,"content":%q,"createdAt":%d,"updatedAt":%d}`, i, role, text, 1767323000000+i, 1767323000000+i))
+			}
+			w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id) VALUES ('q', 'user', 'hi', 'u', 'tpc'), ('a1', 'assistant', '...', 'u', 'tpc')`)
+			r := w.request()
+			r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"messages":[`, `"messages":[`+strings.Join(messages, ",")+",", 1)
+			r.Route.CardJson = `{"id":"m","providerId":"p","contextWindowTokens":3000}`
+			r.Compression = &loopv1.Compression{Enabled: true, SummaryRoute: &loopv1.ModelRoute{Provider: "p", Model: "small", CardJson: `{"contextWindowTokens":100000}`}}
+			summaries := 0
+			w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+				if r.Summary {
+					summaries++
+					if fails {
+						return nil, &provider.Failure{Type: "ProviderBizError", Message: "no", Detail: js.Obj("errorType", "ProviderBizError")}
+					}
+					return says("they talked")(ctx, r)
+				}
+				return says("done")(ctx, r)
+			}}
+			w.start(r)
+			w.engine()
+			w.finished("done", "done")
+			if summaries == 0 {
+				t.Fatal("no summary was asked for")
+			}
+			last := w.sent(len(w.requests) - 1)
+			w.equal(strings.Contains(last, "they talked"), !fails)
+			w.equal(strings.Contains(last, "user: 0 words"), fails)
+			if fails {
+				w.is(`{"groups":0,"members":0}`, `SELECT jsonb_build_object('groups', (SELECT count(*) FROM message_groups), 'members', (SELECT count(*) FROM messages WHERE message_group_id IS NOT NULL))`)
+			} else {
+				w.is(`"they talked"`, `SELECT content FROM message_groups`)
+				w.is(`true`, `SELECT count(*) > 10 FROM messages WHERE message_group_id IS NOT NULL`)
+			}
+		})
+	}
+}
