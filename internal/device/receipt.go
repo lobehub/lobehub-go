@@ -62,10 +62,13 @@ func (h *Hub) receive(s *session, m envelope) {
 		return
 	}
 	var result Result
+	var epoch uint64
 	err := h.update(s.Target, m.RequestID, func(r *record) error {
-		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch {
+		// A device that lost its connection answers over the next one.
+		if r.Target != s.Target || r.SessionEpoch > s.SessionEpoch {
 			return errConflict
 		}
+		epoch = r.SessionEpoch
 		if r.Outcome.Status == "unknown" {
 			r.Outcome = Result{Status: "completed", Result: m.Result}
 			r.Direct = !watch
@@ -79,7 +82,7 @@ func (h *Hub) receive(s *session, m envelope) {
 	if err != nil {
 		return
 	}
-	h.resolve(pendingDispatch{s.Target, s.SessionEpoch, m.RequestID}, result)
+	h.resolve(pendingDispatch{s.Target, epoch, m.RequestID}, result)
 }
 
 func (h *Hub) resolve(key pendingDispatch, result Result) {
