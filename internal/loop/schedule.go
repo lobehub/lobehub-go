@@ -14,6 +14,13 @@ import (
 // Match the Host's TOOL_CALL_BURST_LIMIT before any approval or grant.
 const ToolCallBurstLimit = 50
 
+// The legacy runtime stops at the 20th identical round. A lower number would cut
+// off a model that polls a job with fixed arguments.
+const toolCallRepeatLimit = 20
+
+// Rounds in which every call was refused get two corrections before the stop.
+const toolCallFeedbackLimit = 2
+
 var ErrCalls = errors.New("invalid tool group")
 var ErrDependency = errors.New("dependency did not complete")
 
@@ -286,5 +293,8 @@ func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, 
 		state.LastProgress = current
 		state.Stalled = 0
 	}
-	return state.Stalled >= 2
+	if allLimited {
+		return state.Stalled >= toolCallFeedbackLimit
+	}
+	return state.Stalled+1 >= toolCallRepeatLimit
 }
