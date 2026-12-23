@@ -383,7 +383,15 @@ func (s *journal) remove(j *job, reason string) error {
 			return err
 		}
 	}
-	_, err := s.execute(context.Background(), j.Turn, "finish", j.token, j.Epoch, string(j.Phase), reason, snapshot, j.parkSummary)
+	var seal []byte
+	if reason != "" && j.TracePrefix != "" {
+		// Steps of the refused boundary never reached the recording.
+		var err error
+		if seal, err = j.traceSeal("interrupted", len(j.traceRecords) > 0); err != nil {
+			return err
+		}
+	}
+	_, err := s.execute(context.Background(), j.Turn, "finish", j.token, j.Epoch, string(j.Phase), reason, snapshot, j.parkSummary, seal, j.TraceSeq)
 	return err
 }
 

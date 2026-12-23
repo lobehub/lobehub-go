@@ -503,3 +503,23 @@ func TestRetirementLeavesNoIdleMarker(t *testing.T) {
 		})
 	}
 }
+
+// Nobody continues a turn the host refused, so its recording has to end too.
+func TestRejectedTurnEndsItsRecording(t *testing.T) {
+	h, s, send := newPlanHost(t, "tool")
+	h.progressErr = connect.NewError(connect.CodeAborted, errors.New("HISTORY_CHANGED"))
+	send(1)
+	waitPhase(t, s, "rejected")
+	d, op := s.diagnostics, "op1"
+	d.archive = h.archive
+	due, err := s.store.db.ZScore(t.Context(), d.keys(op)[3], op).Result()
+	if err != nil || due > float64(time.Now().UnixMilli()) {
+		t.Fatal("upload waits", due, err)
+	}
+	if err := d.ship(t.Context(), op); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPublication(t, d, op); p.State != "ready" || p.ExpectedSeq != 1 || p.CoveredSeq != 1 {
+		t.Fatal("still recording", p)
+	}
+}
