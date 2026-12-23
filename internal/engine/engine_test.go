@@ -63,6 +63,8 @@ type world struct {
 	cut     int
 	changes int
 	power   func()
+	// revive starts another worker after the cut.
+	revive bool
 
 	denied    string
 	revoked   []string
@@ -279,6 +281,9 @@ func (f *frail) around(ctx context.Context, change func() error) error {
 		f.w.changes++
 		if f.w.changes == f.w.cut {
 			f.w.power()
+			if f.w.revive {
+				go f.w.engine()
+			}
 			return true
 		}
 		return false
@@ -389,10 +394,19 @@ func (w *world) start(r *loopv1.StartRequest) {
 
 func (w *world) signal(id string, s *loopv1.SignalRequest) {
 	w.t.Helper()
-	s.TurnId, s.SignalId, s.SentAtMs = "op", id, time.Now().UnixMilli()
+	s.SignalId = id
+	if status := w.try(s); status != ledger.Accepted {
+		w.t.Fatalf("signal %s: %v", id, status)
+	}
+}
+
+// try sends a signal that the turn may not want any more.
+func (w *world) try(s *loopv1.SignalRequest) ledger.Status {
+	w.t.Helper()
+	s.TurnId, s.SentAtMs = "op", time.Now().UnixMilli()
 	body, err := proto.Marshal(s)
 	w.ok(err)
-	kind := ledger.Signal{Turn: "op", ID: id, Body: body, Subject: id}
+	kind := ledger.Signal{Turn: "op", ID: s.GetSignalId(), Body: body, Subject: s.GetSignalId()}
 	switch k := s.GetKind().(type) {
 	case *loopv1.SignalRequest_Stop:
 		kind.Kind = ledger.Stop
@@ -414,9 +428,7 @@ func (w *world) signal(id string, s *loopv1.SignalRequest) {
 	}
 	receipt, err := w.ledger("").Signal(context.Background(), kind)
 	w.ok(err)
-	if receipt.Status != ledger.Accepted {
-		w.t.Fatalf("signal %s: %+v", id, receipt)
-	}
+	return receipt.Status
 }
 
 func (w *world) until(what string, done func() bool) {
@@ -588,6 +600,28 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: x\nuser: one\n\ntwo")
 	w.is(`{"c":"one\n\ntwo","s":true,"t":{"time":"2026-01-02T11:04:05+08:00","timezone":"Asia/Shanghai"}}`,
 		`SELECT jsonb_build_object('c', content, 's', metadata -> 'steer', 't', metadata -> 'sentAt') FROM messages WHERE role = 'user' AND id <> 'q'`)
+}
+
+// A message that joins the turn gets the limits on repeated calls anew.
+func TestSteerRenewsTheLimitsOnRepeatedCalls(t *testing.T) {
+	const before, after = 12, 12 // together more than the limit, alone less
+	w := newWorld(t)
+	for range before + after {
+		w.replies = append(w.replies, says("", `read {}`))
+	}
+	w.replies = append(w.replies, says("done"))
+	ran := 0
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if ran++; ran == before {
+			w.signal("more", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: "more", Text: "keep going"}}})
+		}
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(ran, before+after)
+	w.equal(len(w.requests), before+after+1)
 }
 
 func TestSteerAfterTheLastReplyGoesBack(t *testing.T) {

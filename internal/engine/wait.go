@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -47,7 +48,7 @@ func (t *turn) event(name string, event *loopv1.TurnEvent) []byte {
 
 // wait gives the turn up until something arrives for it.
 func (t *turn) wait(ctx context.Context, status string) error {
-	t.Round.Resumed = status == forTools
+	t.Round.Resumed = status == forTools && t.awaitsNews()
 	if t.Waiting != nil && t.Waiting.Status != status {
 		t.resumed()
 	}
@@ -76,6 +77,16 @@ func (t *turn) wait(ctx context.Context, status string) error {
 		return err
 	}
 	return t.park(ctx)
+}
+
+// awaitsNews reports a call that ended and left its result to come later.
+func (t *turn) awaitsNews() bool {
+	for _, s := range t.Round.Steps {
+		if slices.ContainsFunc(s.Runs, func(r *run) bool { return r.Status == waits && !r.Held }) {
+			return true
+		}
+	}
+	return false
 }
 
 // nextCheck is when a waiting call has to be looked after, or zero.

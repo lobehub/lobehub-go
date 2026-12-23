@@ -53,6 +53,9 @@ type run struct {
 	Continuation []byte `json:"continuation,omitempty"`
 	Answer       string `json:"answer,omitempty"`
 	NextCheck    int64  `json:"nextCheck,omitempty"`
+	// Held is set while the host keeps the call open for an answer. The call
+	// then ends like one that never waited.
+	Held bool `json:"held,omitempty"`
 	// News is set when a call on its way was told to look again.
 	News bool `json:"news,omitempty"`
 	// Anchors are further rows of the call, such as members of a group.
@@ -656,7 +659,7 @@ func (t *turn) postpone(s *step, at int, d *loopv1.Deferred) error {
 	if r.News && r.Reason == "remote" {
 		r.NextCheck = t.millis()
 	}
-	r.News = false
+	r.News, r.Held = false, body.Get("held") == true
 	for _, anchor := range list(body.Get("anchors")) {
 		t.anchor(r, obj(anchor))
 	}

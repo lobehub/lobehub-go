@@ -26,8 +26,8 @@ type round struct {
 	Actions int `json:"actions,omitempty"`
 	// Next is the parent of the next reply.
 	Next string `json:"next,omitempty"`
-	// Resumed is set once the round waited for something outside. No message
-	// joins the turn then.
+	// Resumed is set when the model goes on with nothing but an answer from
+	// outside. No message joins the turn then.
 	Resumed bool `json:"resumed,omitempty"`
 	// Halt is set when a tool ended the turn.
 	Halt bool `json:"halt,omitempty"`
