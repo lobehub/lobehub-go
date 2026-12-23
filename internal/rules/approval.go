@@ -2,6 +2,7 @@ package rules
 
 import (
 	_ "embed"
+	"errors"
 	"strings"
 	"sync"
 
@@ -64,7 +65,8 @@ var DefaultBlacklist = sync.OnceValue(func() []any {
 })
 
 // CheckApproval decides whether a call may run now. A bad regular expression in
-// a rule, or arguments no rule can read, is an error.
+// a rule, or arguments no rule can read, is an error. A good one that this
+// engine cannot run leaves the decision to the user.
 func CheckApproval(call, manifests *js.Object, policy *Policy) (Approval, error) {
 	manifest := js.AsObject(manifests.Get(js.String(call.Get("identifier"))))
 	api := find(array(manifest.Get("api")), "name", call.Get("apiName"))
@@ -83,6 +85,9 @@ func CheckApproval(call, manifests *js.Object, policy *Policy) (Approval, error)
 	}
 
 	needed, unknown, err := needsApproval(call, parsed, config, manifest != nil, mode, policy)
+	if errors.Is(err, errRegexpUnsupported) {
+		needed, err = true, nil
+	}
 	switch {
 	case err != nil:
 		return Approval{}, err

@@ -129,3 +129,15 @@ func TestDecisions(t *testing.T) {
 		},
 	})
 }
+
+func TestAPatternThisEngineCannotRunAsksTheUser(t *testing.T) {
+	manifests := js.Obj("shell", js.Obj("api", []any{js.Obj("name", "run", "humanIntervention",
+		[]any{js.Obj("match", js.Obj("command", js.Obj("type", "regex", "pattern", `(a)\1`)), "policy", "never")})}))
+	call := js.Obj("identifier", "shell", "apiName", "run", "arguments", `{"command":"aa"}`)
+	for mode, want := range map[string]Verdict{"manual": Ask, "headless": Reject} {
+		got, err := CheckApproval(call, manifests, &Policy{Intervention: js.Obj("approvalMode", mode)})
+		if err != nil || got.Verdict != want {
+			t.Errorf("%s: %v, %v", mode, got, err)
+		}
+	}
+}

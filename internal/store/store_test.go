@@ -211,7 +211,7 @@ func TestWaitingTurnKeepsItsTopicAndResumes(t *testing.T) {
 	}
 	same(t, s.read(t, `SELECT jsonb_build_object('i', intervention, 'a', arguments) FROM message_plugins`), `{"i":{"status":"approved","batchId":"x"},"a":"{\"a\":2}"}`)
 	same(t, s.read(t, `SELECT tools FROM messages WHERE id = 'a1'`), `[{"id":"c0","arguments":"{}"},{"id":"c1","arguments":"{\"a\":2}"}]`)
-	same(t, s.read(t, `SELECT jsonb_build_object('s', i.status, 'v', i.version, 'n', count(r.*), 'linked', bool_and(r.id = i.resolution_id)) FROM agent_interventions i JOIN agent_intervention_resolutions r ON r.operation_id = i.operation_id GROUP BY 1, i.status, i.version LIMIT 1`), `{"s":"resolved","v":2,"n":1,"linked":true}`)
+	same(t, s.read(t, `SELECT jsonb_build_object('s', status, 'v', version, 'linked', resolution_id = (SELECT id FROM agent_intervention_resolutions)) FROM agent_interventions`), `{"s":"resolved","v":2,"linked":true}`)
 }
 
 func TestSummariesMoveTheirMessages(t *testing.T) {

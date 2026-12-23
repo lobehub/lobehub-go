@@ -92,9 +92,10 @@ when the store is unavailable. A lost Commit response retries the immutable
 request. An uncertain model dispatch ends in interruption without another
 provider call.
 
-For tests, set `LOOP_TEST_REDIS_URL` to a disposable loopback database.
+For tests, set `LOOP_TEST_REDIS_URL` and `LOOP_TEST_DATABASE_URL` to disposable
+loopback databases. Tests that need a missing one are skipped.
 The test harness can also launch a temporary local `redis-server`.
-`scripts/check.sh` runs the integration suite against an isolated Redis 7
+`scripts/check.sh` runs the integration suite against an isolated PostgreSQL 17 and Redis 7
 container when neither the endpoint nor a local server executable is present.
 Use `LOOP_TEST_TRACE_OSS` to point at a compatible host checkout with its
 dependencies installed. The trace fixture then opens Go-generated archives
