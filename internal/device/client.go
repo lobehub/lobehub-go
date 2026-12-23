@@ -16,9 +16,24 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+// Reasons of a Refusal that say for certain what became of a call.
 const (
-	rpcPath          = "/internal/v1/device"
-	maxWire          = 1 << 20
+	// NeverSent answers a probe for a call that no device was ever given.
+	NeverSent = "unknown_dispatch"
+	// StaleSession and StaleRoute refuse a call before it reaches the device.
+	StaleSession = "stale_session"
+	StaleRoute   = "stale_route"
+	// Invalid refuses a call that no device can take.
+	Invalid = "invalid_request"
+)
+
+const (
+	rpcPath = "/internal/v1/device"
+	// maxWire is the largest message of a device. The previous gateway had the
+	// same limit.
+	maxWire = 32 << 20
+	// maxRPC is for Workers. Escaping makes the same text longer.
+	maxRPC           = 8 * maxWire
 	callTimeout      = 30 * time.Second
 	handshakeTimeout = 8 * time.Second
 )
@@ -96,6 +111,13 @@ func (c Client) Cancel(ctx context.Context, r Request) (Result, error) {
 	return c.action(ctx, "cancel", r.binding())
 }
 
+// Refusal is what a gateway answered instead of doing something.
+type Refusal struct{ Kind, Reason string }
+
+func (r *Refusal) Error() string {
+	return "device gateway rejected " + r.Kind + ": " + r.Reason
+}
+
 // Control requests carry the frozen identity only, never another copy of
 // executable input, provider settings or a delegated prompt.
 func (r Request) binding() Request {
@@ -131,7 +153,7 @@ func (c Client) call(ctx context.Context, kind string, r Request) (response, err
 		return out, fmt.Errorf("connect device gateway: %w", err)
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(maxRPC)
 	if err := wsjson.Write(start, ws, packet{kind, r}); err != nil {
 		return out, err
 	}
@@ -141,7 +163,7 @@ func (c Client) call(ctx context.Context, kind string, r Request) (response, err
 		return out, err
 	}
 	if out.Error != "" {
-		return out, fmt.Errorf("device gateway rejected %s: %s", kind, out.Error)
+		return out, &Refusal{kind, out.Error}
 	}
 	if kind == "lookup" && out.Info.Target != r.Target || kind != "lookup" && kind != "lookup_many" && out.Result.Status == "" {
 		return out, errors.New("device gateway reply mismatch")
@@ -158,5 +180,16 @@ func (t Target) valid() bool {
 	return validID(t.DeviceID) && validID(t.UserID) && (t.WorkspaceID == "" || validID(t.WorkspaceID))
 }
 func (r Request) valid() bool {
-	return r.Target.valid() && r.SessionEpoch > 0 && validID(r.ActionID) && validID(r.DispatchID) && validID(r.OperationID) && validID(r.ToolCallID)
+	return r.Target.valid() && r.SessionEpoch > 0 && r.named()
+}
+func (r Request) named() bool {
+	return validID(r.ActionID) && validID(r.DispatchID) && validID(r.OperationID) && validID(r.ToolCallID)
+}
+
+// answers reports whether a journal entry is the one a probe or cancel names.
+// Without a session it asks for the call wherever it went: a Worker that takes
+// a turn over does not know which session its predecessor used.
+func (r Request) answers(rec record) bool {
+	return rec.ActionID == r.ActionID && (r.SessionEpoch == 0 ||
+		rec.SessionEpoch == r.SessionEpoch && max(1, rec.RouteVersion) == max(1, r.RouteVersion))
 }

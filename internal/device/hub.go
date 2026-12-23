@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/lobehub/lobehub-go/internal/ledger"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -41,6 +42,7 @@ type Stats struct{ Devices, Terminals, Dispatches, Receipts uint64 }
 type Hub struct {
 	cfg                  Config
 	db                   *redis.Client
+	turns                *ledger.Ledger
 	http                 *http.Client
 	ctx                  context.Context
 	cancel               context.CancelFunc
@@ -148,6 +150,7 @@ func New(cfg Config) (*Hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
 		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
+	h.turns = ledger.New(db, ledger.Config{Deployment: cfg.DeploymentID})
 	h.late = make(chan struct{}, 1)
 	h.wg.Go(h.deliverLate)
 	h.wg.Go(h.reap)

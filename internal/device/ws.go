@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -57,14 +58,14 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { h.mu.Lock(); h.remove(s); h.mu.Unlock() }()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(-1) // readMessage has its own.
 	if send(s.ctx, ws, map[string]any{"type": "auth_success", "sessionId": s.id, "sessionEpoch": s.SessionEpoch}) != nil {
 		return
 	}
 	for {
 		var m envelope
 		wait, stop := context.WithTimeout(h.ctx, lease)
-		err := wsjson.Read(wait, ws, &m)
+		err := readMessage(wait, ws, &m)
 		stop()
 		if err != nil || s.ctx.Err() != nil {
 			return
@@ -95,8 +96,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) serveWorker(w http.ResponseWriter, r *http.Request) {
 	if lost := workerRPC(h.ctx, w, r, h.cfg.ServiceToken, h.handle); lost != nil {
 		rec, err := h.find(lost.Target, lost.DispatchID, lost.OperationID, lost.ToolCallID)
-		if err == nil && rec.ActionID == lost.ActionID && rec.SessionEpoch == lost.SessionEpoch &&
-			max(1, rec.RouteVersion) == max(1, lost.RouteVersion) {
+		if err == nil && lost.answers(rec) {
 			_ = h.detach(rec)
 		}
 	}
@@ -108,11 +108,11 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 	mux.HandleFunc("GET "+rpcPath, func(w http.ResponseWriter, r *http.Request) {
 		workerRPC(ctx, w, r, token, func(ctx context.Context, p packet) response {
 			req := p.Request
-			if !req.Target.valid() || p.Type != "lookup" && !req.valid() {
+			if !req.Target.valid() || p.Type != "lookup" && !(req.valid() || p.Type != "dispatch" && req.SessionEpoch == 0 && req.named()) {
 				return response{Error: "invalid_target"}
 			}
-			if req.Authority != "" && req.Authority != "edge" || p.Type != "lookup" && p.Type != "probe" && max(1, req.RouteVersion) != pool.Version() {
-				return response{Error: "stale_route"}
+			if req.Authority != "" && req.Authority != "edge" || p.Type != "lookup" && p.Type != "probe" && req.SessionEpoch != 0 && max(1, req.RouteVersion) != pool.Version() {
+				return response{Error: StaleRoute}
 			}
 			switch p.Type {
 			case "lookup", "dispatch":
@@ -158,7 +158,7 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 		return nil
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(maxRPC)
 	wait, stop := context.WithTimeout(parent, handshakeTimeout)
 	var p packet
 	err = wsjson.Read(wait, ws, &p)
@@ -194,11 +194,12 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		info.Authority = "go"
 		return response{Info: info}
 	}
-	if !r.valid() {
+	open := r.SessionEpoch == 0 && p.Type != "dispatch"
+	if !r.valid() && !(open && r.named()) {
 		return response{Error: "invalid_dispatch"}
 	}
-	if r.Authority != "" && r.Authority != "go" || p.Type != "probe" && max(1, r.RouteVersion) != h.cfg.RouteVersion {
-		return response{Error: "stale_route"}
+	if r.Authority != "" && r.Authority != "go" || p.Type != "probe" && !open && max(1, r.RouteVersion) != h.cfg.RouteVersion {
+		return response{Error: StaleRoute}
 	}
 	switch p.Type {
 	case "dispatch":
@@ -207,9 +208,11 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		rec, err := h.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
 		// A read-only probe can inspect the original journal after cutover.
 		// Changing the route on the request never retargets an earlier action.
-		if err != nil || rec.ActionID != r.ActionID || rec.SessionEpoch != r.SessionEpoch ||
-			max(1, rec.RouteVersion) != max(1, r.RouteVersion) {
-			return response{Error: "unknown_dispatch"}
+		if err != nil && !errors.Is(err, errMissing) {
+			return response{Error: "journal_unavailable"}
+		}
+		if err != nil || !r.answers(rec) {
+			return response{Error: NeverSent}
 		}
 		if p.Type == "cancel" {
 			if h.detach(rec) != nil {
@@ -241,19 +244,19 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 
 func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	remaining := time.Until(time.UnixMilli(r.DeadlineMS))
-	if remaining <= 0 || remaining > 24*time.Hour || !validID(r.ToolName) || !json.Valid(r.Arguments) || len(r.Arguments) > 256<<10 {
-		return response{Error: "invalid_request"}
+	if remaining <= 0 || remaining > 24*time.Hour || !validID(r.ToolName) || !json.Valid(r.Arguments) {
+		return response{Error: Invalid}
 	}
 	if s == nil {
 		return response{Result: Result{Status: "offline"}}
 	}
 	if !h.current(s, false) || s.SessionEpoch != r.SessionEpoch || r.CapabilitiesHash != "" && r.CapabilitiesHash != s.CapabilitiesHash {
-		return response{Error: "stale_session"}
+		return response{Error: StaleSession}
 	}
 	h.mu.Lock()
 	if h.online[s.Target] != s || s.ctx.Err() != nil {
 		h.mu.Unlock()
-		return response{Error: "stale_session"}
+		return response{Error: StaleSession}
 	}
 	if len(h.pending) >= maxPending {
 		h.mu.Unlock()

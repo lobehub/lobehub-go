@@ -40,6 +40,7 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
+| `LOOP_DEVICE_GATEWAY_INTERNAL_URL` | Worker | Private base of the gateway that serves devices. Without it the host makes the calls of devices |
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
 

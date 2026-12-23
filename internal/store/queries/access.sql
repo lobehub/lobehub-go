@@ -71,3 +71,44 @@ WHERE device_id = @device_id
     OR workspace_id = sqlc.narg(workspace_id) AND (visibility <> 'private' OR user_id = @user_id))
 ORDER BY workspace_id IS NOT NULL, user_id <> @user_id
 LIMIT 1;
+
+-- name: ReadConnectors :many
+-- The connectors that a run could take a tool from, the best first, and what
+-- its user set for the tool. Follows `connectorRunScope` and
+-- `connectorRunRank`.
+SELECT coalesce(c.agent_id = @agent_id::text OR c.metadata ->> 'mountedByAgentId' = @agent_id::text, false)::boolean AS bound,
+  (c.agent_id IS NULL AND (c.visibility = 'private' OR sqlc.narg(workspace_id)::text IS NOT NULL AND c.workspace_id IS NULL))::boolean AS own,
+  (coalesce(c.mcp_server_url, '') <> '' OR coalesce(c.mcp_connection_type, '') IN ('stdio', 'cloud'))::boolean AS callable,
+  coalesce(p.permission, '')::text AS permission
+FROM user_connectors c
+LEFT JOIN user_connector_tools p ON p.user_connector_id = c.id AND p.tool_name = @api_name
+  AND p.workspace_id IS NOT DISTINCT FROM c.workspace_id AND (c.workspace_id IS NOT NULL OR p.user_id = @user_id::text)
+  AND coalesce(p.metadata ->> 'unavailable', '') <> 'true'
+WHERE c.identifier = @identifier
+  AND coalesce(c.metadata ->> 'agentEval', '') = ''
+  AND (c.agent_id = @agent_id::text OR c.agent_id IS NULL AND coalesce(c.metadata ->> 'mountedByAgentId', '') IN (@agent_id::text, ''))
+  AND CASE WHEN sqlc.narg(workspace_id)::text IS NULL
+    THEN c.user_id = @user_id::text AND c.workspace_id IS NULL
+    ELSE c.workspace_id = sqlc.narg(workspace_id) AND c.visibility = 'public'
+      -- A private agent also has the private connectors of its owner, as long
+      -- as nobody else reads the conversation.
+      OR c.user_id = @user_id::text AND (c.workspace_id = sqlc.narg(workspace_id) AND c.visibility = 'private' OR c.workspace_id IS NULL)
+        AND EXISTS (SELECT 1 FROM agents a
+          WHERE a.id = @agent_id::text AND a.workspace_id = sqlc.narg(workspace_id) AND a.user_id = @user_id::text AND a.visibility = 'private')
+        AND EXISTS (SELECT 1 FROM topics t
+          WHERE t.id = @topic_id AND t.agent_id = @agent_id::text AND t.user_id = @user_id::text AND t.workspace_id = sqlc.narg(workspace_id)
+            AND t.group_id IS NULL AND t.sender_id IS NULL AND (t.trigger IS NULL OR t.trigger NOT IN ('channel', 'agent_share', 'bot')))
+        AND NOT EXISTS (SELECT 1 FROM topic_shares s WHERE s.topic_id = @topic_id AND s.visibility <> 'private')
+    END
+ORDER BY c.agent_id IS NOT NULL DESC, bound DESC,
+  CASE WHEN sqlc.narg(workspace_id)::text IS NULL THEN 0 WHEN c.workspace_id IS NULL THEN 1 WHEN c.visibility = 'private' THEN 2 ELSE 0 END DESC,
+  c.id;
+
+-- name: ReadToolPolicy :one
+-- What the user may have changed about the tools of a run since it started.
+SELECT a.plugins, a.visibility, a.agency_config, coalesce(a.chat_config ->> 'toolMode', '')::text AS tool_mode,
+  coalesce(t.metadata ->> 'boundDeviceId', '')::text AS pinned,
+  (SELECT s.preference -> 'agentDeviceOverrides' -> a.id FROM workspace_user_settings s
+    WHERE s.workspace_id = sqlc.narg(workspace_id)::text AND s.user_id = @user_id)::jsonb AS override
+FROM agents a JOIN topics t ON t.id = @topic_id
+WHERE a.id = @agent_id;

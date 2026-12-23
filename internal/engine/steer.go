@@ -32,7 +32,7 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if t.Stop != nil {
-		return false, errStopped
+		return false, ErrStopped
 	}
 	received, err := t.steers(ctx)
 	if err != nil {

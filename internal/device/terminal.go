@@ -13,6 +13,9 @@ import (
 	"github.com/coder/websocket"
 )
 
+// maxScreen bounds a frame of a terminal, and the output that is kept.
+const maxScreen = 1 << 20
+
 // The existing CLI speaks a binary exec protocol and authenticates the
 // executor independently. Binary inputs are never stored or retried. Only
 // authorized, read-only attachments can replay the bounded output suffix.
@@ -112,7 +115,7 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(maxScreen)
 	h.mu.Lock()
 	t.sockets[index] = ws
 	if t.sockets[1-index] != nil {
@@ -141,7 +144,7 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 			t.outputSeq++
 			t.history = append(t.history, data)
 			t.bytes += len(data)
-			for len(t.history) > 256 || t.bytes > maxWire {
+			for len(t.history) > 256 || t.bytes > maxScreen {
 				t.bytes -= len(t.history[0])
 				t.history[0] = nil
 				t.history = t.history[1:]

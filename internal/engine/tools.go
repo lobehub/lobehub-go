@@ -24,6 +24,9 @@ const (
 	mostToolTime    = 800 * time.Second
 	// replyTime is how long a call may take to report after its deadline.
 	replyTime = 15 * time.Second
+	// ReconnectTime is how much longer a call may take to report when it waits
+	// for its device to come back.
+	ReconnectTime = 45 * time.Second
 	// drainTime is how long a leaving worker waits for the calls it made.
 	drainTime = 10 * time.Minute
 	// outageTime is how long a host may be out of reach.
@@ -50,6 +53,8 @@ type run struct {
 	Continuation []byte `json:"continuation,omitempty"`
 	Answer       string `json:"answer,omitempty"`
 	NextCheck    int64  `json:"nextCheck,omitempty"`
+	// News is set when a call on its way was told to look again.
+	News bool `json:"news,omitempty"`
 	// Anchors are further rows of the call, such as members of a group.
 	Anchors map[string]bool `json:"anchors,omitempty"`
 
@@ -85,6 +90,8 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 	}
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
+	devices, stopDevices := context.WithCancelCause(work)
+	defer stopDevices(nil)
 	var (
 		lanes    = t.lanes(s)
 		outcomes = make(chan outcome, len(s.Runs)*(rules.MaxToolRetries+2))
@@ -99,17 +106,18 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 		if err = t.startCalls(ctx, s, lanes, busy, func(i int, request *loopv1.ExecuteToolRequest) {
 			busy[i] = true
 			attempt := s.Runs[i].Attempt
-			on := Tools(t.Host)
+			on, within, late := Tools(t.Host), work, replyTime
 			if t.executor(obj(s.Calls[i])) == "device" {
-				on = t.Device
+				on, within, late = t.Device, devices, replyTime+ReconnectTime
 			}
 			go func() {
-				o := t.send(work, on, request)
+				o := t.send(within, on, request, late)
 				o.at, o.attempt = i, attempt
 				outcomes <- o
 			}()
 		}); err != nil && !errors.Is(err, errChanged) {
-			if errors.Is(err, errStopped) {
+			if errors.Is(err, ErrStopped) {
+				stopDevices(ErrStopped)
 				t.cancelCalls(ctx, s, busy, outcomes, &seen)
 			}
 			return false, err
@@ -161,8 +169,9 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 				return false, err
 			}
 			if t.Stop != nil {
+				stopDevices(ErrStopped)
 				t.cancelCalls(ctx, s, busy, outcomes, &seen)
-				return false, errStopped
+				return false, ErrStopped
 			}
 			open := t.awaited(s, busy)
 			if err = t.useResults(s); err != nil {
@@ -348,11 +357,14 @@ func (t *turn) toolTime(call object) time.Duration {
 func (t *turn) toolRequest(s *step, i int) *loopv1.ExecuteToolRequest {
 	call, r := obj(s.Calls[i]), s.Runs[i]
 	identifier := js.String(call.Get("identifier"))
-	manifest := ""
-	if tool := t.plan.known[identifier]; tool == nil || tool.GetManifestJson() != "" {
+	manifest, onDevice := "", t.executor(call) == "device"
+	if tool := t.plan.known[identifier]; onDevice || tool == nil || tool.GetManifestJson() != "" {
 		manifest = string(js.Stringify(t.manifest(call)))
 	}
 	runtime := js.Obj("run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined), "step", t.toolFacts(s, i))
+	if onDevice {
+		runtime.Set("device", t.deviceFacts(call))
+	}
 	return &loopv1.ExecuteToolRequest{
 		DispatchId: r.Action, TurnId: t.id, Scope: t.plan.start.GetScope(), StepIndex: uint32(max(0, t.Step-1)),
 		AssistantMessageId: t.Round.Answer, ToolMessageId: r.Row, ToolCallId: js.String(call.Get("id")),
@@ -410,10 +422,23 @@ func (t *turn) toolFacts(s *step, i int) object {
 	return facts
 }
 
+// deviceFacts are what the host knows of a run and a call on a device needs.
+// The host sealed its own copy.
+func (t *turn) deviceFacts(call object) object {
+	ids := []any{}
+	for id := range rules.EffectiveManifests(t.runState()).All() {
+		ids = append(ids, id)
+	}
+	return obj(t.plan.materials.Get("deviceRun")).Clone().Assign(js.Obj(
+		"id", t.plan.device.GetId(), "workingDirectory", t.plan.device.GetWorkingDirectory(), "knownToolIds", ids, "enabledToolIds", t.plan.tools.Get("enabledToolIds"),
+		"resultMaxLength", float64(t.plan.start.GetLimits().GetResultMaxLength()), "timeoutMs", float64(t.toolTime(call).Milliseconds()),
+	))
+}
+
 // send makes one call and waits for its result. A call that did not start is
 // made again, and one whose connection broke is asked for again: the host runs
-// an attempt once.
-func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRequest) (o outcome) {
+// an attempt once. Late is how long after its deadline it may still report.
+func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRequest, late time.Duration) (o outcome) {
 	allowed := time.Duration(request.GetDeadlineMs()-t.millis()) * time.Millisecond
 	request = proto.CloneOf(request)
 	started := false
@@ -435,7 +460,7 @@ func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRe
 	patience := time.Now().Add(outageTime)
 	for wait := 200 * time.Millisecond; ; wait = min(2*wait, 5*time.Second) {
 		left := time.Duration(request.GetDeadlineMs()-t.millis()) * time.Millisecond
-		attempt, cancel := context.WithTimeout(ctx, left+replyTime)
+		attempt, cancel := context.WithTimeout(ctx, left+late)
 		err := on.ExecuteTool(attempt, request, receive)
 		cancel()
 		if o.result != nil || o.deferred != nil {
@@ -626,6 +651,10 @@ func (t *turn) postpone(s *step, at int, d *loopv1.Deferred) error {
 	}
 	again := r.Status == waits
 	r.Status, r.Reason, r.Continuation, r.Answer, r.NextCheck = waits, d.GetReason(), d.GetContinuation(), "", d.GetNextCheckMs()
+	if r.News && r.Reason == "remote" {
+		r.NextCheck = t.millis()
+	}
+	r.News = false
 	for _, anchor := range list(body.Get("anchors")) {
 		t.anchor(r, obj(anchor))
 	}
@@ -723,6 +752,8 @@ func (t *turn) useResults(s *step) error {
 		if input := signal.GetToolInput(); input != nil {
 			if r.Status == waits {
 				r.Answer = input.GetAnswerJson()
+			} else {
+				r.News = true
 			}
 			continue
 		}

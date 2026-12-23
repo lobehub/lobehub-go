@@ -30,7 +30,7 @@ func (t *turn) askHost(ctx context.Context, api string, arguments object, limit 
 			"run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined),
 			"step", js.Obj("mode", "single", "model", t.model().ID, "provider", t.model().Provider),
 		))),
-	})
+	}, replyTime)
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()

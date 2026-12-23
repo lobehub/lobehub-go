@@ -16,5 +16,13 @@ GRANT SELECT (_id, key_vaults), UPDATE (key_vaults, updated_at) ON ai_providers 
 GRANT SELECT ON
   agent_shares, agents, chat_groups, chat_groups_agents, devices, files,
   rbac_permissions, rbac_role_permissions, rbac_roles, rbac_user_roles,
-  resource_permissions, workspace_members, workspaces
+  resource_permissions, topic_shares, workspace_members, workspace_user_settings,
+  workspaces
 TO lobehub_loop;
+
+-- Which tools the user turned off. The credentials of connectors stay out of
+-- reach.
+GRANT SELECT (id, user_id, workspace_id, agent_id, identifier, mcp_server_url, mcp_connection_type, metadata, visibility)
+  ON user_connectors TO lobehub_loop;
+GRANT SELECT (user_connector_id, user_id, workspace_id, tool_name, permission, metadata)
+  ON user_connector_tools TO lobehub_loop;

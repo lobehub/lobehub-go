@@ -398,6 +398,8 @@ func (w *world) signal(id string, s *loopv1.SignalRequest) {
 		}
 	case *loopv1.SignalRequest_ToolResult:
 		kind.Kind, kind.Subject = ledger.Result, k.ToolResult.GetDispatchId()
+	case *loopv1.SignalRequest_ToolInput:
+		kind.Kind, kind.Subject = ledger.Input, k.ToolInput.GetDispatchId()
 	default:
 		w.t.Fatalf("unexpected signal %T", k)
 	}
@@ -619,6 +621,92 @@ func TestStopWhileAToolRuns(t *testing.T) {
 	w.equal(cancelled.GetDispatchIds(), []string{"a1/0"})
 	w.finished("interrupted", "interrupted")
 	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
+}
+
+func TestADeviceCall(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	tool := r.Toolset.Tools[0]
+	tool.Executor = "device"
+	w.ok(w.ledger("").SaveCatalog(context.Background(), "hash", []byte(`{"files":`+tool.ManifestJson+`}`)))
+	r.Toolset.CatalogHash, tool.ManifestJson = "hash", ""
+	r.Toolset.Device = &loopv1.Device{Id: "laptop", OwnerId: "u", WorkingDirectory: "/work"}
+	r.Limits = &loopv1.TurnLimits{ResultMaxLength: 500}
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true},`, 1)
+	stopped := make(chan error, 1)
+	var late atomic.Int64
+	w.replies = []reply{says("", `write {"timeout":5000}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		until, _ := ctx.Deadline()
+		late.Store(int64(until.Sub(time.UnixMilli(r.GetDeadlineMs()))))
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+		<-ctx.Done()
+		stopped <- context.Cause(ctx)
+		return gives("written before it could be stopped")(ctx, r, receive)
+	}
+	w.start(r)
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	w.equal(errors.Is(<-stopped, ErrStopped), true)
+	w.is(`"written before it could be stopped"`, `SELECT content FROM messages WHERE role = 'tool'`)
+	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
+	w.ok(err)
+	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
+		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
+	w.equal(time.Duration(late.Load()).Round(time.Second), 60*time.Second)
+	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
+}
+
+func TestADeviceCallMovesToAnotherWorker(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	r.Toolset.Tools[0].Executor = "device"
+	cause := make(chan error, 1)
+	started := make(chan struct{})
+	var calls atomic.Int64
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if calls.Add(1) > 1 {
+			return gives("written")(ctx, r, receive)
+		}
+		close(started)
+		<-ctx.Done()
+		cause <- context.Cause(ctx)
+		return ctx.Err()
+	}
+	w.start(r)
+	_, kill := w.engine()
+	<-started
+	kill()
+	w.equal(errors.Is(<-cause, ErrStopped), false)
+	key := durable.Prefix(w.dep, durable.Partition("op")) + "run:"
+	w.ok(w.redis.HSet(context.Background(), key+digestOf("op")+":head", "leaseUntil", 0).Err())
+	w.ok(w.redis.ZAdd(context.Background(), key+"due", redis.Z{Member: "op"}).Err())
+	w.engine()
+	w.finished("done", "done")
+	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
+}
+
+// A command can end while somebody looks whether it did.
+func TestACommandThatEndsDuringItsCall(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	r.Toolset.Tools[0].Executor = "device"
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if len(r.GetContinuation()) > 0 {
+			return gives("written")(ctx, r, receive)
+		}
+		w.signal("end", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolInput{ToolInput: &loopv1.ToolInput{DispatchId: r.GetDispatchId(), AnswerJson: "{}"}}})
+		time.Sleep(300 * time.Millisecond)
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{
+			Reason: "remote", Continuation: []byte("more"), NextCheckMs: time.Now().Add(time.Minute).UnixMilli(),
+		}}})
+	}
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
 }
 
 func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
