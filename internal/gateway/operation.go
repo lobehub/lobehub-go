@@ -201,7 +201,9 @@ func prepare(init Init, f *frame) (view viewEvent, terminal string, code string)
 		return view, terminal, "unsupported_event"
 	}
 	if init.Scope == "visitor" {
-		if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
+		if text := visitorText(event); text != nil {
+			f.Event = text
+		} else if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
 			return view, terminal, "invalid_visitor_event"
 		}
 		if terminal != "" {

@@ -37,7 +37,7 @@ func TestVisitorCapabilityAndSnapshot(t *testing.T) {
 	}{{"viewer", "visitor", true}, {"other", "visitor", false}, {"owner", "owner", false}, {"viewer", "workspace", false}} {
 		q := &v1.SnapshotRequest{OperationId: j.Operation, UserId: entry.user, Scope: entry.scope, Generation: 1, Epoch: 1, HistoryRev: 7}
 		res, err := s.GetSnapshot(t.Context(), request(q, ""))
-		if err != nil || res.Msg.Invalidated == entry.allowed || res.Msg.Text != "" || res.Msg.AttemptId != "" || len(res.Msg.Actions) != 0 || entry.allowed && res.Msg.ViewSeq != 1 {
+		if err != nil || res.Msg.Invalidated == entry.allowed || res.Msg.Text != "" || res.Msg.AttemptId != "" || len(res.Msg.Actions) != 0 || entry.allowed && res.Msg.ViewSeq != 2 {
 			t.Fatalf("invalid restricted snapshot %v: %v", res, err)
 		}
 	}

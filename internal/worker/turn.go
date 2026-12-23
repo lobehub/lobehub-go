@@ -57,6 +57,7 @@ type turn struct {
 	early          *earlyTools
 	actionIndex    map[string]int
 	devices        map[string]deviceBinding
+	corrected      map[string]*v1.ModelMessage // answers whose call a person corrected
 }
 
 var wire = proto.MarshalOptions{Deterministic: true}
@@ -122,7 +123,7 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 			}
 			if idx, ok := t.actionIndex[a.Proposal.ActionId]; ok {
 				saved := t.input.Recovery.Actions[idx]
-				if a.Version < saved.Version || !proto.Equal(saved.Proposal, a.Proposal) {
+				if a.Version < saved.Version || !sameProposal(saved, a) {
 					return invalid("stale action recovery")
 				}
 				if a.Version == saved.Version {
@@ -432,6 +433,9 @@ func (t *turn) action(a *v1.Action) {
 			if old.Status == "expired" && a.Status == old.Status && a.DecisionContent == old.DecisionContent && t.delivered[a.Proposal.ActionId] >= old.Version {
 				t.delivered[a.Proposal.ActionId] = a.Version
 			}
+			if old.Proposal.GetCall().GetArgumentsJson() != a.Proposal.Call.ArgumentsJson {
+				clear(t.corrected)
+			}
 			actions[i] = a
 			if a.Status != "claimed" {
 				delete(t.devices, a.Proposal.ActionId)
@@ -542,7 +546,14 @@ func (t *turn) seal(ctx context.Context) error {
 	// attempt (including partial output) and any still-unacknowledged
 	// records. This bounds the commit independently of total history.
 	first := min(int(j.ProgressThrough), max(0, len(d.Runs)-1))
-	latest := d.Runs[first:]
+	latest := slices.Clone(d.Runs[first:])
+	for i, run := range latest {
+		// The host saves the answer from this record.
+		if response := t.response(run); response != run.Response {
+			latest[i] = proto.CloneOf(run)
+			latest[i].Response = response
+		}
+	}
 	result := &v1.ModelResult{AttemptId: j.Attempt, Runs: latest, Actions: t.referencedActions(latest, d.Pending), CauseId: t.input.Plan.CauseId, ToolUsageJson: toolUsage(t.input.Recovery.Actions), ContextJson: t.contextJSON}
 	if len(d.Runs) > 0 {
 		last := d.Runs[len(d.Runs)-1]

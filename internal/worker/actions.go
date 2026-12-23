@@ -179,14 +179,15 @@ func (t *turn) actionsStep(ctx context.Context) error {
 	return t.collect(run)
 }
 
-// A turn keeps working while a person decides. Only sub-agents wait: a pending
-// child call, and any pending call inside a child, whose answer is returned to
-// the parent as soon as it ends.
+// A turn keeps working while a person decides. Two kinds wait: sub-agents (a
+// pending child call, and any pending call inside a child, whose answer is
+// returned to the parent as soon as it ends) and the run of a share visitor,
+// who has no later turn in which a decision could take effect.
 func (t *turn) awaitsApproval(a *v1.Action) bool {
 	if a.Status != "pending" || !a.WaitInTurn || t.overtime() {
 		return false
 	}
-	return t.input.Plan.Budget.GetParentTurn() != "" || a.Executor != "device" && a.Executor != "browser"
+	return t.j.Scope == "visitor" || t.input.Plan.Budget.GetParentTurn() != "" || a.Executor != "device" && a.Executor != "browser"
 }
 
 // Collect in provider order, even when concurrent calls return in reverse.
