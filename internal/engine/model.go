@@ -317,7 +317,7 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 			t.Failed++
 			return completion, nil
 		}
-		if errors.Is(err, errStopped) {
+		if errors.Is(err, ErrStopped) {
 			t.Failed++
 			t.interrupted(p, completion, started)
 			return nil, err
@@ -399,7 +399,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 				continue
 			}
 			if t.Stop != nil {
-				cancel(errStopped)
+				cancel(ErrStopped)
 			}
 		case <-check.C:
 			if reason, err := t.Access.Allowed(ctx, t.plan.start); err == nil && reason != "" {
@@ -458,7 +458,7 @@ func (t *turn) pause(ctx context.Context, wait time.Duration) error {
 				return err
 			}
 			if t.Stop != nil {
-				return errStopped
+				return ErrStopped
 			}
 		}
 	}

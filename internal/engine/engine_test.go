@@ -619,6 +619,36 @@ func TestStopWhileAToolRuns(t *testing.T) {
 	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
 }
 
+func TestADeviceCall(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	tool := r.Toolset.Tools[0]
+	tool.Executor = "device"
+	w.ok(w.ledger("").SaveCatalog(context.Background(), "hash", []byte(`{"files":`+tool.ManifestJson+`}`)))
+	r.Toolset.CatalogHash, tool.ManifestJson = "hash", ""
+	r.Toolset.Device = &loopv1.Device{Id: "laptop", OwnerId: "u", WorkingDirectory: "/work"}
+	r.Limits = &loopv1.TurnLimits{ResultMaxLength: 500}
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true},`, 1)
+	stopped := make(chan error, 1)
+	w.replies = []reply{says("", `write {"timeout":5000}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+		<-ctx.Done()
+		stopped <- context.Cause(ctx)
+		return gives("written before it could be stopped")(ctx, r, receive)
+	}
+	w.start(r)
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	w.equal(errors.Is(<-stopped, ErrStopped), true)
+	w.is(`"written before it could be stopped"`, `SELECT content FROM messages WHERE role = 'tool'`)
+	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
+	w.ok(err)
+	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
+		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
+	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
+}
+
 func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
 	w := newWorld(t)
 	fails := func(context.Context, *Request) (*provider.Completion, error) {

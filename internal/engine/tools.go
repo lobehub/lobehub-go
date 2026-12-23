@@ -85,6 +85,8 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 	}
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
+	devices, stopDevices := context.WithCancelCause(work)
+	defer stopDevices(nil)
 	var (
 		lanes    = t.lanes(s)
 		outcomes = make(chan outcome, len(s.Runs)*(rules.MaxToolRetries+2))
@@ -97,17 +99,18 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 		if err = t.startCalls(ctx, s, lanes, busy, func(i int, request *loopv1.ExecuteToolRequest) {
 			busy[i] = true
 			attempt := s.Runs[i].Attempt
-			on := Tools(t.Host)
+			on, within := Tools(t.Host), work
 			if t.executor(obj(s.Calls[i])) == "device" {
-				on = t.Device
+				on, within = t.Device, devices
 			}
 			go func() {
-				o := t.send(work, on, request)
+				o := t.send(within, on, request)
 				o.at, o.attempt = i, attempt
 				outcomes <- o
 			}()
 		}); err != nil && !errors.Is(err, errChanged) {
-			if errors.Is(err, errStopped) {
+			if errors.Is(err, ErrStopped) {
+				stopDevices(ErrStopped)
 				t.cancelCalls(ctx, s, busy, outcomes, &seen)
 			}
 			return false, err
@@ -148,8 +151,9 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 				return false, err
 			}
 			if t.Stop != nil {
+				stopDevices(ErrStopped)
 				t.cancelCalls(ctx, s, busy, outcomes, &seen)
-				return false, errStopped
+				return false, ErrStopped
 			}
 			if err = t.useResults(s); err != nil {
 				return false, err
@@ -323,11 +327,14 @@ func (t *turn) toolTime(call object) time.Duration {
 func (t *turn) toolRequest(s *step, i int) *loopv1.ExecuteToolRequest {
 	call, r := obj(s.Calls[i]), s.Runs[i]
 	identifier := js.String(call.Get("identifier"))
-	manifest := ""
-	if tool := t.plan.known[identifier]; tool == nil || tool.GetManifestJson() != "" {
+	manifest, onDevice := "", t.executor(call) == "device"
+	if tool := t.plan.known[identifier]; onDevice || tool == nil || tool.GetManifestJson() != "" {
 		manifest = string(js.Stringify(t.manifest(call)))
 	}
 	runtime := js.Obj("run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined), "step", t.toolFacts(s, i))
+	if onDevice {
+		runtime.Set("device", t.deviceFacts(call))
+	}
 	return &loopv1.ExecuteToolRequest{
 		DispatchId: r.Action, TurnId: t.id, Scope: t.plan.start.GetScope(), StepIndex: uint32(max(0, t.Step-1)),
 		AssistantMessageId: t.Round.Answer, ToolMessageId: r.Row, ToolCallId: js.String(call.Get("id")),
@@ -383,6 +390,19 @@ func (t *turn) toolFacts(s *step, i int) object {
 		facts.Set("usage", s.Usage)
 	}
 	return facts
+}
+
+// deviceFacts are what the host knows of a run and a call on a device needs.
+// The host sealed its own copy.
+func (t *turn) deviceFacts(call object) object {
+	ids := []any{}
+	for id := range rules.EffectiveManifests(t.runState()).All() {
+		ids = append(ids, id)
+	}
+	return obj(t.plan.materials.Get("deviceRun")).Clone().Assign(js.Obj(
+		"id", t.plan.device.GetId(), "workingDirectory", t.plan.device.GetWorkingDirectory(), "knownToolIds", ids,
+		"resultMaxLength", float64(t.plan.start.GetLimits().GetResultMaxLength()), "timeoutMs", float64(t.toolTime(call).Milliseconds()),
+	))
 }
 
 // send makes one call and waits for its result. A call that did not start is

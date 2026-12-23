@@ -51,8 +51,10 @@ type turn struct {
 var (
 	// errHandedOver ends the work on a turn that goes on elsewhere.
 	errHandedOver = errors.New("the turn was handed over")
-	// errStopped interrupts a step because the user stopped the turn.
-	errStopped = errors.New("the turn was stopped")
+	// ErrStopped interrupts a step because the user stopped the turn. It is also
+	// the cause of the context of a device call that has to end on the device.
+	// After any other cause, another worker asks for the call again.
+	ErrStopped = errors.New("the turn was stopped")
 	// errChanged interrupts a step whose request has to be built again.
 	errChanged = errors.New("the plan changed")
 )
@@ -144,7 +146,7 @@ func (t *turn) run(ctx context.Context) error {
 		var failed *failure
 		var ended *store.EndedError
 		switch {
-		case err == nil, errors.Is(err, errStopped), errors.Is(err, errChanged):
+		case err == nil, errors.Is(err, ErrStopped), errors.Is(err, errChanged):
 		case t.claim.Phase == ledger.Sealed:
 			return err
 		case errors.As(err, &failed):
@@ -379,7 +381,7 @@ func (t *turn) commit(ctx context.Context) error {
 			return err
 		}
 		if t.Stop != nil {
-			return errStopped
+			return ErrStopped
 		}
 		if t.plan != plan {
 			return errChanged
