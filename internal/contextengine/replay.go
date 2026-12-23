@@ -152,6 +152,11 @@ func documentsRead(messages []any) []string {
 	return ids
 }
 
+// SourcesOf lists the documents and files that messages hold text of.
+func SourcesOf(messages []any) []string {
+	return append(attachmentSources(messages), documentsRead(messages)...)
+}
+
 func revision(narrative, tagline any) string {
 	sum := sha256.Sum256([]byte(strings.ToValidUTF8(string(js.Stringify([]any{first(narrative, ""), first(tagline, "")})), "\uFFFD")))
 	return hex.EncodeToString(sum[:])
@@ -210,9 +215,9 @@ func sourceType(source string) string {
 	return kind
 }
 
-// isWithholdable tells the sources that can be left out on their own from the
+// IsWithholdable tells the sources that can be left out on their own from the
 // ones whose loss drops the history.
-func isWithholdable(source string) bool {
+func IsWithholdable(source string) bool {
 	switch sourceType(source) {
 	case "document-read", "memory", "memory-persona", "unverified-memory", "skill", "tool":
 		return true
@@ -450,7 +455,7 @@ func (e *engine) prepareReplay(ctx context.Context) error {
 	}
 	revoked := newSet()
 	for _, source := range all.order {
-		if !isWithholdable(source) || strings.HasPrefix(source, "document-read:") && !replaceable(source) {
+		if !IsWithholdable(source) || strings.HasPrefix(source, "document-read:") && !replaceable(source) {
 			revoked.add(source)
 		}
 	}
@@ -554,7 +559,7 @@ func (e *engine) prepareReplay(ctx context.Context) error {
 	}
 	out := newSet()
 	for _, source := range all.order {
-		if isWithholdable(source) {
+		if IsWithholdable(source) {
 			out.add(source)
 		}
 	}

@@ -258,3 +258,26 @@ func AsArray(value any) ([]any, bool) {
 	a, ok := value.([]any)
 	return a, ok
 }
+
+// MarshalJSON lets saved state hold an object. Undefined properties are gone
+// after a round trip.
+func (o *Object) MarshalJSON() ([]byte, error) { return Stringify(o), nil }
+
+func (o *Object) UnmarshalJSON(text []byte) error {
+	value, err := Parse(string(text))
+	if read := AsObject(value); read != nil {
+		*o = *read
+	}
+	return err
+}
+
+// Array is a list of values in saved state.
+type Array []any
+
+func (a Array) MarshalJSON() ([]byte, error) { return Stringify([]any(a)), nil }
+
+func (a *Array) UnmarshalJSON(text []byte) error {
+	value, err := Parse(string(text))
+	*a, _ = AsArray(value)
+	return err
+}

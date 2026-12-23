@@ -452,7 +452,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 		f.ok(err)
 		f.ok(c.Enter(f.ctx, "p", deadline, Change{Set: map[string][]byte{"state": []byte("waiting")}}))
 	}
-	if err := c.Wait(f.ctx, nil); !errors.Is(err, ErrLost) {
+	if err := c.Wait(f.ctx); !errors.Is(err, ErrLost) {
 		t.Fatalf("waited without entering: %v", err)
 	}
 	park(time.Time{})
@@ -472,7 +472,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 	// A result that arrives while the wait is being stored is not slept over.
 	park(time.Time{})
 	f.signal(l, Signal{Turn: "t", ID: "r", Kind: Result, Subject: "x", Body: []byte("r")}, Accepted, "")
-	f.ok(c.Wait(f.ctx, nil))
+	f.ok(c.Wait(f.ctx))
 	c = f.claimed(l)
 	park(time.Now().Add(30 * time.Millisecond))
 	// The next owner completes a wait that was only half stored.
@@ -481,7 +481,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 	if c.Phase != Parking || c.Park != "p" || c.Woken {
 		t.Fatalf("%+v", c)
 	}
-	f.ok(c.Wait(f.ctx, nil))
+	f.ok(c.Wait(f.ctx))
 	time.Sleep(35 * time.Millisecond)
 	f.claimed(l)
 	if events := f.db.LRange(f.ctx, l.key("t", "events"), 0, -1).Val(); !slices.Equal(events, []string{"parked"}) {
@@ -676,7 +676,7 @@ func TestRepeatedChangesHappenOnce(t *testing.T) {
 	c.rev = 1
 	f.ok(c.Seal(f.ctx, Change{}))
 	for range 2 {
-		status, _, err := l.run(f.ctx, settleScript, "t", c.token, c.Epoch, "end", "finished", "bye", 0, "")
+		status, _, err := l.run(f.ctx, settleScript, "t", c.token, c.Epoch, "end", "finished", 0, "", "bye")
 		if f.ok(err); status != "ok" {
 			t.Fatal(status)
 		}

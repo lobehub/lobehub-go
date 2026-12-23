@@ -188,15 +188,9 @@ func TestWaitingTurnKeepsItsTopicAndResumes(t *testing.T) {
 	turn := s.claim(t, 1)
 	ctx := t.Context()
 	card := NewTool{ID: "t1", CallID: "c1", Identifier: "shell", APIName: "run", Arguments: `{"a":1}`, Intervention: json.RawMessage(`{"status":"pending","batchId":"x"}`)}
-	review := Review{ActionID: "act", MessageID: "t1", CallID: "c1", APIName: "run", Digest: "d", Deadline: time.Now().Add(time.Hour)}
 	s.exec(t, `UPDATE messages SET tools = '[{"id":"c0","arguments":"{}"},{"id":"c1","arguments":"{\"a\":1}"}]' WHERE id = 'a1'`)
-	created, err := s.OpenReviews(ctx, turn, "a1", []NewTool{card}, []Review{review})
-	check(t, err)
-	if len(created) != 1 || created[0] != "t1" {
-		t.Fatalf("created %v", created)
-	}
-	if created, err = s.OpenReviews(ctx, turn, "a1", []NewTool{card}, []Review{review}); err != nil || len(created) != 0 {
-		t.Fatalf("a retry announced %v, %v", created, err)
+	for range 2 {
+		check(t, s.OpenTools(ctx, turn, "a1", []NewTool{card}))
 	}
 	check(t, s.Park(ctx, turn, "waiting_for_human", turn.StartedAt.Add(time.Second), Totals{Progress: Progress{Steps: 1}}))
 	same(t, s.read(t, `SELECT jsonb_build_object('s', status, 'r', completion_reason, 'at', completed_at) FROM agent_operations`), `{"s":"waiting_for_human","r":"waiting_for_human","at":null}`)
@@ -205,13 +199,12 @@ func TestWaitingTurnKeepsItsTopicAndResumes(t *testing.T) {
 	turn = s.claim(t, 2)
 	same(t, s.read(t, `SELECT jsonb_build_object('s', status, 'r', completion_reason) FROM agent_operations`), `{"s":"running","r":null}`)
 	edited := `{"a":2}`
-	decision := Decision{ActionID: "act", SignalID: "sig", ActorID: "u", Action: json.RawMessage(`{"type":"approve"}`), MessageID: "t1", Intervention: json.RawMessage(`{"status":"approved"}`), Arguments: &edited, CallID: "c1", AnswerID: "a1"}
+	decision := Decision{MessageID: "t1", Intervention: json.RawMessage(`{"status":"approved"}`), Arguments: &edited, CallID: "c1", AnswerID: "a1"}
 	for range 2 {
 		check(t, s.Decide(ctx, turn, decision))
 	}
 	same(t, s.read(t, `SELECT jsonb_build_object('i', intervention, 'a', arguments) FROM message_plugins`), `{"i":{"status":"approved","batchId":"x"},"a":"{\"a\":2}"}`)
 	same(t, s.read(t, `SELECT tools FROM messages WHERE id = 'a1'`), `[{"id":"c0","arguments":"{}"},{"id":"c1","arguments":"{\"a\":2}"}]`)
-	same(t, s.read(t, `SELECT jsonb_build_object('s', status, 'v', version, 'linked', resolution_id = (SELECT id FROM agent_intervention_resolutions)) FROM agent_interventions`), `{"s":"resolved","v":2,"linked":true}`)
 }
 
 func TestSummariesMoveTheirMessages(t *testing.T) {
