@@ -138,8 +138,10 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		more = append(more, ask)
 	}
 	if len(more) > 0 {
-		// Otherwise the model goes on, and that is the first step.
 		t.begin()
+	} else {
+		// The model goes on, and that is the first step.
+		t.Round.Resumed = true
 	}
 	t.Round.Steps = slices.Insert(t.Round.Steps, at+1, more...)
 	return true, nil
