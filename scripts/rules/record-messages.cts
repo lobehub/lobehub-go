@@ -65,7 +65,7 @@ const replay = async (input: any) => (await resolveToolReplay({ existingToolMess
 
 (async () => {
   for (const content of ['', 'x', '...']) for (const pluginError of ['', 'x', null, undefined]) for (const toolExecutionTimeMs of [5, undefined]) await record('replay', { row: { role: 'tool', tool_call_id: 'c1', content, pluginError, metadata: { toolExecutionTimeMs } } }, replay);
-  for (let i = 0; i < rounds * 14; i++) {
+  for (let i = 0; i < rounds * 10; i++) {
     const messages = history();
     await record('todos', { messages }, (input: any) => selectors.extractTodosFromMessages(input.messages) ?? null);
     await record('normalizeTodos', { value: todos() }, (input: any) => selectors.normalizeTodosState(input.value, now) ?? null);

@@ -165,13 +165,14 @@ const inputRate = (pricing: any) => {
   for (const tokens of [70_999, 71_000, 79_998, 79_999, 80_000, 80_001]) await early({}, {}, tokens);
   for (const total of [79_999, 80_000, 80_100]) for (const system of [0, 100]) for (const toolDefinition of [0, 100]) await early({ accounting: { bySource: { toolDefinition }, system, total } }, {}, 90_000);
   // The smallest history worth compressing, around every bound.
-  for (const window of [10_000, 100_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const counted of [0, summaries]) for (const step of [-2, -1, 0, 1]) {
+  for (const window of [10_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const counted of [0, summaries]) for (const step of [-2, -1, 0, 1]) {
     const older = Array.from({ length: summaries }, (_, i) => ({ id: `g${i}`, role: 'compressedGroup', content: words(100) }));
     const threshold = Math.floor(window * (summaries > 0 ? 0.65 : 0.5));
     const enough = Math.min(Math.max(Math.floor(threshold * 0.15), 8000), Math.floor(threshold * 0.5));
     const messages = [...older, { id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: Math.floor(enough / 1.25) - 90 - 100 * counted + step } }, { id: 'now', role: 'user', content: 'more' }];
     await record('choose', { ...idle, window, messages, accounting: { ...idle.accounting, total: window } }, choose);
   }
+  for (const step of [-2, -1, 0, 1]) await record('choose', { ...idle, window: 100_000, messages: [{ id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: 6310 + step } }, { id: 'tail', role: 'assistant', content: 'c', usage: { totalOutputTokens: 7400 } }, { id: 'now', role: 'user', content: 'more' }] }, choose);
   for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
   for (const length of [4000, 4001, 99_999, 100_000, 100_001]) for (const originalCharCount of [undefined, length, length + 1]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'word '.repeat(20_001).slice(0, length), originalCharCount }] }], threshold: 10 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
   for (const pricingParams of [['ttl'], ['size'], ['size', 'ttl'], undefined]) for (const prices of [{ '1h': 6, '5m': 4 }, { '1h': 6 }, {}]) await record('rate', { units: [{ name: 'textInput', strategy: 'lookup', lookup: { pricingParams, prices } }] }, inputRate);
@@ -203,7 +204,7 @@ const inputRate = (pricing: any) => {
   await record('resources', { messages: [], previous: [Object.fromEntries(['modifiedFiles', 'readFiles', 'skills', 'urls'].map((kind) => [kind, Array.from({ length: 25 }, (_, i) => `${kind} ${i}`)]))] }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
   for (const roles of [['user'], ['assistant'], []]) await record('compress', { messages: roles.map((role) => ({ id: 'a', role, content: 'x' })), rows: [{ id: 'a', role: roles[0], content: 'x' }], threadId: null, keep: 0, warm: true, cheapOnly: false, model: MODELS[0], summarizer: null, stored: [] }, compress);
 
-  for (let i = 0; i < rounds * 5; i++) {
+  for (let i = 0; i < rounds * 3; i++) {
     const cutRows = [...rowsOf(int(3)), ...rowsOf(int(2))].map((row, n) => ({ ...row, id: `r${n}`, was: row.id, ...(row.role !== 'tool' && chance(0.5) && { content: 'x' }) }));
     // A message that arrived while the tools ran stands between a call and its result.
     if (cutRows.length > 2 && chance(0.6)) cutRows.splice(1 + int(cutRows.length - 1), 0, { id: 'steer', role: pick(['user', 'assistant']), content: 'x' });

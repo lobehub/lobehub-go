@@ -72,6 +72,17 @@ func TestUnknownAuditAsks(t *testing.T) {
 	}
 }
 
+func TestDryRunNamesAWidgetAndItsVersion(t *testing.T) {
+	for _, arguments := range []*js.Object{js.Obj("widgetId", "w"), js.Obj("versionId", "v"), nil} {
+		if _, ok := DryRunOf(arguments); ok {
+			t.Errorf("%v names a version", arguments)
+		}
+	}
+	if run, ok := DryRunOf(js.Obj("widgetId", "w", "versionId", "v")); !ok || run != (DryRun{"w", "v"}) {
+		t.Errorf("%v, %v", run, ok)
+	}
+}
+
 func TestRegexpRefusesWhatItCannotMatch(t *testing.T) {
 	for _, pattern := range []string{`(a)\1`, `(?<n>a)\1`, `(?<n>a)(b)\2`, `(?<!a)(?<=b)(c)\1`, `(?i:a)`, `(?<n>a)\k<n>`, `(((a{99}){99}){99}){99}`, `(){2147483647}`, `a{99999999999}`, `((?=a{9999})){9999}`} {
 		if _, err := compileRegexp(pattern); !errors.Is(err, errRegexpUnsupported) {
