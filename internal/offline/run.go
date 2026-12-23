@@ -86,8 +86,31 @@ type Config struct {
 // Run converts and sends every call in input order of the output. A failing
 // call never stops the others; the error reports trouble with the files.
 func Run(ctx context.Context, config Config, in io.Reader, out io.Writer) (map[string]int, error) {
-	client := config.client()
-	pending := make(chan chan Result, max(1, config.Concurrency)-1)
+	sender := NewSender(config)
+	counts := map[string]int{}
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	err := EachLine(in, config.Concurrency, func(line string, number int) Result {
+		return sender.Send(ctx, line, number)
+	}, func(result Result) error {
+		counts[result.Status]++
+		return encoder.Encode(result)
+	})
+	return counts, err
+}
+
+// Sender converts single calls and sends them to the capture service.
+type Sender struct {
+	Config
+	client *http.Client
+}
+
+func NewSender(config Config) *Sender { return &Sender{config, config.client()} }
+
+// EachLine works on several lines at once and hands the results over in the
+// order of the lines. It goes on after an error and returns the first one.
+func EachLine[T any](in io.Reader, concurrency int, work func(line string, number int) T, take func(T) error) error {
+	pending := make(chan chan T, max(1, concurrency)-1)
 	readErr := make(chan error, 1)
 	go func() {
 		defer close(pending)
@@ -95,9 +118,9 @@ func Run(ctx context.Context, config Config, in io.Reader, out io.Writer) (map[s
 		for number := 1; ; number++ {
 			line, err := reader.ReadString('\n')
 			if strings.TrimSpace(line) != "" {
-				done := make(chan Result, 1)
+				done := make(chan T, 1)
 				pending <- done
-				go func() { done <- config.replay(ctx, client, line, number) }()
+				go func() { done <- work(line, number) }()
 			}
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
@@ -107,22 +130,17 @@ func Run(ctx context.Context, config Config, in io.Reader, out io.Writer) (map[s
 			}
 		}
 	}()
-	counts := map[string]int{}
-	encoder := json.NewEncoder(out)
-	encoder.SetEscapeHTML(false)
 	var writeErr error
 	for done := range pending {
-		result := <-done
-		counts[result.Status]++
-		if err := encoder.Encode(result); err != nil && writeErr == nil {
+		if err := take(<-done); err != nil && writeErr == nil {
 			writeErr = err
 		}
 	}
 	select {
 	case err := <-readErr:
-		return counts, err
+		return err
 	default:
-		return counts, writeErr
+		return writeErr
 	}
 }
 
@@ -155,7 +173,8 @@ func (config Config) client() *http.Client {
 	}
 }
 
-func (config Config) replay(ctx context.Context, client *http.Client, line string, number int) (result Result) {
+// Send works on the call that one line of input describes.
+func (config *Sender) Send(ctx context.Context, line string, number int) (result Result) {
 	result = Result{V: 1, Engine: "go", Line: number, Missing: []string{}}
 	fail := func(status, kind, message string) {
 		result.Status, result.Error = status, &Failure{Type: kind, Message: message}
@@ -170,6 +189,11 @@ func (config Config) replay(ctx context.Context, client *http.Client, line strin
 		result.Commit, result.Op, result.Kind = in.Commit, in.Op, in.Kind
 		result.Seq, result.Step, result.Call = in.Seq, in.Step, in.Call
 		result.Route = in.route
+	}
+	var incomplete *provider.MissingError
+	if errors.As(err, &incomplete) {
+		result.Status, result.Missing = Missing, incomplete.Inputs
+		return result
 	}
 	if err != nil {
 		fail(Failed, "input", err.Error())
@@ -196,7 +220,7 @@ func (config Config) replay(ctx context.Context, client *http.Client, line strin
 	case err != nil:
 		fail(Failed, "convert", err.Error())
 	default:
-		if err := config.send(ctx, client, id, request); err != nil {
+		if err := config.send(ctx, id, request); err != nil {
 			fail(Failed, "capture", err.Error())
 			return result
 		}
@@ -225,7 +249,7 @@ func captureURL(capture *url.URL, id, target string) (string, error) {
 	return strings.TrimSuffix(capture.String(), "/") + "/go/" + id + "/" + rest, nil
 }
 
-func (config Config) send(ctx context.Context, client *http.Client, id string, request *provider.Request) error {
+func (config *Sender) send(ctx context.Context, id string, request *provider.Request) error {
 	target, err := captureURL(config.Capture, id, request.URL)
 	if err != nil {
 		return err
@@ -239,7 +263,7 @@ func (config Config) send(ctx context.Context, client *http.Client, id string, r
 	for _, header := range request.Headers {
 		r.Header.Set(header.Name, header.Value)
 	}
-	response, err := client.Do(r)
+	response, err := config.client.Do(r)
 	if err != nil {
 		return err
 	}

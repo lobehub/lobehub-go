@@ -46,20 +46,30 @@ var (
 
 // findCredential reports the path of a field that names a credential. Inputs
 // are shared files, so they must never hold one.
-func findCredential(value *js.Object, path string) string {
-	for key, child := range value.All() {
+func findCredential(value any, path string) string {
+	items, _ := js.AsArray(value)
+	for i, item := range items {
+		if found := findCredential(item, fmt.Sprintf("%s[%d]", path, i)); found != "" {
+			return found
+		}
+	}
+	for key, child := range js.AsObject(value).All() {
 		at := path + "." + key
 		if credential.MatchString(key) && js.Truthy(child) {
 			return at
 		}
-		if nested := js.AsObject(child); nested != nil {
-			if found := findCredential(nested, at); found != "" {
-				return found
-			}
+		if found := findCredential(child, at); found != "" {
+			return found
 		}
 	}
 	return ""
 }
+
+// IsCredential tells whether a field of this name holds a credential.
+func IsCredential(name string) bool { return credential.MatchString(name) }
+
+// ValidOp tells whether an operation can be named in files and addresses.
+func ValidOp(op string) bool { return validOp.MatchString(op) }
 
 // ParseInput decodes one line. Blobs are read from the given directory.
 func ParseInput(line, blobs string) (*Input, error) {
@@ -76,8 +86,16 @@ func ParseInput(line, blobs string) (*Input, error) {
 		Commit: js.AsString(root.Get("commit")), Op: js.AsString(root.Get("op")), Kind: js.AsString(root.Get("kind")),
 		Name: js.AsString(root.Get("name")), Seq: integer("seq"), Step: integer("step"), Call: integer("call"),
 	}
-	if !validOp.MatchString(in.Op) {
+	if !ValidOp(in.Op) {
 		return nil, errors.New("op is missing or cannot be part of a URL")
+	}
+	if missing, _ := js.AsArray(root.Get("missing")); len(missing) > 0 {
+		// Whoever made the input already knows that it is not complete.
+		lacks := &provider.MissingError{}
+		for _, item := range missing {
+			lacks.Inputs = append(lacks.Inputs, js.ToString(item))
+		}
+		return in, lacks
 	}
 	payload, route := js.AsObject(root.Get("payload")), js.AsObject(root.Get("route"))
 	if payload == nil || route == nil {
@@ -163,17 +181,25 @@ type assets struct {
 
 var blobName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func (a *assets) media(value any) *provider.Media {
-	record := js.AsObject(value)
-	name := js.AsString(record.Get("blob"))
+// ReadBlob returns the file with this SHA-256, or nil.
+func ReadBlob(dir, name string) []byte {
 	if !blobName.MatchString(name) {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(a.blobs, name))
+	data, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
 		return nil
 	}
 	if digest := sha256.Sum256(data); hex.EncodeToString(digest[:]) != name {
+		return nil
+	}
+	return data
+}
+
+func (a *assets) media(value any) *provider.Media {
+	record := js.AsObject(value)
+	data := ReadBlob(a.blobs, js.AsString(record.Get("blob")))
+	if data == nil {
 		return nil
 	}
 	return &provider.Media{MIME: js.AsString(record.Get("mimeType")), Data: data}
