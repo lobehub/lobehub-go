@@ -149,7 +149,8 @@ func TestSnapshotsFollowTheRulesOfR2(t *testing.T) {
 				u, err := files.Create(f.ctx, path)
 				f.ok(err)
 				defer u.Abort()
-				_, err = io.Copy(u, bytes.NewReader(body))
+				// The parts are equal whatever the size of what comes in.
+				_, err = io.CopyBuffer(struct{ io.Writer }{u}, struct{ io.Reader }{bytes.NewReader(body)}, make([]byte, 100_003))
 				f.ok(err)
 				return u.Commit()
 			}

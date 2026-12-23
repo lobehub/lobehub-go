@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -108,6 +110,29 @@ func TestALateResultIsAddedToTheSnapshot(t *testing.T) {
 				t.Fatalf("%+v", doc.Completion)
 			}
 		})
+	}
+}
+
+func TestAResultArrivesDuringTheFirstWrite(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	p := f.ended(s, "op_go_1")
+	f.upload(s, p.id)
+	arrived, release := f.hold(f.r2, "Put", 0)
+	f.now(p.id, finalSet)
+	done := make(chan error)
+	go func() { done <- s.writeBack(f.ctx, p.id) }()
+	<-arrived
+	f.ok(s.Attach(f.ctx, p.id, "first", event))
+	close(release)
+	f.ok(<-done)
+	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done" {
+		t.Fatalf("%v", got.Steps[2].Events)
+	}
+	// It is still to be done, without anybody asking for it.
+	f.ok(s.writeBack(f.ctx, p.id))
+	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done agent_signal.result" {
+		t.Fatalf("%v", got.Steps[2].Events)
 	}
 }
 
@@ -388,12 +413,23 @@ func TestAWorkerWithoutItsLeaseWritesNothing(t *testing.T) {
 	f.now(p.id, dueSet)
 	arrived, release := f.hold(f.s3, "Put", 0)
 	failed := make(chan error)
+	refused := func(script *redis.Script, args ...any) {
+		t.Helper()
+		before := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val()
+		if got, err := slow.run(f.ctx, script, p.id, args...).Int(); err != nil || got != 0 {
+			t.Fatalf("%v %v", got, err)
+		}
+		if after := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val(); !maps.Equal(before, after) {
+			t.Fatalf("%v, then %v", before, after)
+		}
+	}
 	go func() { failed <- slow.ship(f.ctx, p.id) }()
 	<-arrived
 	f.ok(fast.ship(f.ctx, p.id))
 	if f.latest(p.id) != nil {
 		t.Fatal("two at the same time")
 	}
+	refused(publishScript, "another", "{}", 1, "", "", 1, 1, 1, 0)
 	time.Sleep(1100 * time.Millisecond)
 	f.upload(fast, p.id)
 	first := string(f.s3.Body(rootOf(p.id) + latestName))
@@ -416,6 +452,7 @@ func TestAWorkerWithoutItsLeaseWritesNothing(t *testing.T) {
 	if f.field(p.id, "writer") == "" || f.r2.Body(pathOf(p.id)) != nil {
 		t.Fatal("the lease is not renewed")
 	}
+	refused(finishScript, "another", 0, 30)
 	f.ok(f.db.HSet(f.ctx, f.keys(p.id)[0], "writer", "", "writeUntil", 0).Err())
 	f.now(p.id, finalSet)
 	f.ok(fast.writeBack(f.ctx, p.id))
@@ -449,8 +486,14 @@ func TestWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.uploadLease, s.writeLease = 2*time.Second, 2*time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		// The input ends with the process that started this one.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		cancel()
+	}()
 	_, _ = os.Stdout.WriteString("ready\n")
-	s.Run(t.Context())
+	s.Run(ctx)
 }
 
 func (f *fixture) process() *exec.Cmd {
@@ -462,6 +505,8 @@ func (f *fixture) process() *exec.Cmd {
 			prefix+"SECRET_ACCESS_KEY=secret", prefix+"ENABLE_PATH_STYLE="+strconv.FormatBool(true))
 	}
 	out, err := cmd.StdoutPipe()
+	f.ok(err)
+	_, err = cmd.StdinPipe()
 	f.ok(err)
 	f.ok(cmd.Start())
 	f.t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })

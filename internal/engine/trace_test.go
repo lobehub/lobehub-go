@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/redis/go-redis/v9"
@@ -238,15 +239,18 @@ func TestTheTraceOfACompression(t *testing.T) {
 			w.finished("done", "done")
 			got := trace()
 			event := map[bool]string{false: "compression_complete", true: "compression_error"}[fails]
-			lines := strings.Split(outline(got), "\n")
-			var steps []string
-			for _, line := range lines[:len(lines)-1] {
-				step, _, _ := strings.Cut(line, " sent=")
-				step, _, _ = strings.Cut(step, " said=")
-				steps = append(steps, step)
+			// All 25 messages, or the summary and the two that stay.
+			old, after, sent := strings.Repeat("ua", 12)+"u", "cau", 6
+			if fails {
+				after, sent = old, 28
 			}
-			w.equal(strings.Join(steps, "\n"), strings.Join([]string{
-				"0 call_llm user_input", "1 call_llm compression_required " + event, "2 call_llm compression_result llm_result", "3 call_llm llm_result done"}, "\n"))
+			w.equal(outline(got), strings.Join([]string{
+				"0 call_llm user_input sent=28 said=" + old,
+				"1 call_llm compression_required " + event + " said=" + old,
+				fmt.Sprintf("2 call_llm compression_result llm_result sent=%d said=%sa", sent, after),
+				"3 call_llm llm_result done said=" + after + "a",
+				"done 4 " + map[bool]string{false: "0.5", true: "0.25"}[fails] + " ready",
+			}, "\n"))
 			w.equal(at(got, "steps", 1, "isCompressionReset"), map[bool]any{false: true, true: js.Undefined}[fails])
 			w.equal(strings.Contains(string(js.Stringify(at(got, "steps", 1, "messagesDelta"))), "a1"), false)
 			calls := list(at(got, "steps", 1, "loop", "llmCalls"))
@@ -286,6 +290,22 @@ func TestTheTraceAfterAWorkerDied(t *testing.T) {
 	w.equal(len(calls), 2)
 	w.equal(fmt.Sprint(at(calls, 0, "status"), at(calls, 1, "status")), "unknowncompleted")
 	w.equal(at(calls, 0, "epoch") != at(calls, 1, "epoch") && at(calls, 0, "llmCallId") != at(calls, 1, "llmCallId"), true)
+}
+
+func TestTheTraceAfterAWorkerDiedBetweenTwoCalls(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{busy, says("done")}
+	w.start(w.request())
+	_, kill := w.engine()
+	w.until("request", func() bool { return len(w.requests) == 1 })
+	time.Sleep(300 * time.Millisecond) // It waits a second before it asks again.
+	kill()
+	w.engine()
+	w.finished("done", "done")
+	calls := list(at(trace(), "steps", 0, "loop", "llmCalls"))
+	w.equal(len(calls), 2)
+	w.equal(fmt.Sprint(at(calls, 0, "status"), at(calls, 1, "status")), "failedcompleted")
 }
 
 func TestTheTraceOfAStop(t *testing.T) {
@@ -361,6 +381,8 @@ func TestTheTraceOfAWaitForAnotherTurn(t *testing.T) {
 		"done 5 0.5 ready",
 	}, "\n"))
 	w.equal(at(got, "steps", 1, "loop", "waitsFor", 0, "apiName"), "write")
+	// The row was there since the step before.
+	w.equal(at(got, "steps", 2, "loop", "messagesChanged", 0, "content"), "child says")
 }
 
 func TestNothingIsRecordedWithoutARecorder(t *testing.T) {
@@ -397,4 +419,51 @@ func TestTheTraceOfAMessageThatJoins(t *testing.T) {
 		"done 4 0.5 ready",
 	}, "\n"))
 	w.equal(at(got, "steps", 2, "context", "payload", "parentMessageId"), at(got, "steps", 2, "messagesDelta", 0, "id"))
+}
+
+// interrupted does something just before a wait or the end is saved, once for
+// each step.
+type interrupted struct {
+	Recorder
+	Record
+	act func(step int)
+	at  int
+}
+
+func (i *interrupted) Open(start *loopv1.StartRequest) Record {
+	return &interrupted{Record: i.Recorder.Open(start), act: i.act, at: -1}
+}
+
+func (i *interrupted) Pending(last ...Part) *ledger.Trace {
+	if len(last) > 0 && last[0].Step > i.at {
+		i.at = last[0].Step
+		i.act(i.at)
+	}
+	return i.Record.Pending(last...)
+}
+
+func TestASignalJustBeforeAStepIsSaved(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	var steps []int
+	w.recorder = &interrupted{Recorder: w.recorder, act: func(step int) {
+		steps = append(steps, step)
+		id := fmt.Sprint("late", step)
+		w.signal(id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: id, Text: id}}})
+	}}
+	w.replies = []reply{says("may I?", `remove {}`), says("done")}
+	w.tools["remove"] = gives("removed")
+	w.start(w.request())
+	w.engine()
+	w.approve("approve")
+	w.finished("done", "done")
+	w.equal(outline(trace()), strings.Join([]string{
+		"0 call_llm user_input llm_result sent=4 said=ua",
+		"1 call_llm llm_result human_approve_required tool_pending said=uat",
+		"2 call_tool human_approved_tool tool_result results=1 said=ua",
+		"3 call_llm user_input llm_result sent=7 said=uaua",
+		"4 call_llm llm_result done said=uaua",
+		"done 5 0.5 ready",
+	}, "\n"))
+	w.equal(steps, []int{1, 4})
 }
