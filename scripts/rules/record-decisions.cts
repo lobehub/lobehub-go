@@ -75,6 +75,11 @@ const history = () => {
         const state = { messages: [], plan, unresolvedToolFeedbackRounds, operationToolSet: { manifestMap: map, tools: ['files____read', 'lobe-activator____activateTools'].map((name) => ({ function: { name } })) } };
         await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state, maxLength: 64 }, decide);
       }
+  for (const name of ['____read', 'web____', 'web____read____x', 'web', 'web____gone', 'none____read']) {
+    const tools = [{ function: { name: 'lobe-activator____activateTools' } }];
+    const manifestMap = { 'web': { api: [{ name: 'read' }, { name: '' }] }, '': { api: [{ name: 'read' }] } };
+    await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: '{}' } }] }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap, tools } }, maxLength: 64 }, decide);
+  }
   for (const row of [{ parentId: 'a' }, { parentId: 'b' }]) for (const calls of [{ tools: [{ id: 'c' }] }, { tool_calls: [{ id: 'c' }] }, {}]) await record('pendingRows', { messages: [{ id: 'a', role: 'assistant', ...calls }, { id: 't', role: 'tool', tool_call_id: 'c', plugin: { id: 'c' }, pluginIntervention: { status: 'pending' }, ...row }] }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
   // Names that differ in one letter or digit only.
   for (const extra of ['a', 'z', '0', '9', '-', 'é']) {
