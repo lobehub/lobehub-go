@@ -78,6 +78,9 @@ type ToolOutcome struct {
 	Error        json.RawMessage
 	Intervention json.RawMessage
 	Files        []string
+	// GivenUp closes a call without a result. A card that the server closed
+	// before keeps what it says.
+	GivenUp bool
 }
 
 // UserMessage is an instruction added while the turn runs.
@@ -144,9 +147,10 @@ func openAnswer(ctx context.Context, q *db.Queries, t Turn, a NewAnswer, meta []
 	})
 }
 
-// SaveAnswer writes a finished answer, the refused calls that came with it and
-// the progress of the turn, and refreshes the usage of the topic.
-func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p Progress, refused []NewTool) error {
+// SaveAnswer writes a finished answer and the refused calls that came with it.
+// With progress it also saves that and refreshes the usage of the topic. Leave
+// it out when Park, Finish or another answer follows, which do the same.
+func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p *Progress, refused []NewTool) error {
 	params, err := answerParams(t, a)
 	if err != nil {
 		return err
@@ -162,7 +166,10 @@ func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p Progress, re
 		if err := openTools(ctx, q, t, a.ID, rows); err != nil {
 			return err
 		}
-		if err := saveProgress(ctx, q, t, p); err != nil {
+		if p == nil {
+			return nil
+		}
+		if err := saveProgress(ctx, q, t, *p); err != nil {
 			return err
 		}
 		return refreshTopicUsage(ctx, q, t)
@@ -288,6 +295,17 @@ func (s *Store) FinishTool(ctx context.Context, t Turn, r ToolOutcome, p Progres
 		return e.err
 	}
 	return s.write(ctx, t, rowsOnly, func(q *db.Queries) error {
+		if r.GivenUp {
+			// Whoever closes a card holds its message first.
+			if err := q.LockMessage(ctx, r.ID); err != nil {
+				return err
+			}
+			if aborted, err := q.ToolIsAborted(ctx, r.ID); err != nil {
+				return err
+			} else if aborted {
+				return saveProgress(ctx, q, t, p)
+			}
+		}
 		n, err := q.SaveToolMessage(ctx, message)
 		if err != nil {
 			return err

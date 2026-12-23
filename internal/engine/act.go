@@ -171,7 +171,7 @@ func completionOf(reason string) string {
 // planRound decides what follows the reply.
 func (t *turn) planRound() error {
 	r := t.Round
-	t.begin()
+	isNew := t.count()
 	in := &rules.Turn{
 		Calls: r.Calls, Sent: r.Sent, Manifests: rules.EffectiveManifests(t.runState()), Policy: t.plan.policy(), Names: t.Names,
 		Allowed: t.plan.allowed(), Offered: r.Offered, Execution: obj(t.plan.materials.Get("execution")),
@@ -204,7 +204,11 @@ func (t *turn) planRound() error {
 			t.Step--
 			t.Steps--
 			t.countProgress()
+			isNew = false
 		}
+	}
+	if isNew {
+		t.stepping()
 	}
 	return nil
 }
@@ -288,7 +292,7 @@ func (t *turn) countTool(call object, millis float64, success bool, cost float64
 }
 
 func (t *turn) showResult(call, result object, attempts, most int) {
-	t.show("tool_end", js.Obj(
+	t.tell("tool_end", js.Obj(
 		"executionTime", js.Coalesce(result.Get("executionTime"), 0.0), "isSuccess", result.Get("success"),
 		"attempts", float64(attempts), "maxAttempts", float64(most),
 		"payload", js.Obj("parentMessageId", t.Round.Answer, "toolCalling", call), "phase", "tool_execution", "result", rules.EventResult(result),
@@ -310,6 +314,10 @@ func (t *turn) endRound(ctx context.Context) error {
 		if _, err := t.join(ctx); err != nil || t.Next != acting {
 			return err
 		}
+	}
+	if t.Begun {
+		t.stepped()
+		t.reportCalls()
 	}
 	t.Round, t.Next, t.Begun = nil, asking, false
 	if t.Answer != "" {

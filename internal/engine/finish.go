@@ -30,6 +30,8 @@ type end struct {
 	Commit       string `json:"commit"`
 	// Steers are the messages the turn did not take in.
 	Steers [][]byte `json:"steers,omitempty"`
+	// Reported is set once the hooks of the run heard of the last step.
+	Reported bool `json:"reported,omitempty"`
 }
 
 func (t *turn) end(e end) {
@@ -76,8 +78,7 @@ func (t *turn) mark(failure, metadata object) {
 		row.Set("error", failure)
 	}
 	t.put(row)
-	progress := t.Progress
-	t.write(write{Answer: &store.Answer{ID: id, Error: rawOf(objectOrNil(obj(row.Get("error")))), Metadata: rawOf(objectOrNil(metadata))}, Progress: &progress})
+	t.write(write{Answer: &store.Answer{ID: id, Error: rawOf(objectOrNil(obj(row.Get("error")))), Metadata: rawOf(objectOrNil(metadata))}})
 	if t.Answer != "" {
 		t.Parent, t.Answer = t.Answer, ""
 	}
@@ -157,7 +158,7 @@ func (t *turn) closeRow(id string, call object) {
 	row := rules.AbortedRow(call)
 	t.settleRow(id, js.Obj("content", row.Get("content"), "pluginIntervention", row.Get("pluginIntervention"), "updatedAt", t.nowText()))
 	progress := t.Progress
-	t.write(write{Result: &store.ToolOutcome{ID: id, Content: str(row.Get("content")), Intervention: rawOf(row.Get("pluginIntervention"))}, Progress: &progress})
+	t.write(write{Result: &store.ToolOutcome{ID: id, Content: str(row.Get("content")), Intervention: rawOf(row.Get("pluginIntervention")), GivenUp: true}, Progress: &progress})
 }
 
 // finish commits the end. Once sealed the turn takes no more signals, and
@@ -172,6 +173,10 @@ func (t *turn) finish(ctx context.Context) error {
 				t.End, t.Round, t.Next, t.Begun = nil, nil, asking, false
 				return t.save(ctx, false)
 			}
+		}
+		if !t.End.Reported && t.End.Status != "abandoned" && t.End.Interruption.Get("reason") != "human_rejected" {
+			t.End.Reported = true
+			t.reportEnd(t.End.Status)
 		}
 		if err := t.save(ctx, false); err != nil {
 			return err
@@ -225,11 +230,20 @@ func (t *turn) commitEnd(ctx context.Context) error {
 	default:
 		return err
 	}
+	if status == "interrupted" && t.Stop != nil && t.Stop.Reason == outOfTime {
+		reason = outOfTime
+	}
 	event, err := t.finished(status, reason)
 	if err != nil {
 		return err
 	}
-	t.show("ended", js.Obj("status", status, "reason", reason, "finishReason", e.FinishReason, "reasonDetail", e.Detail))
+	t.showTold()
+	t.show("step_complete", js.Obj("phase", "execution_complete", "reason", e.FinishReason, "reasonDetail", e.Detail))
+	done := &loopv1.TurnEvent{}
+	if err = proto.Unmarshal(event, done); err != nil {
+		return err
+	}
+	t.show("ended", done)
 	if err = t.claim.Finish(ctx, event); err != nil {
 		return err
 	}

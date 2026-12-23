@@ -48,12 +48,13 @@ func question(batch string, item int, operation string, step int) object {
 }
 
 // decide applies what people answered about the cards of step at. It reports
-// false when nobody did yet.
+// false when nobody did yet. Decisions made together are carried out together:
+// the first ones wait.
 func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	s := &t.Round.Steps[at]
 	bodies := t.Decisions
 	t.Decisions = nil
-	answered := map[*card]*loopv1.SignalRequest{}
+	answered, from := map[*card]*loopv1.SignalRequest{}, map[*card][]byte{}
 	for _, body := range bodies {
 		signal, err := readSignal(body)
 		if err != nil {
@@ -61,20 +62,24 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		}
 		decision := signal.GetDecision()
 		for _, c := range s.Cards {
-			if (decision.GetToolMessageId() == c.Row || decision.GetToolMessageId() == "" && decision.GetActionId() == c.Action) && answered[c] == nil {
-				answered[c] = signal
+			if decision.GetToolMessageId() == c.Row || decision.GetToolMessageId() == "" && decision.GetActionId() == c.Action {
+				// A second one only gets here when the first was given up.
+				answered[c], from[c] = signal, body
 			}
 		}
 	}
+	early := []*card{}
+	for _, c := range s.Cards {
+		if signal := answered[c]; signal != nil && countBatch(answered, signal.GetDecision().GetResolutionId()) < int(signal.GetDecision().GetBatchSize()) {
+			early = append(early, c)
+		}
+	}
+	for _, c := range early {
+		t.Decisions = append(t.Decisions, from[c])
+		delete(answered, c)
+	}
 	if len(answered) == 0 {
 		return false, nil
-	}
-	for _, signal := range answered {
-		if missing := max(1, int(signal.GetDecision().GetBatchSize())) - countBatch(answered, signal.GetDecision().GetResolutionId()); missing > 0 {
-			// Decisions made together are carried out together.
-			t.Decisions = bodies
-			return false, nil
-		}
 	}
 
 	s.Done = true
@@ -119,7 +124,6 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		t.end(end{Status: "interrupted", Reason: "interrupted", Interruption: js.Obj("canResume", false, "interruptedAt", t.nowText(), "reason", "human_rejected")})
 		return true, nil
 	}
-	t.begin()
 	var more []step
 	if len(run.Calls) > 0 {
 		run.Usage, run.Cost = t.Usage, t.Cost
@@ -127,6 +131,10 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	}
 	if len(ask.Calls) > 0 {
 		more = append(more, ask)
+	}
+	if len(more) > 0 {
+		// Otherwise the model goes on, and that is the first step.
+		t.begin()
 	}
 	t.Round.Steps = slices.Insert(t.Round.Steps, at+1, more...)
 	return true, nil
@@ -147,6 +155,7 @@ func newRunOf(p place) *run { return &run{place: p, Attempt: 1} }
 // started an operation of its own.
 func (t *turn) newRun() {
 	t.Step, t.Begun, t.Guard, t.Forced, t.Unresolved, t.Summarized, t.Before = 0, false, nil, "", 0, false, t.Progress.Cost
+	t.Track = tracking{Reported: t.Track.Reported}
 }
 
 func (t *turn) decisionMark(d *loopv1.Decision, status string) object {
@@ -216,10 +225,16 @@ func (t *turn) answerCard(c *card, d *loopv1.Decision) error {
 
 func (t *turn) closeCard(c *card, content string, mark, state object, failed any) {
 	metadata := t.toolMetadata(c.place)
+	// A hook that withheld the answer leaves nothing of what the row showed.
+	withheld := state.Get("type") == "blocked"
+	shown := state
+	if state != nil && !withheld {
+		shown = obj(t.rowOf(c.Row).Get("pluginState")).Clone().Assign(state)
+	}
 	t.settleRow(c.Row, js.Obj("content", content, "metadata", metadata, "pluginIntervention", mark).
-		Assign(ifSet("pluginState", objectOrNil(state))).Assign(ifSet("pluginError", failed)))
+		Assign(ifSet("pluginState", objectOrNil(shown))).Assign(ifSet("pluginError", failed)))
 	t.write(write{Decision: &store.Decision{MessageID: c.Row, Intervention: rawOf(mark), Card: &store.ToolOutcome{
-		ID: c.Row, Content: content, Metadata: rawOf(metadata), State: rawOf(state), Error: rawOf(failed),
+		ID: c.Row, Content: content, Metadata: rawOf(metadata), State: rawOf(state), ReplaceState: withheld, Error: rawOf(failed),
 	}}})
 }
 

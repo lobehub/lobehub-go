@@ -494,6 +494,7 @@ type TurnEvent struct {
 	//	*TurnEvent_Resumed
 	//	*TurnEvent_ToolCancelled
 	//	*TurnEvent_Finished
+	//	*TurnEvent_StepCompleted
 	Kind          isTurnEvent_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -616,6 +617,15 @@ func (x *TurnEvent) GetFinished() *Finished {
 	return nil
 }
 
+func (x *TurnEvent) GetStepCompleted() *StepCompleted {
+	if x != nil {
+		if x, ok := x.Kind.(*TurnEvent_StepCompleted); ok {
+			return x.StepCompleted
+		}
+	}
+	return nil
+}
+
 type isTurnEvent_Kind interface {
 	isTurnEvent_Kind()
 }
@@ -640,6 +650,10 @@ type TurnEvent_Finished struct {
 	Finished *Finished `protobuf:"bytes,10,opt,name=finished,proto3,oneof"`
 }
 
+type TurnEvent_StepCompleted struct {
+	StepCompleted *StepCompleted `protobuf:"bytes,11,opt,name=step_completed,json=stepCompleted,proto3,oneof"`
+}
+
 func (*TurnEvent_ApprovalRequested) isTurnEvent_Kind() {}
 
 func (*TurnEvent_Parked) isTurnEvent_Kind() {}
@@ -649,6 +663,8 @@ func (*TurnEvent_Resumed) isTurnEvent_Kind() {}
 func (*TurnEvent_ToolCancelled) isTurnEvent_Kind() {}
 
 func (*TurnEvent_Finished) isTurnEvent_Kind() {}
+
+func (*TurnEvent_StepCompleted) isTurnEvent_Kind() {}
 
 type TurnEventAck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1016,6 +1032,78 @@ func (x *Finished) GetPendingToolMessageIds() []string {
 	return nil
 }
 
+// Only sent when the start asked for it.
+type StepCompleted struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	StepIndex uint32                 `protobuf:"varint,1,opt,name=step_index,json=stepIndex,proto3" json:"step_index,omitempty"`
+	// Whether the run goes on, and the status the previous engine's state had.
+	ShouldContinue bool   `protobuf:"varint,2,opt,name=should_continue,json=shouldContinue,proto3" json:"should_continue,omitempty"`
+	Status         string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// What the afterStep hooks of the previous engine got about the step: its
+	// presentation and the totals of the run.
+	PresentationJson string `protobuf:"bytes,4,opt,name=presentation_json,json=presentationJson,proto3" json:"presentation_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *StepCompleted) Reset() {
+	*x = StepCompleted{}
+	mi := &file_lobehub_loop_v1_host_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepCompleted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepCompleted) ProtoMessage() {}
+
+func (x *StepCompleted) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_host_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepCompleted.ProtoReflect.Descriptor instead.
+func (*StepCompleted) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_host_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *StepCompleted) GetStepIndex() uint32 {
+	if x != nil {
+		return x.StepIndex
+	}
+	return 0
+}
+
+func (x *StepCompleted) GetShouldContinue() bool {
+	if x != nil {
+		return x.ShouldContinue
+	}
+	return false
+}
+
+func (x *StepCompleted) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *StepCompleted) GetPresentationJson() string {
+	if x != nil {
+		return x.PresentationJson
+	}
+	return ""
+}
+
 var File_lobehub_loop_v1_host_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_host_proto_rawDesc = "" +
@@ -1063,7 +1151,7 @@ const file_lobehub_loop_v1_host_proto_rawDesc = "" +
 	"\fcontinuation\x18\x02 \x01(\fR\fcontinuation\x12\"\n" +
 	"\rnext_check_ms\x18\x03 \x01(\x03R\vnextCheckMs\x12!\n" +
 	"\frequest_json\x18\x04 \x01(\tR\vrequestJson\x12\"\n" +
-	"\rchild_turn_id\x18\x05 \x01(\tR\vchildTurnId\"\xf5\x03\n" +
+	"\rchild_turn_id\x18\x05 \x01(\tR\vchildTurnId\"\xbe\x04\n" +
 	"\tTurnEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x17\n" +
 	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x120\n" +
@@ -1075,7 +1163,8 @@ const file_lobehub_loop_v1_host_proto_rawDesc = "" +
 	"\aresumed\x18\b \x01(\v2\x18.lobehub.loop.v1.ResumedH\x00R\aresumed\x12G\n" +
 	"\x0etool_cancelled\x18\t \x01(\v2\x1e.lobehub.loop.v1.ToolCancelledH\x00R\rtoolCancelled\x127\n" +
 	"\bfinished\x18\n" +
-	" \x01(\v2\x19.lobehub.loop.v1.FinishedH\x00R\bfinishedB\x06\n" +
+	" \x01(\v2\x19.lobehub.loop.v1.FinishedH\x00R\bfinished\x12G\n" +
+	"\x0estep_completed\x18\v \x01(\v2\x1e.lobehub.loop.v1.StepCompletedH\x00R\rstepCompletedB\x06\n" +
 	"\x04kind\"\x0e\n" +
 	"\fTurnEventAck\"\xc7\x01\n" +
 	"\x11ApprovalRequested\x120\n" +
@@ -1104,7 +1193,13 @@ const file_lobehub_loop_v1_host_proto_rawDesc = "" +
 	"elapsed_ms\x18\x06 \x01(\x03R\telapsedMs\x12.\n" +
 	"\x06steers\x18\a \x03(\v2\x16.lobehub.loop.v1.SteerR\x06steers\x121\n" +
 	"\x15finish_early_entry_id\x18\b \x01(\tR\x12finishEarlyEntryId\x127\n" +
-	"\x18pending_tool_message_ids\x18\t \x03(\tR\x15pendingToolMessageIds2\xb0\x01\n" +
+	"\x18pending_tool_message_ids\x18\t \x03(\tR\x15pendingToolMessageIds\"\x9c\x01\n" +
+	"\rStepCompleted\x12\x1d\n" +
+	"\n" +
+	"step_index\x18\x01 \x01(\rR\tstepIndex\x12'\n" +
+	"\x0fshould_continue\x18\x02 \x01(\bR\x0eshouldContinue\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12+\n" +
+	"\x11presentation_json\x18\x04 \x01(\tR\x10presentationJson2\xb0\x01\n" +
 	"\vHostService\x12W\n" +
 	"\vExecuteTool\x12#.lobehub.loop.v1.ExecuteToolRequest\x1a!.lobehub.loop.v1.ExecuteToolEvent0\x01\x12H\n" +
 	"\vOnTurnEvent\x12\x1a.lobehub.loop.v1.TurnEvent\x1a\x1d.lobehub.loop.v1.TurnEventAckB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
@@ -1121,7 +1216,7 @@ func file_lobehub_loop_v1_host_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_host_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_host_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_lobehub_loop_v1_host_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_lobehub_loop_v1_host_proto_goTypes = []any{
 	(*ExecuteToolRequest)(nil), // 0: lobehub.loop.v1.ExecuteToolRequest
 	(*ExecuteToolEvent)(nil),   // 1: lobehub.loop.v1.ExecuteToolEvent
@@ -1135,34 +1230,36 @@ var file_lobehub_loop_v1_host_proto_goTypes = []any{
 	(*Resumed)(nil),            // 9: lobehub.loop.v1.Resumed
 	(*ToolCancelled)(nil),      // 10: lobehub.loop.v1.ToolCancelled
 	(*Finished)(nil),           // 11: lobehub.loop.v1.Finished
-	(*TurnScope)(nil),          // 12: lobehub.loop.v1.TurnScope
-	(*ToolResult)(nil),         // 13: lobehub.loop.v1.ToolResult
-	(*Approval)(nil),           // 14: lobehub.loop.v1.Approval
-	(*Steer)(nil),              // 15: lobehub.loop.v1.Steer
+	(*StepCompleted)(nil),      // 12: lobehub.loop.v1.StepCompleted
+	(*TurnScope)(nil),          // 13: lobehub.loop.v1.TurnScope
+	(*ToolResult)(nil),         // 14: lobehub.loop.v1.ToolResult
+	(*Approval)(nil),           // 15: lobehub.loop.v1.Approval
+	(*Steer)(nil),              // 16: lobehub.loop.v1.Steer
 }
 var file_lobehub_loop_v1_host_proto_depIdxs = []int32{
-	12, // 0: lobehub.loop.v1.ExecuteToolRequest.scope:type_name -> lobehub.loop.v1.TurnScope
+	13, // 0: lobehub.loop.v1.ExecuteToolRequest.scope:type_name -> lobehub.loop.v1.TurnScope
 	2,  // 1: lobehub.loop.v1.ExecuteToolEvent.accepted:type_name -> lobehub.loop.v1.Accepted
 	3,  // 2: lobehub.loop.v1.ExecuteToolEvent.progress:type_name -> lobehub.loop.v1.Progress
-	13, // 3: lobehub.loop.v1.ExecuteToolEvent.result:type_name -> lobehub.loop.v1.ToolResult
+	14, // 3: lobehub.loop.v1.ExecuteToolEvent.result:type_name -> lobehub.loop.v1.ToolResult
 	4,  // 4: lobehub.loop.v1.ExecuteToolEvent.deferred:type_name -> lobehub.loop.v1.Deferred
-	12, // 5: lobehub.loop.v1.TurnEvent.scope:type_name -> lobehub.loop.v1.TurnScope
+	13, // 5: lobehub.loop.v1.TurnEvent.scope:type_name -> lobehub.loop.v1.TurnScope
 	7,  // 6: lobehub.loop.v1.TurnEvent.approval_requested:type_name -> lobehub.loop.v1.ApprovalRequested
 	8,  // 7: lobehub.loop.v1.TurnEvent.parked:type_name -> lobehub.loop.v1.Parked
 	9,  // 8: lobehub.loop.v1.TurnEvent.resumed:type_name -> lobehub.loop.v1.Resumed
 	10, // 9: lobehub.loop.v1.TurnEvent.tool_cancelled:type_name -> lobehub.loop.v1.ToolCancelled
 	11, // 10: lobehub.loop.v1.TurnEvent.finished:type_name -> lobehub.loop.v1.Finished
-	14, // 11: lobehub.loop.v1.ApprovalRequested.approval:type_name -> lobehub.loop.v1.Approval
-	15, // 12: lobehub.loop.v1.Finished.steers:type_name -> lobehub.loop.v1.Steer
-	0,  // 13: lobehub.loop.v1.HostService.ExecuteTool:input_type -> lobehub.loop.v1.ExecuteToolRequest
-	5,  // 14: lobehub.loop.v1.HostService.OnTurnEvent:input_type -> lobehub.loop.v1.TurnEvent
-	1,  // 15: lobehub.loop.v1.HostService.ExecuteTool:output_type -> lobehub.loop.v1.ExecuteToolEvent
-	6,  // 16: lobehub.loop.v1.HostService.OnTurnEvent:output_type -> lobehub.loop.v1.TurnEventAck
-	15, // [15:17] is the sub-list for method output_type
-	13, // [13:15] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	12, // 11: lobehub.loop.v1.TurnEvent.step_completed:type_name -> lobehub.loop.v1.StepCompleted
+	15, // 12: lobehub.loop.v1.ApprovalRequested.approval:type_name -> lobehub.loop.v1.Approval
+	16, // 13: lobehub.loop.v1.Finished.steers:type_name -> lobehub.loop.v1.Steer
+	0,  // 14: lobehub.loop.v1.HostService.ExecuteTool:input_type -> lobehub.loop.v1.ExecuteToolRequest
+	5,  // 15: lobehub.loop.v1.HostService.OnTurnEvent:input_type -> lobehub.loop.v1.TurnEvent
+	1,  // 16: lobehub.loop.v1.HostService.ExecuteTool:output_type -> lobehub.loop.v1.ExecuteToolEvent
+	6,  // 17: lobehub.loop.v1.HostService.OnTurnEvent:output_type -> lobehub.loop.v1.TurnEventAck
+	16, // [16:18] is the sub-list for method output_type
+	14, // [14:16] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_host_proto_init() }
@@ -1184,6 +1281,7 @@ func file_lobehub_loop_v1_host_proto_init() {
 		(*TurnEvent_Resumed)(nil),
 		(*TurnEvent_ToolCancelled)(nil),
 		(*TurnEvent_Finished)(nil),
+		(*TurnEvent_StepCompleted)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1191,7 +1289,7 @@ func file_lobehub_loop_v1_host_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_host_proto_rawDesc), len(file_lobehub_loop_v1_host_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

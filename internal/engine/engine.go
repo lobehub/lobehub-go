@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"time"
 
@@ -23,7 +24,7 @@ type Store interface {
 	Claim(ctx context.Context, id string, epoch int64) (store.Turn, error)
 	Heartbeat(ctx context.Context, t store.Turn) error
 	OpenAnswer(ctx context.Context, t store.Turn, a store.NewAnswer) error
-	SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p store.Progress, refused []store.NewTool) error
+	SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p *store.Progress, refused []store.NewTool) error
 	DropAnswer(ctx context.Context, t store.Turn, id string) error
 	OpenTools(ctx context.Context, t store.Turn, parent string, tools []store.NewTool) error
 	FinishTool(ctx context.Context, t store.Turn, r store.ToolOutcome, p store.Progress, next *store.NewAnswer) error
@@ -34,6 +35,7 @@ type Store interface {
 	DropGroup(ctx context.Context, t store.Turn, id string) error
 	Park(ctx context.Context, t store.Turn, status string, at time.Time, totals store.Totals) error
 	Finish(ctx context.Context, t store.Turn, end store.End) error
+	Remains(ctx context.Context, id string) (*store.Remains, error)
 }
 
 // Host is LobeHub Server: it runs tools and is told what became of a turn.
@@ -45,9 +47,11 @@ type Host interface {
 // Request is one attempt to call a model.
 type Request struct {
 	Turn, LLMCall string
-	Start         *loopv1.StartRequest
-	Route         *loopv1.ModelRoute
-	Payload       *js.Object
+	// Step of the turn, from 1.
+	Step    int
+	Start   *loopv1.StartRequest
+	Route   *loopv1.ModelRoute
+	Payload *js.Object
 	// Activations places tools that joined during the run, or is nil.
 	Activations *js.Object
 	// Attempt counts from 1.
@@ -73,8 +77,6 @@ type Tools interface {
 type Access interface {
 	// Allowed reports why the turn may not go on, or is empty.
 	Allowed(ctx context.Context, start *loopv1.StartRequest) (string, error)
-	// Revoked returns the sources of a context the turn may no longer read.
-	Revoked(ctx context.Context, start *loopv1.StartRequest, ids []string) ([]string, error)
 }
 
 // Snapshots keeps what context each request added, by user and answer.
@@ -88,14 +90,30 @@ type Snapshots interface {
 // Viewer shows a running turn. It must not block.
 type Viewer interface {
 	Show(turn string, update Update)
+	// Settle returns once those who watch know that a turn ended.
+	Settle(ctx context.Context, ended *loopv1.TurnEvent) error
 }
 
-// Update is something people who watch a turn see.
+// Update is something people who watch a turn see. Its kinds are those of the
+// previous engine's stream, and these:
+//   - claimed: this worker has the turn. Data is a *Claimed.
+//   - parked, resumed: Data has the status.
+//   - tool_execute: a browser may claim a call.
+//   - tool_input_required: a call needs an answer.
+//   - ended: Data is the *loopv1.TurnEvent the host gets.
+//   - left: nothing more comes from this worker.
 type Update struct {
 	Kind string
-	// Answer is the message it belongs to.
-	Answer string
-	Data   any
+	// Answer is the message it belongs to, Call the model request.
+	Answer, Call string
+	Step         int
+	Data         any
+}
+
+// Claimed describes a turn that begins here or goes on here.
+type Claimed struct {
+	Start *loopv1.StartRequest
+	Epoch uint64
 }
 
 type Config struct {
@@ -112,7 +130,8 @@ type Config struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 	NewID     func() string
-	Mark      func() string
+	// Mark returns 24 random hexadecimal digits.
+	Mark func() string
 }
 
 // Engine runs the turns that the ledger hands out.
@@ -125,6 +144,11 @@ type Engine struct {
 func New(l *ledger.Ledger, c Config) *Engine {
 	c.Now = orFunc(c.Now, time.Now)
 	c.NewID = orFunc(c.NewID, rand.Text)
+	c.Mark = orFunc(c.Mark, func() string {
+		var mark [12]byte
+		_, _ = rand.Read(mark[:])
+		return hex.EncodeToString(mark[:])
+	})
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}

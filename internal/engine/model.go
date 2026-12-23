@@ -145,6 +145,9 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 		return nil, nil, buildFailed(ctx, err)
 	}
 	accounting := rules.RequestTokens(built.Messages, offer.Tools)
+	if t.trial != nil {
+		t.trial.accounting, t.trial.output = accounting, t.payload(built.Messages, offer, params).Get("max_tokens")
+	}
 	if !summary && !t.Summarized && plan.start.GetCompression().GetEnabled() {
 		// The answer that waits must not count as the last reply.
 		summary := plan.start.GetCompression().GetSummaryRoute()
@@ -155,8 +158,14 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 			ModelRate:  rules.InputRate(card.Get("pricing")), SummarizerRate: rules.InputRate(summaryCard.Get("pricing")),
 			Now: float64(t.millis()),
 		}); compress != nil {
+			if t.trial != nil {
+				t.trial.compress = true
+			}
 			return nil, compress, nil
 		}
+	}
+	if t.trial != nil {
+		return nil, nil, nil
 	}
 	if !summary {
 		if built, err = t.commitReplay(ctx, input, env, built); err != nil {
@@ -299,13 +308,14 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 			t.Call = nil
 			return nil, err
 		}
-		if t.Failed == 0 {
-			t.show("stream_start", js.Obj("assistantMessage", js.Obj("id", t.Answer, "parentId", t.Parent), "model", t.model().ID, "provider", t.model().Provider))
-		}
-		completion, err := t.call(ctx, &Request{
-			Turn: t.id, LLMCall: t.Call.ID, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
+		t.show("stream_start", js.Obj("assistantMessage", t.seed(), "model", t.model().ID, "provider", t.model().Provider))
+		completion, err := t.call(ctx, p, &Request{
+			Turn: t.id, LLMCall: t.Call.ID, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
 		})
+		if err == nil || errors.Is(err, errStopped) {
+			t.keepImages(ctx, completion)
+		}
 		if err == nil {
 			t.Failed++
 			return completion, nil
@@ -321,11 +331,22 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 	}
 }
 
+// seed is what a browser needs to show the answer before it reads the row.
+func (t *turn) seed() object {
+	scope := t.plan.start.GetScope()
+	seed := js.Obj("id", t.Answer, "agentId", scope.GetAgentId(), "createdAt", float64(t.millis()))
+	if scope.GroupId != nil {
+		seed.Set("groupId", scope.GetGroupId())
+	}
+	seed.Set("model", t.model().ID).Set("parentId", t.Parent).Set("provider", t.model().Provider).Set("role", "assistant")
+	if scope.ThreadId != nil {
+		seed.Set("threadId", scope.GetThreadId())
+	}
+	return seed.Set("topicId", scope.GetTopicId())
+}
+
 // stillReadable fails when the turn lost access to something in its request.
 func (t *turn) stillReadable(ctx context.Context, sources []string) error {
-	if len(sources) == 0 {
-		return nil
-	}
 	revoked, err := t.revoked(ctx, sources)
 	if err == nil && len(revoked) > 0 {
 		err = &failure{thrown("Error", "Context source access revoked before dispatch")}
@@ -333,8 +354,9 @@ func (t *turn) stillReadable(ctx context.Context, sources []string) error {
 	return err
 }
 
-// call runs one attempt while signals keep arriving.
-func (t *turn) call(ctx context.Context, request *Request) (*provider.Completion, error) {
+// call runs one attempt while signals keep arriving. A request for a summary
+// has no prompt.
+func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider.Completion, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	type result struct {
@@ -342,14 +364,24 @@ func (t *turn) call(ctx context.Context, request *Request) (*provider.Completion
 		err        error
 	}
 	done := make(chan result, 1)
-	answer := t.Answer
+	stream := t.update("stream_chunk", t.Answer, nil)
+	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
 	check := time.NewTicker(accessTime)
 	defer check.Stop()
 	go func() {
+		var calls []*js.Object
 		completion, err := t.Models.Call(ctx, request, func(event provider.Event) error {
-			if t.Viewer != nil {
-				t.Viewer.Show(t.id, Update{Kind: "stream_chunk", Answer: answer, Data: event})
+			if t.Viewer == nil || request.Summary {
+				return nil
 			}
+			next := stream
+			next.Data = event
+			if event.Type == "tool_calls" {
+				// The calls so far, under the names people know.
+				calls = provider.MergeToolCalls(calls, event.Data)
+				next.Data = provider.Event{Type: "tool_calls", ID: event.ID, Data: named(t.Names, calls, p, sources, executors)}
+			}
+			t.Viewer.Show(t.id, next)
 			return nil
 		})
 		done <- result{completion, err}
@@ -468,16 +500,27 @@ func (t *turn) output(p *prompt, c *provider.Completion, started time.Time) *rul
 	}
 	out.ContentParts, out.HasContentImages = parts(c.ContentParts)
 	out.ReasoningParts, out.HasReasoningImages = parts(c.ReasoningParts)
-	for _, call := range c.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, call)
-	}
+	out.ToolCalls = boxed(c.ToolCalls)
 	if c.CacheSeconds > 0 {
 		out.PromptCache = js.Obj("requestStartedAt", float64(started.UnixMilli()), "ttlSeconds", c.CacheSeconds)
 	}
 	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
-	for _, call := range t.Names.Resolve(out.ToolCalls, p.offer.Prompt, append([]string{}, p.offer.Names()...)) {
+	out.Calls = named(t.Names, c.ToolCalls, p, sources, executors)
+	return out
+}
+
+func boxed(calls []*js.Object) (out []any) {
+	for _, call := range calls {
+		out = append(out, call)
+	}
+	return out
+}
+
+// named are the calls of a reply as calls of real tools.
+func named(names rules.ToolNames, calls []*js.Object, p *prompt, sources, executors object) (out []any) {
+	for _, call := range names.Resolve(boxed(calls), p.offer.Prompt, append([]string{}, p.offer.Names()...)) {
 		id := str(obj(call).Get("identifier"))
-		out.Calls = append(out.Calls, obj(call).With("executor", executors.Get(id), "source", sources.Get(id)))
+		out = append(out, obj(call).With("executor", executors.Get(id), "source", sources.Get(id)))
 	}
 	return out
 }
@@ -528,10 +571,15 @@ func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Com
 		out = &stopped
 	}
 	t.show("stream_end", js.Obj("finalContent", out.Content, "grounding", out.Grounding, "reasoning", out.Thinking, "toolsCalling", out.Calls, "usage", out.Usage))
+	if len(out.Calls) == 0 && len(out.ToolCalls) == 0 {
+		t.show("visible_output_end", js.Obj("reason", "final_answer"))
+	}
 	work := rules.WorkAnchor(out, t.id, t.plan.start.GetUserMessageId(), messages)
 	message := rules.FinalMessage(out, p.accounting, work)
 	t.countCall(out.Usage, t.Failed)
 	t.keepAnswer(message, nil)
+	t.stepped()
+	t.reportReply(out)
 	refused := []refusal{}
 	for _, call := range limits.Refused {
 		refused = append(refused, refusal{ID: call.ID, Stale: call.Stale, Limit: call.Limit})
@@ -568,8 +616,14 @@ func (t *turn) keepAnswer(message object, thrown object) {
 	if content, ok := message.Get("content").(string); ok {
 		answer.Content = &content
 	}
-	progress := t.Progress
-	t.write(write{Answer: answer, Progress: &progress})
+	change := write{Answer: answer}
+	if calls, _ := js.AsArray(message.Get("tools")); len(calls) > 0 {
+		progress := t.Progress
+		change.Progress = &progress
+	}
+	// What follows a reply without calls saves the progress: the end of the
+	// turn, a pause, or the next reply.
+	t.write(change)
 }
 
 // interrupted keeps what a stopped call produced.

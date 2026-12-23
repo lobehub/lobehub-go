@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -25,8 +26,10 @@ const (
 
 	deliverers = 4
 	// deliverTime is how long the host may take for one event.
-	deliverTime = 30 * time.Second
+	deliverTime = time.Minute
 	mostDelay   = time.Minute
+	// stepTries is how often a report about a step is sent again.
+	stepTries = 5
 )
 
 // worker is the part of an Engine that changes while it runs.
@@ -60,6 +63,13 @@ func nudge(c chan struct{}) {
 // Drain makes the engine leave: it claims nothing more, lets the model
 // requests and calls in flight end, and passes the turns on.
 func (e *Engine) Drain() { e.drain.Do(func() { close(e.draining) }) }
+
+// Running is how many turns this process holds.
+func (e *Engine) Running() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.running)
+}
 
 // Run works on turns until Drain was called and nothing is left to do. When
 // ctx ends it gives everything up at once.
@@ -170,11 +180,15 @@ func (e *Engine) load() (free int, groups map[string]int, strained bool) {
 	return e.Slots - len(e.running), groups, strained
 }
 
-func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
-	t := &turn{
+func (e *Engine) newTurn(claim *ledger.Claim) *turn {
+	return &turn{
 		Engine: e, id: claim.Turn, claim: claim, signaled: make(chan struct{}, 1), strained: claim.Crashes >= ledger.Strained,
 		log: e.Log.With("turn", claim.Turn, "epoch", claim.Epoch),
 	}
+}
+
+func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
+	t := e.newTurn(claim)
 	e.mu.Lock()
 	e.running[t.id] = t
 	e.groups[group]++
@@ -189,6 +203,9 @@ func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
 			e.mu.Unlock()
 			nudge(e.due)
 			nudge(e.outbox)
+			if e.Viewer != nil {
+				e.Viewer.Show(t.id, Update{Kind: "left"})
+			}
 		}()
 		t.live(ctx)
 	})
@@ -200,6 +217,9 @@ func (t *turn) live(process context.Context) {
 	var keeper sync.WaitGroup
 	keeper.Go(func() { t.keep(ctx, cancel) })
 	err := t.guarded(ctx)
+	if t.alarm != nil {
+		t.alarm.Stop()
+	}
 	cancel(nil)
 	keeper.Wait()
 	switch {
@@ -300,7 +320,16 @@ func (e *Engine) deliver(ctx context.Context) bool {
 	if err = proto.Unmarshal(event.Body, message); err == nil {
 		attempt, cancel := context.WithTimeout(ctx, deliverTime)
 		err = e.Host.OnTurnEvent(attempt, message)
+		if err == nil && e.Viewer != nil && message.GetFinished() != nil {
+			err = e.Viewer.Settle(attempt, message)
+		}
 		cancel()
+		switch connect.CodeOf(err) {
+		case connect.CodeNotFound, connect.CodePermissionDenied, connect.CodeInvalidArgument:
+			// Repeating it changes nothing, and would hold up what follows.
+			e.Log.Error("the host refused an event", "turn", event.Turn, "event", message.GetEventId(), "error", err)
+			err = nil
+		}
 	}
 	if err == nil {
 		err = event.Confirm(ctx)
@@ -310,9 +339,18 @@ func (e *Engine) deliver(ctx context.Context) bool {
 		if event.Tries > 5 {
 			level = slog.LevelError
 		}
-		e.Log.Log(ctx, level, "the host did not take an event", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
+		e.Log.Log(ctx, level, "an event was not delivered", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
 		wait := min(time.Second<<min(event.Tries-1, 6), mostDelay)
-		if err = event.Delay(context.WithoutCancel(ctx), wait); err != nil {
+		delay := event.Delay
+		if message.GetStepCompleted() != nil && event.Tries > stepTries {
+			// It says how far a run is, which is old by now.
+			return event.Confirm(context.WithoutCancel(ctx)) == nil
+		}
+		if message.GetApprovalRequested() != nil || message.GetToolCancelled() != nil || message.GetStepCompleted() != nil {
+			// The others keep their order without these.
+			delay = event.Later
+		}
+		if err = delay(context.WithoutCancel(ctx), wait); err != nil {
 			return false
 		}
 	}

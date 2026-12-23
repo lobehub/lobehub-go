@@ -123,7 +123,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	r.refuse = r.messagesFailure
 	target := strings.TrimSuffix(base, "/") + "/v1/messages"
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, reading: r,
+		Client: AnthropicClient, Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }

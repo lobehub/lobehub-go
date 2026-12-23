@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,5 +130,92 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := run([]string{"-capture", server.URL, "-ca", ca}, strings.NewReader(good), &stdout, io.Discard); code != 1 || len(seen()) != 1 {
 		t.Fatalf("exit %d, %d requests: %s", code, len(seen()), &stdout)
+	}
+}
+
+// blob stores a noisy PNG and returns its name.
+func blob(t *testing.T, dir string, width, height int, level png.CompressionLevel) string {
+	t.Helper()
+	m := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for i := range m.Pix {
+		m.Pix[i] = uint8(i%251) | 0x80
+	}
+	var out bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: level}).Encode(&out, m); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("%x", sha256.Sum256(out.Bytes()))
+	if err := os.WriteFile(filepath.Join(dir, name), out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestOwnPictures(t *testing.T) {
+	server, ca, seen := captureService(t, 400)
+	blobs := t.TempDir()
+	large, small := blob(t, blobs, 2500, 100, png.BestSpeed), blob(t, blobs, 30, 20, png.BestSpeed)
+	// What LobeHub sent has the right size, or not.
+	right, wrong := blob(t, blobs, 2000, 80, png.NoCompression), blob(t, blobs, 2000, 81, png.NoCompression)
+	line := func(op, sent string) string {
+		line := strings.Replace(good, `"content":"hi"`, `"content":[{"type":"image_url","image_url":{"url":"https://a.test/large"}},{"type":"image_url","image_url":{"url":"https://a.test/small"}}]`, 1)
+		line = strings.Replace(line, "op_a", op, 1)
+		return strings.TrimSuffix(line, "}") + `,"assets":{"https://a.test/large":{"source":{"blob":"` + large + `","mimeType":"image/png"}` + sent + `},"https://a.test/small":{"source":{"blob":"` + small + `","mimeType":"image/png"}}}}`
+	}
+	recorded := func(name string) string { return `,"sent":{"blob":"` + name + `","mimeType":"image/png"}` }
+	input := strings.Join([]string{line("op_right", recorded(right)), line("op_wrong", recorded(wrong)), line("op_none", ""), good}, "\n")
+	args := []string{"-capture", server.URL, "-ca", ca, "-blobs", blobs, "-concurrency", "1"}
+
+	if code := run(args, strings.NewReader(input), io.Discard, io.Discard); code != 2 {
+		t.Fatalf("exit %d without the recorded image", code)
+	}
+	before := seen()
+	if len(before) != 3 || !strings.HasPrefix(before[0].path, "/go/op_right.4.1/") {
+		t.Fatalf("%d requests", len(before))
+	}
+	var stdout bytes.Buffer
+	if code := run(append(args, "-pictures", "own"), strings.NewReader(input), &stdout, io.Discard); code != 0 {
+		t.Fatalf("exit %d: %s", code, &stdout)
+	}
+	after := seen()[3:]
+	if len(after) != 4 || !strings.HasPrefix(after[0].path, "/go/op_right-own.4.1/") || after[0].body == before[0].body || after[0].body != after[1].body || after[3].body != before[2].body {
+		t.Fatalf("%d requests", len(after))
+	}
+	type picture struct {
+		Legacy, Own struct {
+			Width, Height int
+			Steps         []int
+		}
+		SameShape *bool
+	}
+	var got []string
+	for text := range strings.Lines(stdout.String()) {
+		var result struct {
+			Op       string
+			Pictures *struct {
+				OnlyDifference *bool
+				Difference     string
+				Images         []picture
+			}
+		}
+		if err := json.Unmarshal([]byte(text), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Pictures == nil {
+			got = append(got, result.Op)
+			continue
+		}
+		p := result.Pictures.Images[0]
+		say := func(b *bool) string {
+			if b == nil {
+				return "unknown"
+			}
+			return fmt.Sprint(*b)
+		}
+		got = append(got, fmt.Sprintf("%s %d only %s same %s %d×%d %v %v", result.Op, len(result.Pictures.Images), say(result.Pictures.OnlyDifference), say(p.SameShape), p.Own.Width, p.Own.Height, p.Own.Steps, p.Legacy.Steps))
+	}
+	want := []string{"op_right 1 only true same true 2000×80 [0] [0]", "op_wrong 1 only true same false 2000×80 [0] []", "op_none 1 only unknown same unknown 2000×80 [0] []", "op_a"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got\n%s\n%s", strings.Join(got, "\n"), &stdout)
 	}
 }

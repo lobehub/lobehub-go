@@ -98,7 +98,6 @@ type SignalRequest struct {
 	//	*SignalRequest_ToolInput
 	//	*SignalRequest_ClaimClientTool
 	//	*SignalRequest_PlanUpdate
-	//	*SignalRequest_ExternalEvents
 	Kind          isSignalRequest_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -259,15 +258,6 @@ func (x *SignalRequest) GetPlanUpdate() *PlanUpdate {
 	return nil
 }
 
-func (x *SignalRequest) GetExternalEvents() *ExternalEvents {
-	if x != nil {
-		if x, ok := x.Kind.(*SignalRequest_ExternalEvents); ok {
-			return x.ExternalEvents
-		}
-	}
-	return nil
-}
-
 type isSignalRequest_Kind interface {
 	isSignalRequest_Kind()
 }
@@ -312,10 +302,6 @@ type SignalRequest_PlanUpdate struct {
 	PlanUpdate *PlanUpdate `protobuf:"bytes,14,opt,name=plan_update,json=planUpdate,proto3,oneof"`
 }
 
-type SignalRequest_ExternalEvents struct {
-	ExternalEvents *ExternalEvents `protobuf:"bytes,15,opt,name=external_events,json=externalEvents,proto3,oneof"`
-}
-
 func (*SignalRequest_Stop) isSignalRequest_Kind() {}
 
 func (*SignalRequest_SwitchModel) isSignalRequest_Kind() {}
@@ -336,18 +322,14 @@ func (*SignalRequest_ClaimClientTool) isSignalRequest_Kind() {}
 
 func (*SignalRequest_PlanUpdate) isSignalRequest_Kind() {}
 
-func (*SignalRequest_ExternalEvents) isSignalRequest_Kind() {}
-
 type SignalResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Status      SignalStatus           `protobuf:"varint,1,opt,name=status,proto3,enum=lobehub.loop.v1.SignalStatus" json:"status,omitempty"`
 	AcceptedSeq uint64                 `protobuf:"varint,2,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
 	// What a conflicting or ended signal found instead.
 	CurrentJson string `protobuf:"bytes,3,opt,name=current_json,json=currentJson,proto3" json:"current_json,omitempty"`
-	// Steers an external agent may take in, answering external_events.
-	Steers []*Steer `protobuf:"bytes,4,rep,name=steers,proto3" json:"steers,omitempty"`
 	// Grant to execute a claimed client tool.
-	Grant         string `protobuf:"bytes,5,opt,name=grant,proto3" json:"grant,omitempty"`
+	Grant         string `protobuf:"bytes,4,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,13 +383,6 @@ func (x *SignalResponse) GetCurrentJson() string {
 		return x.CurrentJson
 	}
 	return ""
-}
-
-func (x *SignalResponse) GetSteers() []*Steer {
-	if x != nil {
-		return x.Steers
-	}
-	return nil
 }
 
 func (x *SignalResponse) GetGrant() string {
@@ -1086,75 +1061,6 @@ func (x *PlanUpdate) GetDevice() *Device {
 	return nil
 }
 
-type ExternalEvents struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	SessionId  string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	FirstSeq   uint64                 `protobuf:"varint,2,opt,name=first_seq,json=firstSeq,proto3" json:"first_seq,omitempty"`
-	EventsJson []string               `protobuf:"bytes,3,rep,name=events_json,json=eventsJson,proto3" json:"events_json,omitempty"`
-	// Steers the session has read.
-	ReadSteerIds  []string `protobuf:"bytes,4,rep,name=read_steer_ids,json=readSteerIds,proto3" json:"read_steer_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ExternalEvents) Reset() {
-	*x = ExternalEvents{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ExternalEvents) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ExternalEvents) ProtoMessage() {}
-
-func (x *ExternalEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ExternalEvents.ProtoReflect.Descriptor instead.
-func (*ExternalEvents) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *ExternalEvents) GetSessionId() string {
-	if x != nil {
-		return x.SessionId
-	}
-	return ""
-}
-
-func (x *ExternalEvents) GetFirstSeq() uint64 {
-	if x != nil {
-		return x.FirstSeq
-	}
-	return 0
-}
-
-func (x *ExternalEvents) GetEventsJson() []string {
-	if x != nil {
-		return x.EventsJson
-	}
-	return nil
-}
-
-func (x *ExternalEvents) GetReadSteerIds() []string {
-	if x != nil {
-		return x.ReadSteerIds
-	}
-	return nil
-}
-
 type ToolResult struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	DispatchId   string                 `protobuf:"bytes,1,opt,name=dispatch_id,json=dispatchId,proto3" json:"dispatch_id,omitempty"`
@@ -1177,7 +1083,7 @@ type ToolResult struct {
 
 func (x *ToolResult) Reset() {
 	*x = ToolResult{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1189,7 +1095,7 @@ func (x *ToolResult) String() string {
 func (*ToolResult) ProtoMessage() {}
 
 func (x *ToolResult) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1202,7 +1108,7 @@ func (x *ToolResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolResult.ProtoReflect.Descriptor instead.
 func (*ToolResult) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{13}
+	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ToolResult) GetDispatchId() string {
@@ -1286,7 +1192,7 @@ var File_lobehub_loop_v1_signal_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\n" +
-	"\x1clobehub/loop/v1/signal.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\"\xc4\x06\n" +
+	"\x1clobehub/loop/v1/signal.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\"\xf8\x05\n" +
 	"\rSignalRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x1b\n" +
 	"\tsignal_id\x18\x02 \x01(\tR\bsignalId\x12\x19\n" +
@@ -1306,15 +1212,13 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"tool_input\x18\f \x01(\v2\x1a.lobehub.loop.v1.ToolInputH\x00R\ttoolInput\x12N\n" +
 	"\x11claim_client_tool\x18\r \x01(\v2 .lobehub.loop.v1.ClaimClientToolH\x00R\x0fclaimClientTool\x12>\n" +
 	"\vplan_update\x18\x0e \x01(\v2\x1b.lobehub.loop.v1.PlanUpdateH\x00R\n" +
-	"planUpdate\x12J\n" +
-	"\x0fexternal_events\x18\x0f \x01(\v2\x1f.lobehub.loop.v1.ExternalEventsH\x00R\x0eexternalEventsB\x06\n" +
-	"\x04kind\"\xd3\x01\n" +
+	"planUpdateB\x06\n" +
+	"\x04kind\"\xa3\x01\n" +
 	"\x0eSignalResponse\x125\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x1d.lobehub.loop.v1.SignalStatusR\x06status\x12!\n" +
 	"\faccepted_seq\x18\x02 \x01(\x04R\vacceptedSeq\x12!\n" +
-	"\fcurrent_json\x18\x03 \x01(\tR\vcurrentJson\x12.\n" +
-	"\x06steers\x18\x04 \x03(\v2\x16.lobehub.loop.v1.SteerR\x06steers\x12\x14\n" +
-	"\x05grant\x18\x05 \x01(\tR\x05grant\"\x1e\n" +
+	"\fcurrent_json\x18\x03 \x01(\tR\vcurrentJson\x12\x14\n" +
+	"\x05grant\x18\x04 \x01(\tR\x05grant\"\x1e\n" +
 	"\x04Stop\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x9d\x01\n" +
 	"\vSwitchModel\x121\n" +
@@ -1374,14 +1278,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x14materials_patch_json\x18\x01 \x01(\tR\x12materialsPatchJson\x12+\n" +
 	"\x05tools\x18\x02 \x03(\v2\x15.lobehub.loop.v1.ToolR\x05tools\x12(\n" +
 	"\x10removed_tool_ids\x18\x03 \x03(\tR\x0eremovedToolIds\x12/\n" +
-	"\x06device\x18\x04 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\x93\x01\n" +
-	"\x0eExternalEvents\x12\x1d\n" +
-	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
-	"\tfirst_seq\x18\x02 \x01(\x04R\bfirstSeq\x12\x1f\n" +
-	"\vevents_json\x18\x03 \x03(\tR\n" +
-	"eventsJson\x12$\n" +
-	"\x0eread_steer_ids\x18\x04 \x03(\tR\freadSteerIds\"\xea\x02\n" +
+	"\x06device\x18\x04 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\xea\x02\n" +
 	"\n" +
 	"ToolResult\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
@@ -1420,7 +1317,7 @@ func file_lobehub_loop_v1_signal_proto_rawDescGZIP() []byte {
 }
 
 var file_lobehub_loop_v1_signal_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_lobehub_loop_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_lobehub_loop_v1_signal_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_lobehub_loop_v1_signal_proto_goTypes = []any{
 	(SignalStatus)(0),       // 0: lobehub.loop.v1.SignalStatus
 	(*SignalRequest)(nil),   // 1: lobehub.loop.v1.SignalRequest
@@ -1435,12 +1332,11 @@ var file_lobehub_loop_v1_signal_proto_goTypes = []any{
 	(*ToolInput)(nil),       // 10: lobehub.loop.v1.ToolInput
 	(*ClaimClientTool)(nil), // 11: lobehub.loop.v1.ClaimClientTool
 	(*PlanUpdate)(nil),      // 12: lobehub.loop.v1.PlanUpdate
-	(*ExternalEvents)(nil),  // 13: lobehub.loop.v1.ExternalEvents
-	(*ToolResult)(nil),      // 14: lobehub.loop.v1.ToolResult
-	(*ModelRoute)(nil),      // 15: lobehub.loop.v1.ModelRoute
-	(*Approval)(nil),        // 16: lobehub.loop.v1.Approval
-	(*Tool)(nil),            // 17: lobehub.loop.v1.Tool
-	(*Device)(nil),          // 18: lobehub.loop.v1.Device
+	(*ToolResult)(nil),      // 13: lobehub.loop.v1.ToolResult
+	(*ModelRoute)(nil),      // 14: lobehub.loop.v1.ModelRoute
+	(*Approval)(nil),        // 15: lobehub.loop.v1.Approval
+	(*Tool)(nil),            // 16: lobehub.loop.v1.Tool
+	(*Device)(nil),          // 17: lobehub.loop.v1.Device
 }
 var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	3,  // 0: lobehub.loop.v1.SignalRequest.stop:type_name -> lobehub.loop.v1.Stop
@@ -1449,23 +1345,21 @@ var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	6,  // 3: lobehub.loop.v1.SignalRequest.withdraw_steer:type_name -> lobehub.loop.v1.WithdrawSteer
 	7,  // 4: lobehub.loop.v1.SignalRequest.finish_early:type_name -> lobehub.loop.v1.FinishEarly
 	8,  // 5: lobehub.loop.v1.SignalRequest.decision:type_name -> lobehub.loop.v1.Decision
-	14, // 6: lobehub.loop.v1.SignalRequest.tool_result:type_name -> lobehub.loop.v1.ToolResult
+	13, // 6: lobehub.loop.v1.SignalRequest.tool_result:type_name -> lobehub.loop.v1.ToolResult
 	10, // 7: lobehub.loop.v1.SignalRequest.tool_input:type_name -> lobehub.loop.v1.ToolInput
 	11, // 8: lobehub.loop.v1.SignalRequest.claim_client_tool:type_name -> lobehub.loop.v1.ClaimClientTool
 	12, // 9: lobehub.loop.v1.SignalRequest.plan_update:type_name -> lobehub.loop.v1.PlanUpdate
-	13, // 10: lobehub.loop.v1.SignalRequest.external_events:type_name -> lobehub.loop.v1.ExternalEvents
-	0,  // 11: lobehub.loop.v1.SignalResponse.status:type_name -> lobehub.loop.v1.SignalStatus
-	5,  // 12: lobehub.loop.v1.SignalResponse.steers:type_name -> lobehub.loop.v1.Steer
-	15, // 13: lobehub.loop.v1.SwitchModel.route:type_name -> lobehub.loop.v1.ModelRoute
-	9,  // 14: lobehub.loop.v1.Decision.answer:type_name -> lobehub.loop.v1.ToolAnswer
-	16, // 15: lobehub.loop.v1.Decision.approval:type_name -> lobehub.loop.v1.Approval
-	17, // 16: lobehub.loop.v1.PlanUpdate.tools:type_name -> lobehub.loop.v1.Tool
-	18, // 17: lobehub.loop.v1.PlanUpdate.device:type_name -> lobehub.loop.v1.Device
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	0,  // 10: lobehub.loop.v1.SignalResponse.status:type_name -> lobehub.loop.v1.SignalStatus
+	14, // 11: lobehub.loop.v1.SwitchModel.route:type_name -> lobehub.loop.v1.ModelRoute
+	9,  // 12: lobehub.loop.v1.Decision.answer:type_name -> lobehub.loop.v1.ToolAnswer
+	15, // 13: lobehub.loop.v1.Decision.approval:type_name -> lobehub.loop.v1.Approval
+	16, // 14: lobehub.loop.v1.PlanUpdate.tools:type_name -> lobehub.loop.v1.Tool
+	17, // 15: lobehub.loop.v1.PlanUpdate.device:type_name -> lobehub.loop.v1.Device
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_signal_proto_init() }
@@ -1485,7 +1379,6 @@ func file_lobehub_loop_v1_signal_proto_init() {
 		(*SignalRequest_ToolInput)(nil),
 		(*SignalRequest_ClaimClientTool)(nil),
 		(*SignalRequest_PlanUpdate)(nil),
-		(*SignalRequest_ExternalEvents)(nil),
 	}
 	file_lobehub_loop_v1_signal_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
@@ -1494,7 +1387,7 @@ func file_lobehub_loop_v1_signal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_signal_proto_rawDesc), len(file_lobehub_loop_v1_signal_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

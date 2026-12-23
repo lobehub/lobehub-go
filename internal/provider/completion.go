@@ -178,6 +178,11 @@ func jsonType(value any) string {
 	return "undefined"
 }
 
+// MergeToolCalls adds the data of a tool_calls event to the calls so far.
+func MergeToolCalls(calls []*js.Object, data any) []*js.Object {
+	return mergeToolCalls(calls, items(data, "value", "forEach"))
+}
+
 // mergeToolCalls is parseToolCalls.
 func mergeToolCalls(calls []*js.Object, chunk []any) []*js.Object {
 	if len(calls) == 0 {

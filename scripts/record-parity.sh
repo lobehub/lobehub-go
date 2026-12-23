@@ -22,6 +22,8 @@ if [ "$#" -lt 4 ]; then
   tsx scripts/record-costs.mts "$root" "$seed" 1 > "$vectors/costs.jsonl"
   tsx scripts/record-signatures.mts "$root" > "$vectors/signatures.jsonl"
   tsx scripts/record-copilot.mts "$root" > "$vectors/copilot.jsonl"
+  tsx scripts/record-upstream.mts "$root" > internal/upstream/testdata/upstream.jsonl
+  tsx scripts/record-images.mts "$root" > internal/picture/testdata/images.jsonl
 else
   EVERY_MODEL=1 tsx scripts/record-costs.mts "$root" "$seed" 12 > "$vectors/costs.jsonl"
 fi

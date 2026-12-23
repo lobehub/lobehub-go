@@ -141,10 +141,7 @@ func (s *Store) finish(ctx context.Context, t Turn, end End) error {
 		if err := q.FinishOperation(ctx, p); err != nil {
 			return err
 		}
-		if err := release(ctx, q, t, end); err != nil {
-			return err
-		}
-		return refreshTopicUsage(ctx, q, t)
+		return release(ctx, q, t, end)
 	})
 }
 
@@ -168,16 +165,23 @@ func release(ctx context.Context, q *db.Queries, t Turn, end End) error {
 		if err := q.ReleaseThreadBranch(ctx, db.ReleaseThreadBranchParams{ID: *t.ThreadID, OperationID: t.ID, TailMessageID: opt(end.TailID)}); err != nil {
 			return err
 		}
-		return settleThread(ctx, q, t, end)
+		if err := settleThread(ctx, q, t, end); err != nil {
+			return err
+		}
+		return refreshTopicUsage(ctx, q, t)
 	}
-	if err := q.ReleaseTopicBranch(ctx, db.ReleaseTopicBranchParams{ID: t.TopicID, OperationID: t.ID, TailMessageID: opt(end.TailID)}); err != nil {
+	usage, err := readTopicUsage(ctx, q, t)
+	if err != nil {
 		return err
 	}
 	status := "active"
 	if end.Status == "done" {
 		status = "unread"
 	}
-	return q.SettleTopic(ctx, db.SettleTopicParams{ID: t.TopicID, OperationID: t.ID, Status: status})
+	return q.SettleTopic(ctx, db.SettleTopicParams{
+		ID: t.TopicID, OperationID: t.ID, Status: status, TailMessageID: opt(end.TailID), Usage: usage.Usage, Cost: usage.Cost, TotalCost: usage.TotalCost,
+		TotalInputTokens: usage.TotalInputTokens, TotalOutputTokens: usage.TotalOutputTokens, TotalTokens: usage.TotalTokens,
+	})
 }
 
 // The baseline is what earlier runs of a thread used before it was claimed.

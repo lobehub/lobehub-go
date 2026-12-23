@@ -58,6 +58,23 @@ type response struct {
 // ErrRejected marks an explicit refusal. Repeating the same event cannot help.
 var ErrRejected = errors.New("gateway rejected")
 
+// Rejection is an ErrRejected with the reason.
+type Rejection struct{ Frame, Code string }
+
+func (r *Rejection) Error() string { return fmt.Sprintf("%v %s: %s", ErrRejected, r.Frame, r.Code) }
+
+func (r *Rejection) Is(target error) bool { return target == ErrRejected }
+
+// Lost tells that this publisher has nothing more to say: a later owner took
+// over, or the operation has ended.
+func (r *Rejection) Lost() bool {
+	switch r.Code {
+	case "stale_publisher", "identity_conflict", "already_ended", "event_conflict":
+		return true
+	}
+	return false
+}
+
 type Publisher struct {
 	mu   sync.Mutex
 	ws   *websocket.Conn
@@ -122,7 +139,7 @@ func (p *Publisher) exchange(ctx context.Context, f frame) error {
 		return fmt.Errorf("gateway receive: %w", err)
 	}
 	if reply.Type == "reject" {
-		return fmt.Errorf("%w %s: %s", ErrRejected, f.Type, reply.Code)
+		return &Rejection{f.Type, reply.Code}
 	}
 	if reply.Type != "ack" || reply.EventID != f.EventID {
 		return errors.New("gateway reply mismatch")

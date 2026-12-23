@@ -87,6 +87,11 @@ type state struct {
 	Results   map[string][]byte `json:"results,omitempty"`
 	Decisions [][]byte          `json:"decisions,omitempty"`
 
+	// StepAt is when the current step began, Track what reports about steps
+	// repeat.
+	StepAt int64    `json:"stepAt,omitempty"`
+	Track  tracking `json:"track,omitzero"`
+
 	// Rows is the number of saved rows, Fixes of changes to older ones.
 	Rows  int `json:"rows"`
 	Fixes int `json:"fixes,omitempty"`
@@ -142,7 +147,7 @@ func (w *write) apply(ctx context.Context, db Store, turn store.Turn) error {
 	case w.Drop != "":
 		return db.DropAnswer(ctx, turn, w.Drop)
 	case w.Answer != nil:
-		return db.SaveAnswer(ctx, turn, *w.Answer, progress, w.Refused)
+		return db.SaveAnswer(ctx, turn, *w.Answer, w.Progress, w.Refused)
 	case w.Tools != nil:
 		return db.OpenTools(ctx, turn, w.Parent, w.Tools)
 	case w.Result != nil:
@@ -276,6 +281,7 @@ func (t *turn) flush(ctx context.Context) error {
 		}
 		t.writes = t.writes[1:]
 	}
+	t.showTold()
 	return nil
 }
 

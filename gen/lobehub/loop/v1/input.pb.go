@@ -856,8 +856,11 @@ type TurnLimits struct {
 	// Zero means no deadline. Only set when the caller asked for a timeout.
 	DeadlineMs      int64  `protobuf:"varint,3,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
 	ResultMaxLength uint32 `protobuf:"varint,4,opt,name=result_max_length,json=resultMaxLength,proto3" json:"result_max_length,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Zero means none. A turn that still runs or waits then is stopped, and its
+	// Finished says "timeout". Set for children only.
+	StopMs        int64 `protobuf:"varint,5,opt,name=stop_ms,json=stopMs,proto3" json:"stop_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TurnLimits) Reset() {
@@ -914,6 +917,13 @@ func (x *TurnLimits) GetDeadlineMs() int64 {
 func (x *TurnLimits) GetResultMaxLength() uint32 {
 	if x != nil {
 		return x.ResultMaxLength
+	}
+	return 0
+}
+
+func (x *TurnLimits) GetStopMs() int64 {
+	if x != nil {
+		return x.StopMs
 	}
 	return 0
 }
@@ -1083,14 +1093,15 @@ const file_lobehub_loop_v1_input_proto_rawDesc = "" +
 	"\x0fprovider_row_id\x18\x02 \x01(\tR\rproviderRowId\"i\n" +
 	"\vCompression\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12@\n" +
-	"\rsummary_route\x18\x02 \x01(\v2\x1b.lobehub.loop.v1.ModelRouteR\fsummaryRoute\"\x91\x01\n" +
+	"\rsummary_route\x18\x02 \x01(\v2\x1b.lobehub.loop.v1.ModelRouteR\fsummaryRoute\"\xaa\x01\n" +
 	"\n" +
 	"TurnLimits\x12\x1b\n" +
 	"\tmax_steps\x18\x01 \x01(\rR\bmaxSteps\x12\x19\n" +
 	"\bmax_cost\x18\x02 \x01(\x01R\amaxCost\x12\x1f\n" +
 	"\vdeadline_ms\x18\x03 \x01(\x03R\n" +
 	"deadlineMs\x12*\n" +
-	"\x11result_max_length\x18\x04 \x01(\rR\x0fresultMaxLength\"\x8d\x01\n" +
+	"\x11result_max_length\x18\x04 \x01(\rR\x0fresultMaxLength\x12\x17\n" +
+	"\astop_ms\x18\x05 \x01(\x03R\x06stopMs\"\x8d\x01\n" +
 	"\vTracePolicy\x12\x16\n" +
 	"\x06record\x18\x01 \x01(\bR\x06record\x12\x16\n" +
 	"\x06prefix\x18\x02 \x01(\tR\x06prefix\x12%\n" +

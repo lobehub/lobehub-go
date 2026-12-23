@@ -87,7 +87,7 @@ func (c *conversion) huggingFaceRequest(payload *js.Object, base string) (*Reque
 	}
 	r.thoughtScope = c.signatureScope("thought_signature", model, "chat_completions")
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)), reading: r,
+		Client: HuggingFaceClient, Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)), reading: r,
 	}, nil
 }
 

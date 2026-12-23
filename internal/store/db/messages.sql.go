@@ -69,6 +69,15 @@ func (q *Queries) DeleteEmptyAnswer(ctx context.Context, arg DeleteEmptyAnswerPa
 	return err
 }
 
+const lockMessage = `-- name: LockMessage :exec
+SELECT id FROM messages WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockMessage(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, lockMessage, id)
+	return err
+}
+
 const openAnswer = `-- name: OpenAnswer :exec
 INSERT INTO messages (id, role, content, parent_id, user_id, workspace_id, agent_id, group_id,
   topic_id, thread_id, model, provider, metadata)
@@ -317,4 +326,15 @@ func (q *Queries) SaveToolPlugin(ctx context.Context, arg SaveToolPluginParams) 
 		arg.ID,
 	)
 	return err
+}
+
+const toolIsAborted = `-- name: ToolIsAborted :one
+SELECT EXISTS (SELECT 1 FROM message_plugins WHERE id = $1 AND intervention ->> 'status' = 'aborted')::bool AS aborted
+`
+
+func (q *Queries) ToolIsAborted(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, toolIsAborted, id)
+	var aborted bool
+	err := row.Scan(&aborted)
+	return aborted, err
 }

@@ -202,8 +202,8 @@ func normalizeType(mime string) string {
 	return strings.ToLower(js.Trim(mime))
 }
 
-// resolveBytesType is resolveMimeTypeFromBytes.
-func resolveBytesType(declared string, b []byte) string {
+// FileType is resolveMimeTypeFromBytes: what a file is, whatever its server said.
+func FileType(declared string, b []byte) string {
 	if sniffed := normalizeType(sniffType(b)); sniffed != "" {
 		return sniffed
 	}

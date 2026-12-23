@@ -63,20 +63,30 @@ UPDATE topics SET
 WHERE id = @id;
 
 -- name: SettleTopic :exec
--- Only the turn that holds the running mark drops it. A user who changed the
--- status meanwhile keeps it.
+-- Stores the usage and lets go of the topic in one write. Only the turn that
+-- holds the running mark or the branch drops it. A user who changed the status
+-- meanwhile keeps it.
 UPDATE topics SET
-  metadata = metadata || jsonb_build_object('lastSettledOperationId', @operation_id::text, 'runningOperation', NULL),
-  status = CASE WHEN status IN ('running', 'waitingForHuman') THEN @status::text ELSE status END,
-  updated_at = greatest(updated_at, clock_timestamp())
-WHERE id = @id AND metadata #>> '{runningOperation,operationId}' = @operation_id::text;
-
--- name: ReleaseTopicBranch :exec
-UPDATE topics SET metadata = jsonb_set(metadata, '{loopBranch}', (metadata -> 'loopBranch') || jsonb_build_object(
-  'activeTurnId', NULL,
-  'historyRev', (metadata #>> '{loopBranch,historyRev}')::bigint + 1,
-  'tailMessageId', coalesce(sqlc.narg(tail_message_id)::text, metadata #>> '{loopBranch,tailMessageId}')))
-WHERE id = @id AND metadata #>> '{loopBranch,activeTurnId}' = @operation_id::text;
+  usage = @usage,
+  cost = @cost,
+  total_cost = @total_cost,
+  total_input_tokens = @total_input_tokens,
+  total_output_tokens = @total_output_tokens,
+  total_tokens = @total_tokens,
+  metadata = CASE WHEN metadata #>> '{loopBranch,activeTurnId}' = @operation_id::text
+    THEN jsonb_set(metadata, '{loopBranch}', (metadata -> 'loopBranch') || jsonb_build_object(
+      'activeTurnId', NULL,
+      'historyRev', (metadata #>> '{loopBranch,historyRev}')::bigint + 1,
+      'tailMessageId', coalesce(sqlc.narg(tail_message_id)::text, metadata #>> '{loopBranch,tailMessageId}')))
+    ELSE metadata END
+    || CASE WHEN metadata #>> '{runningOperation,operationId}' = @operation_id::text
+    THEN jsonb_build_object('lastSettledOperationId', @operation_id::text, 'runningOperation', NULL)
+    ELSE '{}' END,
+  status = CASE WHEN metadata #>> '{runningOperation,operationId}' = @operation_id::text AND status IN ('running', 'waitingForHuman')
+    THEN @status::text ELSE status END,
+  updated_at = CASE WHEN metadata #>> '{runningOperation,operationId}' = @operation_id::text
+    THEN greatest(updated_at, clock_timestamp()) ELSE updated_at END
+WHERE id = @id;
 
 -- name: ReleaseThreadBranch :exec
 UPDATE threads SET metadata = jsonb_set(metadata, '{loopBranch}', (metadata -> 'loopBranch') || jsonb_build_object(

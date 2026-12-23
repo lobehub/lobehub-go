@@ -1,5 +1,5 @@
 -- id, signal ID, digest, body, kind, subject, queued, limit, client or grant,
--- new grant
+-- new grant, channel, batch, size of the batch
 local signal, digest, body, kind, subject = ARGV[2], ARGV[3], ARGV[4], ARGV[5], ARGV[6]
 local phase = get("phase")
 if not phase then return {"missing"} end
@@ -27,14 +27,22 @@ end
 
 -- An action is decided once and a dispatch has one result, whatever the ID of
 -- the signal that brings it.
+local batch, size = ARGV[12], tonumber(ARGV[13])
 local once = (kind == "decision" and "decision:" .. subject) or (kind == "result" and "result:" .. subject)
 if once then
   local first = redis.call("HGET", inbox, once)
   if first then
     if same(first) then return {"duplicate", seqOf(first)} end
-    redis.call("HSETNX", inbox, "disputed:" .. subject, body)
-    return {"conflict", once}
+    -- Decisions made together count once all of them arrived. Whoever sent some
+    -- of them and had another refused gave up, so the calls are open again.
+    local other = redis.call("HGET", inbox, "batch:" .. subject)
+    if not other or other == batch or tonumber(redis.call("HGET", inbox, "missing:" .. other)) <= 0 then
+      redis.call("HSETNX", inbox, "disputed:" .. subject, body)
+      return {"conflict", once}
+    end
+    redis.call("HSET", inbox, "void:" .. other, 1)
   end
+  if batch ~= "" and redis.call("HEXISTS", inbox, "void:" .. batch) == 1 then return {"conflict", "batch"} end
 end
 if phase == "sealed" then return {"sealed"} end
 if phase == "finished" then return {"ended"} end
@@ -66,8 +74,16 @@ elseif kind == "withdraw" then
 end
 redis.call("HSET", inbox, "n:" .. seq, body, "id:" .. signal, seq .. ":" .. digest)
 if once then redis.call("HSET", inbox, once, seq .. ":" .. digest) end
+if kind == "decision" then
+  redis.call("HDEL", inbox, "batch:" .. subject)
+  if batch ~= "" then
+    redis.call("HSETNX", inbox, "missing:" .. batch, size)
+    redis.call("HINCRBY", inbox, "missing:" .. batch, -1)
+    redis.call("HSET", inbox, "batch:" .. subject, batch)
+  end
+end
 set("accepted", seq)
-if kind == "stop" or kind == "decision" or kind == "result" or kind == "input" or kind == "external" then
+if kind == "stop" or kind == "decision" or kind == "result" or kind == "input" then
   set("wake", seq)
   if phase == "parked" then wake(now) end
 end

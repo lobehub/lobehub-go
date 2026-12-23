@@ -43,3 +43,9 @@ func (e *Event) Delay(ctx context.Context, wait time.Duration) error {
 	_, _, err := e.l.run(ctx, eventScript, e.Turn, "retry", wait.Milliseconds())
 	return err
 }
+
+// Later delays the event and lets the ones behind it go first.
+func (e *Event) Later(ctx context.Context, wait time.Duration) error {
+	_, _, err := e.l.run(ctx, eventScript, e.Turn, "later", wait.Milliseconds(), e.Body)
+	return err
+}

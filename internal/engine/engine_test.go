@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
@@ -28,15 +26,18 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/testdb"
 	"github.com/lobehub/lobehub-go/internal/testredis"
 )
 
 // world is a LobeHub with real stores around the engine, and a scripted model
 // and host.
 type world struct {
-	t       *testing.T
-	redis   *redis.Client
-	sql     *pgxpool.Pool
+	t     *testing.T
+	redis *redis.Client
+	sql   *pgxpool.Pool
+	// worker may do less in the database.
+	worker  *pgxpool.Pool
 	dep     string
 	engines atomic.Int32
 
@@ -50,6 +51,13 @@ type world struct {
 	// events are what the host confirmed.
 	events []*loopv1.TurnEvent
 	shown  []Update
+	// pieces arrive before each reply.
+	pieces []provider.Event
+	// look is asked while something is shown.
+	look      func(Update)
+	settled   []*loopv1.TurnEvent
+	refuses   func(*loopv1.TurnEvent) error
+	unsettled error
 
 	// cut ends the worker before or after its nth change of the database.
 	cut     int
@@ -58,6 +66,8 @@ type world struct {
 
 	denied    string
 	revoked   []string
+	images    []string
+	noFiles   bool
 	snapshots map[string]object
 }
 
@@ -68,29 +78,16 @@ type (
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	url := os.Getenv("LOOP_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LOOP_TEST_DATABASE_URL is not set")
-	}
+	t.Parallel()
 	w := &world{t: t, dep: "engine-" + strings.ToLower(rand.Text()), tools: map[string]tool{}, snapshots: map[string]object{}}
 	var err error
 	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
 	w.ok(err)
-	admin, err := pgx.Connect(t.Context(), url)
-	w.ok(err)
-	schema := strings.ReplaceAll(w.dep, "-", "_")
-	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+schema)
-	w.ok(err)
-	config, err := pgxpool.ParseConfig(url)
-	w.ok(err)
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	w.sql, err = pgxpool.NewWithConfig(t.Context(), config)
-	w.ok(err)
+	var address string
+	w.sql, address = testdb.Open(t)
+	w.worker = testdb.Connect(t, address)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		w.sql.Close()
-		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		_ = admin.Close(ctx)
 		for i := range durable.Partitions {
 			if keys, _ := w.redis.Keys(ctx, durable.Prefix(w.dep, i)+"*").Result(); len(keys) > 0 {
 				w.redis.Del(ctx, keys...)
@@ -98,9 +95,6 @@ func newWorld(t *testing.T) *world {
 		}
 		_ = w.redis.Close()
 	})
-	tables, err := os.ReadFile("../store/schema.sql")
-	w.ok(err)
-	w.exec(strings.ReplaceAll(string(tables), `"public".`, ""))
 	w.exec(`INSERT INTO users (id) VALUES ('u')`)
 	w.exec(`INSERT INTO topics (id, user_id, status, metadata) VALUES ('tpc', 'u', 'running',
 		'{"runningOperation":{"operationId":"op"},"loopBranch":{"id":"b","activeTurnId":"op","generation":1,"historyRev":4,"tailMessageId":"q"}}')`)
@@ -146,7 +140,12 @@ func (w *world) is(want, sql string, args ...any) {
 	}
 }
 
-func (w *world) Call(ctx context.Context, r *Request, _ func(provider.Event) error) (*provider.Completion, error) {
+func (w *world) Call(ctx context.Context, r *Request, receive func(provider.Event) error) (*provider.Completion, error) {
+	for _, piece := range w.pieces {
+		if err := receive(piece); err != nil {
+			return nil, err
+		}
+	}
 	w.mu.Lock()
 	next := w.replies[min(len(w.requests), len(w.replies)-1)]
 	w.requests = append(w.requests, r)
@@ -155,6 +154,9 @@ func (w *world) Call(ctx context.Context, r *Request, _ func(provider.Event) err
 }
 
 func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	if r.GetIdentifier() == InternalTool {
+		return w.internal(r, receive)
+	}
 	w.mu.Lock()
 	w.calls = append(w.calls, r)
 	run := w.tools[r.GetApiName()]
@@ -165,9 +167,38 @@ func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, r
 	return run(ctx, r, receive)
 }
 
+// internal is what the host does for the engine itself.
+func (w *world) internal(r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	arguments, state := must(js.Parse(r.GetArgumentsJson())).(object), object(nil)
+	switch r.GetApiName() {
+	case "check_context_sources":
+		out := []any{}
+		for _, id := range list(arguments.Get("ids")) {
+			if slices.Contains(w.revoked, str(id)) {
+				out = append(out, id)
+			}
+		}
+		state = js.Obj("revoked", out)
+	case "save_generated_image":
+		if w.noFiles {
+			return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: "no storage"}}})
+		}
+		w.images = append(w.images, str(arguments.Get("mimeType"))+" "+str(arguments.Get("data")))
+		state = js.Obj("fileId", "f", "url", "https://files/"+str(arguments.Get("data")))
+	}
+	return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Success: true, StateJson: string(js.Stringify(state))}}})
+}
+
 func (w *world) OnTurnEvent(_ context.Context, event *loopv1.TurnEvent) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.refuses != nil {
+		if err := w.refuses(event); err != nil {
+			return err
+		}
+	}
 	// An event can arrive again under its ID.
 	if !slices.ContainsFunc(w.events, func(e *loopv1.TurnEvent) bool { return e.GetEventId() == event.GetEventId() }) {
 		w.events = append(w.events, event)
@@ -179,17 +210,6 @@ func (w *world) Allowed(context.Context, *loopv1.StartRequest) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.denied, nil
-}
-
-func (w *world) Revoked(_ context.Context, _ *loopv1.StartRequest, ids []string) (out []string, _ error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, id := range ids {
-		if slices.Contains(w.revoked, id) {
-			out = append(out, id)
-		}
-	}
-	return out, nil
 }
 
 func (w *world) Load(_ context.Context, _ string, ids []string) (map[string]object, error) {
@@ -214,9 +234,19 @@ func (w *world) Commit(_ context.Context, _, id string, snapshot object) (object
 }
 
 func (w *world) Show(_ string, u Update) {
+	if w.look != nil {
+		w.look(u)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.shown = append(w.shown, u)
+}
+
+func (w *world) Settle(_ context.Context, ended *loopv1.TurnEvent) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.settled = append(w.settled, ended)
+	return w.unsettled
 }
 
 func (w *world) ledger(release string) *ledger.Ledger {
@@ -257,7 +287,7 @@ func (f *frail) around(ctx context.Context, change func() error) error {
 	return err
 }
 
-func (f *frail) SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p store.Progress, r []store.NewTool) error {
+func (f *frail) SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p *store.Progress, r []store.NewTool) error {
 	return f.around(ctx, func() error { return f.Store.SaveAnswer(ctx, t, a, p, r) })
 }
 
@@ -296,7 +326,7 @@ func (f *frail) FinishGroup(ctx context.Context, t store.Turn, id, summary strin
 // engine starts a worker. leave drains it, kill ends it like a power cut.
 func (w *world) engine() (leave, kill func()) {
 	e := New(w.ledger(""), Config{
-		Slots: 4, Store: &frail{store.New(w.sql), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
+		Slots: 4, Store: &frail{store.New(w.worker), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
 		Names: rules.ToolNames{MaxLength: 64}, Mark: func() string { return "mark" },
 		Log: slog.New(slog.NewTextHandler(testLog{w.t}, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
@@ -363,6 +393,9 @@ func (w *world) signal(id string, s *loopv1.SignalRequest) {
 		kind.Kind, kind.Subject = ledger.Early, k.FinishEarly.GetEntryId()
 	case *loopv1.SignalRequest_Decision:
 		kind.Kind, kind.Subject = ledger.Decision, k.Decision.GetToolMessageId()
+		if size := int(k.Decision.GetBatchSize()); size > 1 {
+			kind.Batch, kind.Size = k.Decision.GetResolutionId(), size
+		}
 	case *loopv1.SignalRequest_ToolResult:
 		kind.Kind, kind.Subject = ledger.Result, k.ToolResult.GetDispatchId()
 	default:
@@ -815,7 +848,6 @@ func TestPowerCuts(t *testing.T) {
 	t.Log(changes, events)
 	for cut := 1; cut <= changes; cut++ {
 		t.Run(fmt.Sprint(cut), func(t *testing.T) {
-			t.Parallel()
 			got, _, seen := scenario(t, cut)
 			if got != want {
 				t.Fatalf("got  %s\nwant %s", got, want)
@@ -861,6 +893,83 @@ func TestSeveralDecisionsAtOnce(t *testing.T) {
 	w.finished("done", "done")
 	w.equal(len(w.calls), 2)
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +3\ntool: removed\ntool: User reject this tool calling without reason\ntool: removed")
+}
+
+// Another window decided one call of a batch. The rest of it is open again, and
+// does not hold up what was decided.
+func TestABatchThatWasGivenUp(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`), says("done")}
+	w.tools["remove"] = gives("removed")
+	w.start(w.request())
+	w.engine()
+	cards := event(w, (*loopv1.TurnEvent).GetApprovalRequested).GetToolMessageIds()
+	decide := func(id, card, kind string, size uint32) {
+		w.signal(id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{Kind: kind, ToolMessageId: card, ResolutionId: "r" + id[:1], BatchSize: size}}})
+	}
+	decide("a1", cards[0], "reject_continue", 2)
+	decide("b1", cards[1], "approve", 0)
+	w.until("the first call", func() bool { return len(w.calls) == 1 })
+	decide("c1", cards[0], "approve", 0)
+	w.finished("done", "done")
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +2\ntool: removed\ntool: removed")
+}
+
+// The request to start a turn was repeated after the turn was over.
+func TestALateStartRunsNothing(t *testing.T) {
+	for name, change := range map[string]string{
+		"ended": `UPDATE agent_operations SET status = 'interrupted'`,
+		"ran":   `UPDATE agent_operations SET metadata = '{"loop":{"generation":1,"epoch":3}}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.exec(change)
+			w.start(w.request())
+			w.engine()
+			w.until("an empty ledger", func() bool {
+				view, err := w.ledger("").Inspect(context.Background(), "op")
+				return err == nil && view == nil && len(w.shown) > 0
+			})
+			w.equal(len(w.requests)+len(w.events), 0)
+			w.equal(w.kinds(), "left")
+		})
+	}
+}
+
+// An event the host never takes does not hold up the others.
+func TestTheHostRefusesAnEvent(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`)}
+	w.refuses = func(e *loopv1.TurnEvent) error {
+		switch {
+		case e.GetApprovalRequested() != nil:
+			return connect.NewError(connect.CodeUnavailable, errors.New("no mail today"))
+		case e.GetParked() != nil:
+			return connect.NewError(connect.CodeNotFound, errors.New("gone"))
+		}
+		return nil
+	}
+	w.start(w.request())
+	w.engine()
+	w.until("a waiting turn", func() bool { return len(w.shown) > 0 && w.shown[len(w.shown)-1].Kind == "left" })
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
+}
+
+// The server closes the cards itself when a user stops on them or nobody
+// answered for a day. What it wrote says why.
+func TestAStopKeepsWhatTheServerWroteOnTheCards(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`)}
+	w.start(w.request())
+	w.engine()
+	w.until("a waiting turn", func() bool { return len(w.shown) > 0 && w.shown[len(w.shown)-1].Kind == "left" })
+	w.exec(`UPDATE messages SET content = 'expired' WHERE id = (SELECT id FROM message_plugins WHERE arguments::jsonb ->> 'path' = 'a')`)
+	w.exec(`UPDATE message_plugins SET intervention = intervention || '{"status":"aborted"}' WHERE arguments::jsonb ->> 'path' = 'a'`)
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
+	w.is(`["expired","Tool execution was aborted by user."]`, `SELECT jsonb_agg(m.content ORDER BY p.arguments) FROM messages m JOIN message_plugins p USING (id)`)
+	w.is(`["aborted","aborted"]`, `SELECT jsonb_agg(intervention -> 'status') FROM message_plugins`)
 }
 
 func TestATurnThatAnswersAnEarlierOne(t *testing.T) {
@@ -997,6 +1106,87 @@ func TestLongHistoryIsSummarized(t *testing.T) {
 				w.is(`"they talked"`, `SELECT content FROM message_groups`)
 				w.is(`true`, `SELECT count(*) > 10 FROM messages WHERE message_group_id IS NOT NULL`)
 			}
+		})
+	}
+}
+
+func child(state string) tool {
+	return func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2", RequestJson: `{"state":` + state + `}`}}})
+	}
+}
+
+func (w *world) childSays(state string) {
+	w.t.Helper()
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{
+		DispatchId: "a1/0", Content: "child says", Success: true, StateJson: state, MetadataJson: `{"mergeState":true}`,
+	}}})
+}
+
+// The result of a child adds to what the row says about it, also when it comes
+// before the call said that it waits.
+func TestTheResultOfAChildAddsToItsRow(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprint(early), func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("", `write {}`), says("done")}
+			w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+				if early {
+					w.childSays(`{"status":"completed"}`)
+					time.Sleep(200 * time.Millisecond)
+				}
+				return child(`{"threadId":"thd","status":"running"}`)(ctx, r, receive)
+			}
+			w.start(w.request())
+			w.engine()
+			if !early {
+				event(w, (*loopv1.TurnEvent).GetParked)
+				w.childSays(`{"status":"completed"}`)
+			}
+			w.finished("done", "done")
+			w.is(`{"threadId":"thd","status":"completed"}`, `SELECT state FROM message_plugins`)
+			w.is(`"op2"`, `SELECT metadata #> '{loopAction,childTurnId}' FROM messages WHERE role = 'tool'`)
+			w.equal(strings.Count(w.sent(1), "child says"), 1)
+		})
+	}
+}
+
+// A supervisor that handed over says nothing after its members.
+func TestAGroupCallThatEndsTheTurn(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = child(`{"onComplete":"finish"}`)
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.childSays(`{"status":"completed"}`)
+	w.finished("done", "done")
+	w.equal(len(w.requests), 1)
+}
+
+func TestAChildIsStoppedWhenItsParentGivesUp(t *testing.T) {
+	for what, reply1 := range map[string]reply{
+		"waits": says("", `remove {}`),
+		"runs":  says("", `write {}`),
+		"thinks": func(ctx context.Context, _ *Request) (*provider.Completion, error) {
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{reply1}
+			w.tools["write"] = func(ctx context.Context, _ *loopv1.ExecuteToolRequest, _ func(*loopv1.ExecuteToolEvent) error) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			r := w.request()
+			r.Limits = &loopv1.TurnLimits{StopMs: time.Now().Add(700 * time.Millisecond).UnixMilli()}
+			w.start(r)
+			w.engine()
+			f := event(w, (*loopv1.TurnEvent).GetFinished)
+			w.equal(f.GetStatus()+" "+f.GetReason(), "interrupted timeout")
+			w.is(`{"s":"interrupted","r":"interrupted"}`, `SELECT jsonb_build_object('s', status, 'r', completion_reason) FROM agent_operations WHERE id = 'op'`)
 		})
 	}
 }
