@@ -25,6 +25,7 @@ globalThis.Date = class extends RealDate {
   }
 } as DateConstructor;
 
+crypto.randomUUID = () => '00000000-0000-4000-8000-000000000000';
 const MODELS = ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'arn:aws:bedrock:us-east-1:1:profile/a b~c', 'm(1)*'];
 for (const [i, region] of ['us-east-1', 'eu-west-1', 'cn-north-1', 'us-gov-west-1'].entries())
   for (const [j, modelId] of MODELS.entries()) {

@@ -77,6 +77,9 @@ func (c *conversion) huggingFaceRequest(payload *js.Object, base string) (*Reque
 		pricing: c.catalog().pricing(c.Route.Provider, js.AsString(c.Payload.Get("model"))), includeUsage: js.Truthy(payload.Get("stream")),
 		classifyStream: huggingFaceError, open: (*modelStream).openHuggingFace, unreachable: unreachableFetch,
 	}
+	if payload.Get("stream") == false {
+		r.open = (*modelStream).ignoreHuggingFace
+	}
 	r.refuse = r.huggingFaceFailure
 	if c.Route.ChannelID == "" {
 		// Without an address the TypeScript code identifies the channel by the key alone.
@@ -129,6 +132,15 @@ func (s *modelStream) openHuggingFace(accept func()) {
 	// What the runtime trips over in a chunk ends the call, unlike an error of the client.
 	if thrown := s.huggingFaceEvents(func(chunk any) { observe(chunk); reader.chunk(s, chunk) }); thrown != nil {
 		s.huggingFaceFail(thrown)
+	}
+}
+
+// ignoreHuggingFace is for a call that asks for a whole answer. The client
+// streams all the same, and the runtime finds nothing in what it takes for one.
+func (s *modelStream) ignoreHuggingFace(accept func()) {
+	accept()
+	for _, chunk := range chatChunks(js.Obj()) {
+		openAIChat(nil).chunk(s, chunk)
 	}
 }
 

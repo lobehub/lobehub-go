@@ -65,70 +65,57 @@ func awsFrame(frame []byte) (message *awsMessage, thrown *ModelError) {
 	if want, sum := binary.BigEndian.Uint32(frame[end:]), crc32.ChecksumIEEE(frame[:end]); want != sum {
 		return fail("The message checksum (%d) did not match the expected value of %d", sum, want)
 	}
-	split := 12 + uint64(binary.BigEndian.Uint32(frame[4:]))
-	if split > uint64(end) {
-		return nil, &ModelError{Name: "RangeError", Message: "Invalid DataView length " + fmt.Sprint(split-12)}
+	size := binary.BigEndian.Uint32(frame[4:])
+	split := 12 + uint64(size)
+	if split > uint64(len(frame)) {
+		return nil, &ModelError{Name: "RangeError", Message: "Invalid DataView length " + fmt.Sprint(size)}
 	}
-	headers, ok := awsHeaders(frame[12:split])
-	if !ok {
-		return fail("@smithy/core/event-streams - header extends past the end of the header section")
+	if split > uint64(end) {
+		return nil, &ModelError{Name: "RangeError", Message: fmt.Sprintf("Invalid typed array length: -%d", split-uint64(end))}
+	}
+	headers := map[string]any{}
+	if thrown := try(func() { parseAWSHeaders(frame[12:split], headers) }); thrown != nil {
+		return nil, thrown
 	}
 	return &awsMessage{headers: headers, body: bytes.Clone(frame[split:end])}, nil
 }
 
-// awsHeaders reads the headers of a frame. Bedrock's own are all text.
-func awsHeaders(b []byte) (map[string]any, bool) {
-	out := map[string]any{}
+// parseAWSHeaders is HeaderMarshaller.parse. Bedrock's own headers are all text;
+// of any other type only the size matters.
+func parseAWSHeaders(b []byte, out map[string]any) {
 	take := func(n int) []byte {
 		if n > len(b) {
-			b = nil
-			return nil
+			throw("Error", "@smithy/core/event-streams - header extends past the end of the header section")
 		}
 		head := b[:n]
 		b = b[n:]
 		return head
 	}
+	number := func(n int) []byte {
+		if n > len(b) {
+			throw("RangeError", "Offset is outside the bounds of the DataView")
+		}
+		return take(n)
+	}
 	for len(b) > 0 {
-		name := take(int(take(1)[0]))
-		kind := take(1)
-		if kind == nil {
-			return nil, false
-		}
-		size := 0
-		switch kind[0] {
+		name := decodeText(take(int(number(1)[0])))
+		switch kind := number(1)[0]; kind {
 		case 0, 1:
-			out[string(name)] = kind[0] == 0
-			continue
-		case 2:
-			size = 1
-		case 3:
-			size = 2
-		case 4:
-			size = 4
+			out[name] = kind == 0
+		case 2, 3, 4:
+			out[name] = hex.EncodeToString(number(1 << (kind - 2)))
 		case 5, 8:
-			size = 8
+			out[name] = hex.EncodeToString(take(8))
+		case 6:
+			out[name] = hex.EncodeToString(take(int(binary.BigEndian.Uint16(number(2)))))
+		case 7:
+			out[name] = decodeText(take(int(binary.BigEndian.Uint16(number(2)))))
 		case 9:
-			size = 16
-		case 6, 7:
-			length := take(2)
-			if length == nil {
-				return nil, false
-			}
-			size = int(binary.BigEndian.Uint16(length))
+			out[name] = hex.EncodeToString(take(16))
 		default:
-			return nil, false
-		}
-		if size > len(b) {
-			return nil, false
-		}
-		value := take(size)
-		if kind[0] == 7 {
-			out[string(name)] = decodeText(value)
-		} else {
-			out[string(name)] = hex.EncodeToString(value)
+			throw("Error", "Unrecognized header type tag")
 		}
 	}
-	return out, true
 }
 
 // awsStreamErrors are the errors Bedrock sends inside a stream, by the name of
@@ -141,8 +128,25 @@ var awsStreamErrors = map[string]string{
 
 // chunk is what an event holds; ok is false for one the SDK does not know.
 func (m *awsMessage) chunk() (value any, ok bool, thrown *ModelError) {
-	switch m.headers[":message-type"] {
+	kind, typed := m.headers[":message-type"]
+	if !typed {
+		return nil, false, &ModelError{
+			Name: "TypeError", Message: "Cannot destructure property 'value' of 'message.headers.:message-type' as it is undefined.",
+		}
+	}
+	missing := func(names ...string) *ModelError {
+		for _, name := range names {
+			if _, ok := m.headers[name]; !ok {
+				return &ModelError{Name: "TypeError", Message: "Cannot read properties of undefined (reading 'value')"}
+			}
+		}
+		return nil
+	}
+	switch kind {
 	case "error":
+		if e := missing(":error-message", ":error-code"); e != nil {
+			return nil, false, e
+		}
 		text, _ := m.headers[":error-message"].(string)
 		if text == "" {
 			text = "UnknownError"
@@ -150,6 +154,9 @@ func (m *awsMessage) chunk() (value any, ok bool, thrown *ModelError) {
 		name, _ := m.headers[":error-code"].(string)
 		return nil, false, &ModelError{Name: name, Message: text}
 	case "exception":
+		if e := missing(":exception-type"); e != nil {
+			return nil, false, e
+		}
 		kind, _ := m.headers[":exception-type"].(string)
 		name, known := awsStreamErrors[kind]
 		if !known {
@@ -159,6 +166,9 @@ func (m *awsMessage) chunk() (value any, ok bool, thrown *ModelError) {
 		text := js.Coalesce(js.Coalesce(maybe(body, "message"), maybe(body, "Message")), "Unknown")
 		return nil, false, &ModelError{Name: name, Message: js.ToString(text), modeled: true}
 	case "event":
+		if e := missing(":event-type"); e != nil {
+			return nil, false, e
+		}
 		if m.headers[":event-type"] != "chunk" {
 			return nil, false, nil
 		}
@@ -172,6 +182,9 @@ func (m *awsMessage) chunk() (value any, ok bool, thrown *ModelError) {
 			return value, true, nil
 		}
 		return text, true, nil
+	}
+	if e := missing(":event-type"); e != nil {
+		return nil, false, e
 	}
 	return nil, false, &ModelError{Name: "Error", Message: "Unrecognizable event type: " + js.ToString(m.headers[":event-type"])}
 }

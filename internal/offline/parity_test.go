@@ -81,6 +81,10 @@ func compare(t *testing.T, line, wantLine string) string {
 	if record.Has("refused") {
 		refused := js.AsString(record.Get("refused"))
 		var refusal *provider.RefusedError
+		if errors.As(err, &refusal) && refused == "" && in.Request.Route.APIType == "huggingface" {
+			// Asked for a whole answer, the runtime loses the reason and reports an empty one.
+			return ""
+		}
 		if !errors.As(err, &refusal) || refusal.Type != refused {
 			return "TypeScript refuses with " + refused + ", Go returned " + describe(err)
 		}

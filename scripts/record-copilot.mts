@@ -12,6 +12,7 @@ const load = (file: string) => import(pathToFileURL(path.resolve(root, file)).hr
 
 interface Reply {
   body: string;
+  retryAfter?: string;
   status: number;
   statusText?: string;
 }
@@ -38,7 +39,8 @@ globalThis.fetch = (async (target: any, init: any) => {
   const reply = answers.length > 1 ? answers.shift()! : answers[0];
   if (!reply.status) throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:443') });
   return new Response(reply.body, {
-    headers: { 'content-type': exchange || reply.status !== 200 ? 'application/json' : 'text/event-stream', 'x-should-retry': 'false' },
+    headers: { 'content-type': exchange || reply.status !== 200 ? 'application/json' : 'text/event-stream', 'x-should-retry': 'false',
+      ...(reply.retryAfter && { 'retry-after': reply.retryAfter }) },
     status: reply.status, statusText: reply.statusText,
   });
 }) as typeof fetch;
@@ -55,7 +57,8 @@ const good = [token(1800, 'one'), token(1800, 'two')];
 const kept = (seconds: number, oauth?: string) => ({
   bearerToken: 'kept', bearerTokenExpiresAt: NOW + seconds * 1000, oauthAccessToken: oauth,
 });
-const CASES: { account?: ReturnType<typeof kept>; calls?: number; chats: Reply[]; tokens: Reply[] }[] = [
+const refused: Reply = { body: '', status: 0 };
+const CASES: { account?: ReturnType<typeof kept>; calls?: number; chats: Reply[]; single?: boolean; tokens: Reply[] }[] = [
   { calls: 2, chats: [answer], tokens: good },
   { calls: 2, chats: [answer], tokens: [token(300), token(1800, 'two')] },
   { calls: 2, chats: [answer], tokens: [token(301), token(1800, 'two')] },
@@ -81,6 +84,10 @@ const CASES: { account?: ReturnType<typeof kept>; calls?: number; chats: Reply[]
   { chats: [said(429), said(500), answer], tokens: good },
   { chats: [said(403)], tokens: good },
   { chats: [said(500)], tokens: good },
+  { chats: [{ ...said(429), retryAfter: '600' }, { ...said(429), retryAfter: '3' }, answer], tokens: good },
+  { chats: [said(401), answer], single: true, tokens: good },
+  { chats: [said(429), answer], single: true, tokens: good },
+  { chats: [refused], single: true, tokens: good },
   { account: kept(301), calls: 2, chats: [answer], tokens: good },
   { account: kept(300), chats: [answer], tokens: good },
   { account: kept(301, 'oauth-10000001'), chats: [said(401), answer], tokens: good },
@@ -99,7 +106,7 @@ for (const [index, item] of CASES.entries()) {
   const results: any[] = [];
   for (let call = 0; call < (item.calls ?? 1); call++) {
     try {
-      const runtime = new LobeGithubCopilotAI({ apiKey: key, ...account });
+      const runtime = new LobeGithubCopilotAI({ apiKey: key, ...account, ...(item.single && { maxRetries: 0 }) });
       const response: Response = await runtime.chat({
         messages: [{ content: 'hi', role: 'user' }], model: 'gpt-4.1',
       } as any);

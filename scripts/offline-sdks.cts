@@ -50,6 +50,8 @@ const http2Server = () =>
         ':status': reply.status ?? 200, 'content-type': 'application/vnd.amazon.eventstream',
         ...reply.headers,
       });
+      // A reset must not overtake the headers.
+      if (!reply.body) await new Promise((resolve) => setTimeout(resolve, 20));
       await write(stream, readsOf(reply));
       if (!reply.end) stream.end();
       else if (reply.end === 'reset') stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR);

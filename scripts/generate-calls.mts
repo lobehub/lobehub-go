@@ -312,8 +312,6 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
   if (route.apiType === 'githubcopilot' && tools?.length && chance(0.05))
     payload.tools = Array.from({ length: pick([128, 129]) }, () => tools[0]);
   if (route.apiType === 'huggingface') payload.top_p = pick([undefined, 0, -1, 0.4, 1, 1.5]);
-  // The runtime reports a refused key only in a stream.
-  if (route.foreignKey) payload.stream = true;
   if (chance(0.3)) route.options.toolResultAnchoring = pick(['on', 'off', 'TRUE', 'x']);
   if (chance(0.3)) route.options.defaultHeaders = pick<any>([{ 'X-A': '1' }, { 'Anthropic-Beta': 'inline-tools-2026-09-15, b' }, { 'User-Agent': 'custom', 'x-b': '2' }]);
   return {

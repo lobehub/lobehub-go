@@ -418,11 +418,18 @@ const awsHeader = (name: string, value: string) => {
   return Buffer.concat([Buffer.from([name.length]), Buffer.from(name), Buffer.from([7, text.length >> 8, text.length & 255]), text]);
 };
 const awsFrame = (headers: Record<string, string>, body: string) => {
-  const head = Buffer.concat(Object.entries(headers).map(([name, value]) => awsHeader(name, value)));
-  if (chance(0.05)) headers = {};
+  if (chance(0.003)) headers = {};
+  else if (chance(0.003)) headers = { ...headers, ':message-type': 'other' };
+  else if (chance(0.003)) delete headers[pick(Object.keys(headers))];
+  // Headers of other types, and ones that end too early.
+  const odd = chance(0.01) ? pick([[0], [1], [2, 1], [3, 1, 2], [4, 1, 2, 3, 4], [5, 1, 2, 3, 4, 5, 6, 7, 8], [6, 0, 2, 1, 2], [8, 1, 2, 3, 4, 5, 6, 7, 8], [9, ...Array(16).fill(1)], [6, 0, 9, 1], [4, 1], [7, 0], [12]]) : [];
+  const head = Buffer.concat([
+    ...Object.entries(headers).map(([name, value]) => awsHeader(name, value)),
+    Buffer.from(odd.length > 0 ? [1, 120, ...odd] : []),
+  ]);
   const out = Buffer.alloc(16 + head.length + Buffer.byteLength(body));
   out.writeUInt32BE(out.length, 0);
-  out.writeUInt32BE(head.length, 4);
+  out.writeUInt32BE(head.length + (chance(0.003) ? pick([1, 9999]) : 0), 4);
   out.writeUInt32BE(crc32(out.subarray(0, 8)), 8);
   head.copy(out, 12);
   out.write(body, 12 + head.length);
@@ -455,7 +462,7 @@ const awsStream = (llama: boolean) => {
   if (chance(0.12)) parts.splice(int(parts.length + 1), 0, awsOdd());
   let bytes = Buffer.concat(parts);
   if (chance(0.04)) bytes = bytes.subarray(0, int(bytes.length));
-  return { body: bytes.toString('base64'), encoding: 'base64', ...(chance(0.5) && bytes.length > 1 && { cuts: [1 + int(bytes.length - 1)] }), ...(chance(0.05) && bytes.length > 0 && { end: pick(['closed', 'reset']) }) };
+  return { body: bytes.toString('base64'), encoding: 'base64', ...(chance(0.5) && bytes.length > 1 && { cuts: [1 + int(bytes.length - 1)] }), ...(chance(0.05) && { end: pick(['closed', 'reset']) }) };
 };
 const awsFailure = () => ({
   body: pick([JSON.stringify({ message: pick(ERRORS) }), JSON.stringify({ Message: pick(ERRORS) }), JSON.stringify({ __type: 'com.amazon#ValidationException:http://x', message: 'm' }), JSON.stringify({ code: 'ThrottlingException', message: 'Too many' }), '{}', '', '<html>', 'null', JSON.stringify({ message: '' })]),
@@ -625,13 +632,13 @@ for (let i = 0; i < Number(count); i++) {
   if (apiType === 'azureopenai') options.baseURL = 'https://r.openai.azure.com';
   else if (apiType !== 'vertexai' && chance(0.3) && !options.baseURL) options.baseURL = pick(['https://relay.example.com/v1', 'https://relay.example.com/v1', 'https://relay.example.com:8443/v1?tenant=a', 'https://relay.example.com:443/v1', 'http://relay.example.com:80/v1']);
   const model = pick(set.apiTypes[apiType]);
-  const stream = !set.message ? true : pick([true, true, true, true, true, true, true, false, undefined]);
+  const stream = !set.message && !['huggingface', 'ollama'].includes(api) ? true : pick([true, true, true, true, true, true, true, false, undefined]);
   let answer: any;
   if (chance(0.01)) answer = { body: '', end: 'refused' };
   else if (set.reply) answer = set.reply(model);
   else if (chance(0.12)) answer = reply('', { ...failure(), ...(api === 'cloudflare' && chance(0.3) && { body: cloudflareErrors() }) });
   else if (api === 'huggingface' && chance(0.04)) answer = reply('hello', { headers: pick<any>([{ 'content-type': 'text/html' }, {}]) });
-  else if (!stream && chance(0.9))
+  else if (set.message && !stream && chance(0.9))
     answer = reply(damage(JSON.stringify(set.message!())), {
       headers: { 'content-type': pick(['application/json', 'application/json', 'application/json', 'text/plain']) },
     });
