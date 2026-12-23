@@ -262,7 +262,7 @@ func (t *turn) registerGroup(ctx context.Context, q *v1.RegisterRequest, run *v1
 }
 
 func (t *turn) shouldAdopt() bool {
-	if t.state.NextIntent != "finish" {
+	if t.state.NextIntent != "finish" || t.j.Closed {
 		return false
 	}
 	return t.j.FollowUps || t.j.AdoptIteration != 0 || t.input.Plan.Budget.ParentTurn != "" && t.j.AdoptedThrough <= uint32(len(t.state.Runs))

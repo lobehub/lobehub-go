@@ -173,7 +173,7 @@ func (t *turn) actionsStep(ctx context.Context) error {
 // child call, and any pending call inside a child, whose answer is returned to
 // the parent as soon as it ends.
 func (t *turn) awaitsApproval(a *v1.Action) bool {
-	if a.Status != "pending" || !a.WaitInTurn {
+	if a.Status != "pending" || !a.WaitInTurn || t.overtime() {
 		return false
 	}
 	return t.input.Plan.Budget.GetParentTurn() != "" || a.Executor != "device" && a.Executor != "browser"
@@ -203,7 +203,8 @@ func (t *turn) collect(run *v1.RunRecord) error {
 		}
 	}
 	if len(wait) > 0 {
-		if end := t.input.Plan.Budget.DeadlineMs; end > 0 {
+		// Past the time limit a running call still ends by its own limit.
+		if end := t.input.Plan.Budget.DeadlineMs; end > 0 && !t.overtime() {
 			until = min(until, end)
 		}
 		return t.park(wait, until)

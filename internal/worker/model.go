@@ -43,6 +43,10 @@ func (t *turn) model(ctx context.Context) error {
 	// Freeze this attempt's provider, policy and diagnostic evidence.
 	plan := proto.CloneOf(t.input.Plan)
 	route := plan.Route
+	limit := t.limit()
+	if limit != "" {
+		plan.Tools = nil
+	}
 	compiler.FilterBuiltinTools(plan)
 	if _, blocked := compiler.FilterMaterialRoute(plan); blocked {
 		d.NextIntent = "required_material"
@@ -59,6 +63,9 @@ func (t *turn) model(ctx context.Context) error {
 			d.NextIntent = "required_material"
 		}
 		return t.checkpoint(running)
+	}
+	if limit != "" {
+		messages = ask(messages)
 	}
 	iterationNo := uint32(len(d.Runs) + 1)
 	j.Attempt = fmt.Sprintf("attempt-%s-%d", j.ClaimID, iterationNo)
@@ -118,6 +125,9 @@ func (t *turn) model(ctx context.Context) error {
 		}
 	}
 	t.traceModel(req, run, evidence, changes)
+	if limit != "" {
+		t.conclude(run, limit)
+	}
 	if err = t.finishAttempt(run); err != nil {
 		return err
 	}
@@ -185,11 +195,8 @@ func (t *turn) compactRequest(req *v1.StreamModelRequest) *v1.StreamModelRequest
 }
 
 func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest, run *v1.RunRecord) *v1.RequestEvidence {
+	// The time limit applies between steps. It never cuts an answer short.
 	ctx, cancel := context.WithCancel(parent)
-	if limit := req.Plan.Budget.DeadlineMs; limit > 0 {
-		cancel()
-		ctx, cancel = context.WithDeadline(parent, time.UnixMilli(limit))
-	}
 	defer cancel()
 	j := t.j
 	var content, reasoning strings.Builder

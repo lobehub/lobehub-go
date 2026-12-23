@@ -169,10 +169,6 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 				return err
 			}
 		}
-		b := input.Plan.Budget
-		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
-			t.state.NextIntent = "deadline"
-		}
 		if t.draining() && (t.state.NextIntent == "model" || t.state.NextIntent == "actions") {
 			// Tools already running here finish first and keep their receipts.
 			if t.early == nil {
@@ -191,8 +187,12 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 				t.state.NextIntent = "actions"
 				continue
 			}
-			if (b.MaxRuns > 0 && uint32(len(t.state.Runs)) >= b.MaxRuns) || (b.MaxTokens > 0 && t.state.UsedTokens >= b.MaxTokens) || b.Depth > b.MaxDepth {
-				t.state.NextIntent = "budget"
+			if j.Closed {
+				t.state.NextIntent = "finish"
+				continue
+			}
+			if reason := t.limit(); reason == "budget" {
+				t.state.NextIntent = reason
 				continue
 			}
 			if j.FollowUps || j.AdoptIteration != 0 {
