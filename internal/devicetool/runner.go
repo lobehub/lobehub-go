@@ -25,8 +25,8 @@ const (
 	leastTime = 5000
 	// connectTime is how long a gateway may be out of reach.
 	connectTime = 5 * time.Second
-	// stopTime is how long a stopped device may take to say what it did. The
-	// engine waits a little longer.
+	// stopTime is how long a stopped call may take to get and store what the
+	// device did. The engine waits a little longer.
 	stopTime = 2500 * time.Millisecond
 	// hostTime bounds a call to LobeHub that belongs to a finished one.
 	hostTime = 30 * time.Second
@@ -96,6 +96,8 @@ type call struct {
 	// until ends the attempt, and allowed is the time it had from the start.
 	until   time.Time
 	allowed float64
+	// left is when the engine stops waiting for a stopped call.
+	left time.Time
 }
 
 func thrown(name, message string) rules.Exception {
@@ -211,7 +213,7 @@ func (c *call) execute(ctx context.Context) (*loopv1.ExecuteToolEvent, error) {
 	if ctx.Err() != nil {
 		// The call was stopped, but its result still wants to be stored.
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), stopTime)
+		ctx, cancel = c.afterStop(ctx)
 		defer cancel()
 	}
 	result := c.finished(ctx, answer, owner)
@@ -335,6 +337,14 @@ func (c *call) answered(result device.Result) *js.Object {
 	return normalized(js.AsObject(body))
 }
 
+// afterStop is the context for what a stopped call still has to do.
+func (c *call) afterStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.left.IsZero() {
+		c.left = time.Now().Add(stopTime)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), c.left)
+}
+
 // stopped ends a call whose context is over. Only a stop of the user ends it on
 // the device too, and what the device did meanwhile still counts.
 func (c *call) stopped(ctx context.Context, name device.Request, sent bool) (*js.Object, error) {
@@ -344,7 +354,7 @@ func (c *call) stopped(ctx context.Context, name device.Request, sent bool) (*js
 	if !sent {
 		return nil, engine.ErrStopped
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTime)
+	ctx, cancel := c.afterStop(ctx)
 	defer cancel()
 	result, err := c.Gateway.Cancel(ctx, name)
 	for {
@@ -467,7 +477,7 @@ func (c *call) fit(ctx context.Context, content string) string {
 	if js.Units(content) <= c.limit() {
 		return content
 	}
-	if archived := c.onHost(ctx, "archive_tool_result", js.Obj("apiName", c.api, "content", content, "identifier", c.identifier)); archived.GetContent() != "" {
+	if archived := c.onHost(ctx, "archive_tool_result", js.Obj("apiName", c.api, "content", content, "identifier", c.identifier)); archived.GetSuccess() && archived.GetContent() != "" {
 		return archived.GetContent()
 	}
 	return rules.TruncateToolResult(content, c.limit())

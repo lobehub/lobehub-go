@@ -38,6 +38,7 @@ type world struct {
 	mu      sync.Mutex
 	hosted  []*loopv1.ExecuteToolRequest
 	host    func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error)
+	stuck   bool
 	devices enrolled
 	token   string
 }
@@ -67,10 +68,14 @@ func newWorld(t *testing.T) *world {
 }
 
 // ExecuteTool is the host.
-func (w *world) ExecuteTool(_ context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+func (w *world) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
 	w.mu.Lock()
 	w.hosted = append(w.hosted, request)
 	w.mu.Unlock()
+	if w.stuck {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if w.host == nil {
 		return connect.NewError(connect.CodeInternal, errors.New("the host is broken"))
 	}
@@ -338,6 +343,47 @@ func TestStop(t *testing.T) {
 	}
 }
 
+// Storing the result takes from the same time as waiting for it.
+func TestStopWithALongResult(t *testing.T) {
+	w := newWorld(t)
+	w.stuck = true
+	l := w.connect()
+	ctx, stop := context.WithCancelCause(t.Context())
+	done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`, "resultMaxLength", 100.0))
+	id := l.next("tool_call_request").RequestID
+	stop(engine.ErrStopped)
+	l.next("tool_call_cancel")
+	before := time.Now()
+	time.Sleep(1200 * time.Millisecond)
+	l.answer(id, fmt.Sprintf(`{"content":%q,"success":true}`, strings.Repeat("0123456789\n", 200)))
+	if got := (<-done).result(); !got.GetSuccess() || !strings.HasPrefix(got.GetContent(), "0123456789\n") {
+		t.Error(got)
+	}
+	if took := time.Since(before); took > 3*time.Second {
+		t.Errorf("took %v, and the engine left", took)
+	}
+	w.sent(1)
+}
+
+// An old device may leave out what a new one always sends.
+func TestOddReply(t *testing.T) {
+	for reply, content := range map[string]string{
+		`{"content":{"a":1}}`:                                    `{"a":1}`,
+		`{"content":"text","executionTimeMs":"fast"}`:            "text",
+		`{"content":null,"success":true}`:                        "",
+		`{"content":"text","state":{"completionWatch":"maybe"}}`: "text",
+	} {
+		t.Run(reply, func(t *testing.T) {
+			w := newWorld(t)
+			l := w.connect()
+			done := w.start(t.Context(), request(localSystem, "readFile", `{"path":"a"}`))
+			l.answer(l.next("tool_call_request").RequestID, reply)
+			expect(t, <-done, content, true, "")
+			w.sent(1)
+		})
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	w := newWorld(t)
 	l := w.connect()
@@ -393,6 +439,9 @@ func TestLongResult(t *testing.T) {
 		},
 		"not archived": func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
 			return nil, connect.NewError(connect.CodeInternal, errors.New("no storage"))
+		},
+		"refused": func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error) {
+			return &loopv1.ToolResult{Content: "the archive is closed"}, nil
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
