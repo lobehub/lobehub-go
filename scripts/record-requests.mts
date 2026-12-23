@@ -17,11 +17,22 @@ interface Media {
   blob: string;
   mimeType: string;
 }
-let assets: Record<string, { sent?: Media; source?: Media }> = {};
+interface Head {
+  bytes?: number;
+  mimeType: string;
+}
+let assets: Record<string, { head?: Head | null; sent?: Media; source?: Media }> = {};
 const read = (media: Media) => readFileSync(path.join(blobs, media.blob));
 
 const state = globalThis as any;
-state.recordDownload = async (url: string) => {
+state.recordDownload = async (url: string, init?: { method?: string }) => {
+  if (init?.method === 'HEAD') {
+    const head = assets[url]?.head;
+    if (!head) return new Response(null, { status: 403 });
+    const headers = new Headers({ 'content-type': head.mimeType });
+    if (head.bytes !== undefined) headers.set('content-length', String(head.bytes));
+    return new Response(null, { headers });
+  }
   const source = assets[url]?.source;
   if (!source) throw new Error(`no asset for ${url}`);
   return new Response(read(source), { headers: { 'content-type': source.mimeType } });
@@ -29,6 +40,7 @@ state.recordDownload = async (url: string) => {
 const STUBS: Record<string, string> = {
   '@lobechat/business-model-runtime': 'offline-router.cts',
   '@lobechat/ssrf-safe-fetch': 'offline-fetch.cts',
+  'google-auth-library': 'offline-google-auth.cts',
 };
 registerHooks({
   resolve: (specifier, context, next) =>
@@ -42,9 +54,9 @@ globalThis.fetch = (async (target: any, init: any) => {
   const request = target instanceof Request ? target : undefined;
   const headers: Record<string, string> = {};
   new Headers(init?.headers ?? request?.headers).forEach((value, name) => {
-    if (name.startsWith('x-stainless-')) return;
+    if (name.startsWith('x-stainless-') || name === 'x-goog-api-client') return;
     // The SDK's own user-agent, not one LobeHub sets.
-    if (name === 'user-agent' && /^\w+\/JS \d/.test(value)) return;
+    if (name === 'user-agent' && /^(\w+\/JS \d|google-genai-sdk\/)/.test(value)) return;
     headers[name] = value;
   });
   const body = init?.body ?? (request ? await request.text() : undefined);
@@ -84,9 +96,7 @@ const { ModelRuntime } = await load('packages/model-runtime/src/core/ModelRuntim
 const { setInlineImageNormalizer } = await load(
   'packages/model-runtime/src/core/contextBuilders/inlineImageBudget.ts',
 );
-const { setRuntimeSignatureScopeSource } = await load(
-  'packages/model-runtime/src/utils/signatureScope.ts',
-);
+const { LobeVertexAI } = await load('packages/model-runtime/src/providers/vertexai/index.ts');
 const { createHash } = await import('node:crypto');
 setInlineImageNormalizer(async (image: { base64: string; mimeType: string }) => {
   const raw = Buffer.from(image.base64, 'base64');
@@ -118,8 +128,10 @@ for (const line of lines) {
       ];
       runtime = new LobeHubAI({ apiKey: 'offline' });
     } else {
-      runtime = new (baseRuntimeMap as any)[apiType]({ ...channel, apiKey: 'offline', id: provider });
-      setRuntimeSignatureScopeSource(runtime, { apiType, channelId, provider, routerId: routerId ?? provider });
+      runtime =
+        apiType === 'vertexai'
+          ? LobeVertexAI.initFromVertexAI({ ...channel, id: provider })
+          : new (baseRuntimeMap as any)[apiType]({ ...channel, apiKey: 'offline', id: provider });
     }
     const activation = call.options?.toolActivationContext;
     await new ModelRuntime(runtime).chat(call.payload, {

@@ -245,9 +245,14 @@ unsupported, otherwise 2 when inputs are missing, otherwise 0.
 Images over the size limits are not encoded again here. The input has to name
 the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`,
 `openai`, `azureopenai`, `deepseek`, `moonshot`, `minimax`, `zhipu`, `qwen`,
-`xai`, `meta`, `volcengine` and `xiaomimimo`. `route.routerId` and
-`route.channelId` decide whether a stored reasoning signature is sent back, so
-include them when the call had them.
+`xai`, `meta`, `volcengine`, `xiaomimimo`, `google` and `vertexai`.
+
+- `route.routerId` and `route.channelId` decide whether a stored reasoning
+  signature is sent back, so include them when the call had them.
+- `vertexai` needs `route.options.project`, and `location` unless it is `global`.
+- Gemini 3 and later get a link instead of the content when a `HEAD` request
+  for the file succeeds. Such an asset needs `head`: `{"mimeType": "image/png",
+  "bytes": 123}` with the response headers, or `null` when the request failed.
 
 After a change of the OSS revision, record the reference requests again:
 

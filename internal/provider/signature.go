@@ -16,19 +16,34 @@ const (
 	fingerprintLength = 32
 )
 
+func fingerprint(parts ...any) string {
+	digest := sha256.Sum256(js.Stringify(parts))
+	return hex.EncodeToString(digest[:])[:fingerprintLength]
+}
+
 // signatureScope returns "" when the channel is unknown, which replays nothing.
 func (c *conversion) signatureScope(kind, model, protocol string) string {
-	if c.Route.ChannelID == "" || c.nested {
+	if c.nested {
 		return ""
 	}
-	router := c.Route.RouterID
-	if router == "" {
+	apiType, router, channel := c.Route.APIType, c.Route.RouterID, c.Route.ChannelID
+	switch {
+	case router != "":
+	case c.Route.Provider == "lobehub":
 		router = c.Route.Provider
+	default:
+		// A runtime without a router is identified by its address and key.
+		if protocol != "google_generate_content" {
+			apiType = "openai"
+		}
+		if channel == "" && c.base != "" {
+			channel = fingerprint("channel", c.base, c.Route.APIKey)
+		}
 	}
-	digest := sha256.Sum256(js.Stringify([]any{
-		"scope", kind, c.Route.Provider, model, c.Route.APIType, protocol, router, c.Route.ChannelID,
-	}))
-	return hex.EncodeToString(digest[:])[:fingerprintLength]
+	if channel == "" {
+		return ""
+	}
+	return fingerprint("scope", kind, c.Route.Provider, model, apiType, protocol, router, channel)
 }
 
 func resolveSignature(value any, scope, kind string) string {

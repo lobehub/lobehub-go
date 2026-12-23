@@ -78,6 +78,7 @@ func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*R
 	if base == "" || runtime.fixedBase {
 		base = runtime.baseURL
 	}
+	c.base = base
 	payload = payload.Without("responseMode")
 	if tools, ok := js.AsArray(payload.Get("tools")); ok {
 		payload.Set("tools", normalizeTools(tools))

@@ -58,9 +58,15 @@ const SCHEMAS: any[] = [
   { properties: {}, type: 'object' },
   { properties: { '2': { type: 'string' }, '10': {}, q: { description: '查询', type: 'string' }, '1': true }, required: ['q'], type: 'object' },
   { anyOf: [{ required: ['a'] }, { required: ['b'] }], properties: { a: { $ref: '#/anyOf/0' }, b: { items: { $ref: '#/$defs/x' } } }, type: 'object' },
-  { $defs: { x: { oneOf: [{ $ref: '#/oneOf/1' }, { $id: 'n', $ref: '#/oneOf' }] } }, oneOf: [{ type: 'object' }], if: { a: 1 }, else: false, type: 'object' },
+  { $defs: { x: { oneOf: [{ $ref: '#/oneOf/1' }, { $id: 'n', $ref: '#/oneOf' }] }, y: { enum: [1], items: true } }, oneOf: [{ type: 'object' }], if: { a: 1 }, else: false, type: 'object' },
   { allOf: [], type: 'object', properties: { n: { default: 1e21, maximum: 0.1, minimum: -0, multipleOf: 1e-7 } } },
   { properties: { a: { then: { type: 'string' } } }, type: 'object' },
+  {
+    $defs: { y: { enum: [1], items: true } }, definitions: { d: { enum: [1, 2], type: 'number' } }, properties: {
+      arr: { items: [{ type: 'string' }, true] }, list: { items: {}, type: ['array', 'null'] }, bool: { items: true }, both: { enum: ['', null, 'x'], type: ['string', 'null'] }, empty: { enum: [''], type: 'string' },
+      num: { enum: [1], required: ['a'], type: 'number' }, obj: { properties: { z: false }, required: [], type: 'object' },
+    }, required: 'arr', type: 'object',
+  },
   undefined, null,
   { type: ['object', 'null'], additionalProperties: { type: 'string' }, properties: { e: { const: 'k', enum: ['a', null, 3] }, long: { format: 'uri', type: 'string', minLength: 1 } } },
 ];
@@ -78,12 +84,19 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
   const route = structuredClone(pick(routes));
   const model = pick(models);
   const mapped = chance(0.3) ? pick(models) : undefined;
-  if (openAI && chance(0.8)) route.channelId = 'ch_1';
-  if (openAI && chance(0.8)) route.routerId = 'router_1';
+  const routed = route.provider === 'lobehub';
+  if (routed && openAI && chance(0.8)) route.channelId = 'ch_1';
+  if (routed && openAI && chance(0.8)) route.routerId = 'router_1';
   /** Opaque model state as the runtime stores it, for this channel or for another one. */
   const scoped = (kind: string, protocol: string) => {
-    const parts = ['scope', kind, route.provider, mapped ?? model, route.apiType, protocol, route.routerId ?? route.provider, chance(0.8) ? (route.channelId ?? 'none') : 'ch_2'];
-    const fingerprint = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+    const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+    const channel = routed
+      ? (route.channelId ?? 'none')
+      : digest('channel', gemini ? (route.options.baseURL ?? 'https://generativelanguage.googleapis.com') : (route.options.baseURL ?? '').trim(), 'offline');
+    const fingerprint = digest(
+      'scope', kind, route.provider, mapped ?? model, routed || gemini ? route.apiType : 'openai', protocol,
+      routed ? (route.routerId ?? route.provider) : '', chance(0.8) ? channel : 'ch_2',
+    );
     return pick([`lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:`, 'raw']);
   };
   const assets: Record<string, any> = {};
@@ -92,7 +105,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     const media = pick(manifest);
     if (kind < 0.45) {
       const url = `https://files.test/${index}/${Object.keys(assets).length}.bin`;
-      assets[url] = { source: { blob: media.blob, mimeType: chance(0.7) ? media.mimeType : pick(['image/png', '', 'application/octet-stream', 'IMAGE/JPEG; q=1']) }, ...(media.sent && { sent: media.sent }) };
+      assets[url] = { source: { blob: media.blob, mimeType: chance(0.7) ? media.mimeType : pick(['image/png', '', 'application/octet-stream', 'IMAGE/JPEG; q=1']) }, ...(media.sent && { sent: media.sent }), ...head(media) };
       return url;
     }
     const data = readFileSync(path.join(blobs, media.blob));
@@ -100,6 +113,16 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     const mime = chance(0.7) ? media.mimeType : pick(['image/png', 'image/jpg', 'text/plain', 'image/svg+xml']);
     return `data:${mime};base64,${data.toString('base64')}`;
   };
+  /** What a HEAD request for the file answers. Signed links often refuse it. */
+  const head = (media: { blob: string; mimeType: string }) =>
+    gemini && {
+      head: chance(0.3)
+        ? null
+        : {
+            mimeType: chance(0.6) ? media.mimeType : pick(['image/jpg', 'IMAGE/PNG; q=1', 'audio/mpeg', 'image/gif', '', 'application/octet-stream']),
+            ...(chance(0.9) && { bytes: chance(0.9) ? 100 : pick([0, 104_857_600, 104_857_601]) }),
+          },
+    };
   const part = (role: string): any => {
     const kind = random();
     if (kind < 0.55) return { text: text(), type: 'text' };
@@ -113,11 +136,11 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
       const media = pick(others.filter((item) => item.kind === type));
       if (chance(0.4)) return `data:${media.mimeType};base64,${readFileSync(path.join(blobs, media.blob)).toString('base64')}`;
       const url = `https://files.test/${index}/${Object.keys(assets).length}.${type}`;
-      assets[url] = { source: { blob: media.blob, mimeType: media.mimeType } };
+      assets[url] = { source: { blob: media.blob, mimeType: media.mimeType }, ...head(media) };
       return url;
     };
     if (kind < 0.88) return { type: 'video_url', video_url: { url: pick([other('video'), 'data:video/mp4;base64,AAAA']) } };
-    if (openAI && chance(set.audio ? 0.3 : 0.03)) return { audio_url: { url: other('audio') }, type: 'audio_url' };
+    if (openAI && chance(set.audio ? 0.3 : 0.03)) return { audio_url: { url: other('audio'), ...(gemini && chance(0.4) && { mimeType: 'audio/webm; codecs=opus' }) }, type: 'audio_url' };
     return { text: text(), type: 'text' };
   };
   const content = (role: string): any =>
@@ -125,6 +148,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
 
   const tools = chance(0.75) ? NAMES.filter(() => chance(0.6)).map(tool) : undefined;
   if (tools && chance(0.05)) tools.length = 0;
+  if (gemini && tools && chance(0.1)) tools.push(tool(NAMES[0]), tool(NAMES[0]));
   const messages: any[] = [];
   const system = `You are ${text()} helpful.\n<tools>a</tools>\n${text()}`;
   if (chance(0.7)) messages.push({ content: chance(0.9) ? system : content('system'), role: 'system' });
@@ -143,7 +167,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
         },
         id,
         type: openAI && chance(0.05) ? 'custom' : 'function',
-        ...(openAI && chance(0.1) && { thoughtSignature: scoped('thought_signature', 'chat_completions') }),
+        ...(openAI && chance(0.1) && { thoughtSignature: scoped('thought_signature', gemini ? 'google_generate_content' : 'chat_completions') }),
         ...(openAI && chance(0.05) && { namespace: 'ns' }),
       };
     });
@@ -245,6 +269,15 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
       ...(chance(0.1) && { deploymentName: 'prod-endpoint' }),
       ...(chance(0.05) && { responseMode: 'stream' }),
     });
+  if (gemini)
+    Object.assign(payload, {
+      ...(chance(0.3) && { thinkingBudget: pick([-1, 0, 1, 600, 100_000, null]) }),
+      ...(chance(0.3) && { thinkingLevel: pick(['minimal', 'low', 'high', '']) }),
+      ...(chance(0.2) && { urlContext: true }),
+      ...(chance(0.2) && { enabledSearch: true }),
+      ...(chance(0.2) && { imageAspectRatio: pick(['auto', '16:9']) }),
+      ...(chance(0.2) && { imageResolution: '2K' }),
+    });
   if (!openAI && options.toolActivationContext && chance(0.6)) {
     // Every condition of inline tool changes has to hold at once.
     delete payload.enabledSearch;
@@ -258,6 +291,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     if (chance(0.15)) route.options.responsesToolAnchoring = pick(['0', 'additional_tools', 'tool_search', 'x']);
     if (chance(0.1)) route.options.disableToolStream = true;
   }
+  if (gemini && chance(0.2)) route.options.safetyBlockThreshold = pick([' off ', 'BLOCK_ONLY_HIGH', 'x']);
   if (chance(0.3)) route.options.toolResultAnchoring = pick(['on', 'off', 'TRUE', 'x']);
   if (chance(0.3)) route.options.defaultHeaders = pick<any>([{ 'X-A': '1' }, { 'Anthropic-Beta': 'inline-tools-2026-09-15, b' }, { 'User-Agent': 'custom', 'x-b': '2' }]);
   return {
@@ -295,6 +329,13 @@ const GPT = [
 const RELAYED = [
   'deepseek-v4-pro', 'deepseek-flash', 'deepseek-reasoner', 'glm-5.2', 'kimi-k2.6', 'kimi-k3', 'MiniMax-M3', 'claude-opus-4-8', 'claude-sonnet-4-6',
   'grok-4', 'qwen3.8-max', 'logical-model',
+];
+const GEMINI = [
+  'gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-image', 'gemini-2.0-flash-exp', 'gemini-3-pro-preview', 'gemini-3-flash-preview',
+  'gemini-3.1-pro-preview', 'gemini-3.1-flash-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'gemini-nano-banana-2', 'nano-banana-pro-preview',
+  'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-helium', 'gemini-helium-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest',
+  'gemma-3-27b-it', 'gemma-4-31b-it', 'learnlm-2.0-flash', 'google/gemini-3.1-pro-preview', 'google/gemini-3.1-flash-image', 'models/gemini-3-flash-preview', 'models/gemini-3.1-flash-image', 'projects/p/locations/l/publishers/google/models/gemini-3.1-flash-image',
+  'gemini-pro', 'gemini-flash', 'gemini-exp-flash-lite', 'nano-banana', 'learnlm-1.5-pro-experimental', 'gemini-3.4-pro', 'gemini-robotics-er-1.5-preview', 'gemini-2.0-flash-thinking-exp', 'gemini-1.5-pro-002', 'logical-model', 'logical-thinking', 'publishers/google/models/gemini-3-flash-preview',
 ];
 const VISION = ['LLM_VISION_IMAGE_USE_BASE64', 'LLM_VISION_VIDEO_USE_BASE64'];
 interface CallSet {
@@ -335,6 +376,10 @@ const SETS: Record<string, CallSet> = {
     models: ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-flash', 'deepseek/deepseek-flash', 'deepseek-reasoner', 'deepseek-chat'],
     routes: routes('deepseek', ['https://api.deepseek.com/v1', 'https://api.deepseek.com/anthropic', 'https://relay.test/anthropic/', 'https://relay.test/v1/messages', ...RELAYS], SDK_TYPES),
   },
+  'google': {
+    audio: true, env: [], models: GEMINI,
+    routes: routes('google', ['https://generativelanguage.googleapis.com', 'https://relay.test/gemini', 'https://relay.test/gemini/', ' https://Relay.test/x ', undefined]),
+  },
   'meta': { env: VISION, models: ['muse-spark', 'gpt-4o'], routes: routes('meta', RELAYS) },
   'minimax': {
     env: [...VISION, 'ANTHROPIC_MAX_USES', 'ANTHROPIC_ENABLE_INLINE_TOOLS'], models: ['MiniMax-M3', 'MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M2.7', 'MiniMax-M2', 'unknown'],
@@ -352,6 +397,10 @@ const SETS: Record<string, CallSet> = {
     models: ['qwen3.8-max', 'qwen3.8-plus', 'qwen3.9-max', 'qwen4-max-preview', 'qwen3-max', 'qwen3-next-thinking', 'qwen-72b-chat', 'qwen-max', 'deepseek-v4-pro', 'glm-5.2', 'qvq-max'],
     routes: routes('qwen', RELAYS),
   },
+  'vertexai': {
+    audio: true, env: [], models: GEMINI,
+    routes: routes('vertexai', [undefined], [{ location: 'us-central1', project: 'p-1' }, { location: 'global', project: 'p-1' }, { project: 'p-1' }, { location: 'eu', project: 'p-1' }]),
+  },
   'volcengine': { env: VISION, models: ['deepseek-v4-pro', 'glm-5-2', 'doubao-seed-2', 'gpt-6-astra'], routes: routes('volcengine', RELAYS) },
   'xai': { env: VISION, models: ['grok-4.5', 'grok-3', 'grok-4'], routes: routes('xai', RELAYS) },
   'xiaomimimo': { audio: true, env: VISION, models: ['mimo-v2-pro', 'mimo-v2.5-pro', 'mimo-v2-flash', 'unknown'], routes: routes('xiaomimimo', RELAYS) },
@@ -363,5 +412,6 @@ const SETS: Record<string, CallSet> = {
 };
 const set = SETS[api];
 if (!set) throw new Error(`unknown call set ${api}`);
+const gemini = api === 'google' || api === 'vertexai';
 const openAI = api !== 'anthropic';
 for (let i = 0; i < Number(count); i++) process.stdout.write(JSON.stringify(makeCall(i, set.models, set.routes)) + '\n');
