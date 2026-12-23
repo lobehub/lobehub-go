@@ -344,6 +344,10 @@ func TestTraceRevocationBeforeCapture(t *testing.T) {
 	s, a := traceFixture(t)
 	ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-early-retire"
 	k := d.keys(op)
+	// The source disappears while its turn runs, before the first checkpoint.
+	if err := db.HSet(ctx, s.store.keys(op)[0], "phase", "running").Err(); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if _, err := d.Retire(ctx, connect.NewRequest(&v1.TraceRetirement{OperationId: op})); err != nil {
 			t.Fatal(err)
@@ -453,5 +457,49 @@ func TestTraceDisabledPreservesCheckpoint(t *testing.T) {
 	}
 	if reopened := reopenLocal(t, tr); reopened.j.TraceSeq != 0 || reopened.state.NextIntent != "model" {
 		t.Fatal("disabled recording affected takeover")
+	}
+}
+
+// Most deleted operations have nothing recorded. Only a turn that can still
+// start a recording needs a marker, and only for as long as it can run.
+func TestRetirementLeavesNoIdleMarker(t *testing.T) {
+	for _, test := range []struct {
+		name, phase string
+		enabled     bool
+		marked      bool
+	}{
+		{name: "not recording", phase: "running"},
+		{name: "unknown turn", enabled: true},
+		{name: "finished turn", phase: "done", enabled: true},
+		{name: "running turn", phase: "running", enabled: true, marked: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, _ := traceFixture(t)
+			ctx, db, d, op := t.Context(), s.store.db, s.diagnostics, "op-deleted"
+			d.enabled.Store(test.enabled)
+			if test.phase != "" {
+				if err := db.HSet(ctx, durable.TurnKey(s.cfg.DeploymentID, op), "phase", test.phase).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := d.Retire(ctx, connect.NewRequest(&v1.TraceRetirement{OperationId: op}))
+			if err != nil || r.Msg.State != "revoked" {
+				t.Fatal(r, err)
+			}
+			key := d.keys(op)[0]
+			if marked := db.Exists(ctx, key).Val() == 1; marked != test.marked {
+				t.Fatal("marker", marked)
+			}
+			if !test.marked {
+				return
+			}
+			if ttl := db.TTL(ctx, key).Val(); ttl <= 24*time.Hour || ttl > 7*24*time.Hour {
+				t.Fatal("marker lifetime", ttl)
+			}
+			stageTraceFixtureUnchecked(t, s, op, 1)
+			if db.HExists(ctx, key, "root").Val() || db.LLen(ctx, d.keys(op)[1]).Val() != 0 {
+				t.Fatal("recorded a deleted operation")
+			}
+		})
 	}
 }
