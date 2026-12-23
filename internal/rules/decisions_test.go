@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -84,8 +85,11 @@ func TestDecisions(t *testing.T) {
 		"reply": func(in *js.Object) (any, error) {
 			turn := turnOf(in)
 			steps, unknown, err := AfterReply(turn)
-			if err != nil || len(unknown) > 0 {
-				return unknown, err
+			if err != nil {
+				return nil, err
+			}
+			if len(unknown) > 0 {
+				return strings.Join(unknown, ", "), nil
 			}
 			instructions := []any{}
 			for _, step := range steps {
