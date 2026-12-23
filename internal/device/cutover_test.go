@@ -39,17 +39,17 @@ func TestReplicaRejectsDelayedRouteAfterCutover(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := old.register(owner, nil, "", nil); err == nil {
+			if _, err := old.register(owner, nil, "", nil, link{}); err == nil {
 				t.Fatal("late reconnect replaced a newer gateway generation")
 			}
-			if _, fresh, err := old.reserve(stale); err == nil || fresh {
+			if _, fresh, err := old.reserve(&session{link: link{}.of(owner)}, stale); err == nil || fresh {
 				t.Fatal("stale registration was admitted after the cutover")
 			}
-			next, err := peers.resolve(current.ctx, owner)
+			next, err := peers.resolve(current.ctx, owner, 0)
 			if err != nil || lost && next.Hub != "" || !lost && (next.Version != 2 || next.Epoch != registered.SessionEpoch) {
 				t.Fatal("discovery was overwritten", next, err)
 			}
-			if _, err := old.register(Target{UserID: "other", DeviceID: owner.DeviceID}, nil, "", nil); err != nil {
+			if _, err := old.register(Target{UserID: "other", DeviceID: owner.DeviceID}, nil, "", nil, link{}); err != nil {
 				t.Fatal("unrelated device was fenced", err)
 			}
 		})

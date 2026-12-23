@@ -24,7 +24,7 @@ func TestReplicaFailureRequiresNoJournalMigration(t *testing.T) {
 		t.Fatal("executed twice")
 	}
 	reconnected.DispatchID, reconnected.ToolCallID = "new-dispatch", "new-call"
-	if _, fresh, err := survivor.reserve(reconnected); err != nil || !fresh {
+	if _, fresh, err := survivor.reserve(&session{link: link{}.of(owner)}, reconnected); err != nil || !fresh {
 		t.Fatal("surviving gateway cannot register new work", err)
 	}
 }
@@ -33,7 +33,7 @@ func TestReplicaTakeoverFencesOnlyThePhysicalSend(t *testing.T) {
 	home, edge := pair(t, nil)
 	_, req := edge.device(t)
 	edge.mu.Lock()
-	active := edge.online[owner]
+	active := edge.online.best(owner)
 	edge.mu.Unlock()
 	first, ok := edge.fence(edge.ctx, active)
 	if !ok {
@@ -44,11 +44,11 @@ func TestReplicaTakeoverFencesOnlyThePhysicalSend(t *testing.T) {
 		t.Fatal("independent action blocked")
 	}
 	first()
-	if _, err := home.register(owner, nil, "test", json.RawMessage(`{}`)); err == nil {
+	if _, err := home.register(owner, nil, "test", json.RawMessage(`{}`), link{}); err == nil {
 		t.Fatal("replaced an in-flight sender")
 	}
 	second()
-	replacement, err := home.register(owner, nil, "test", json.RawMessage(`{}`))
+	replacement, err := home.register(owner, nil, "test", json.RawMessage(`{}`), link{})
 	if err != nil || replacement.SessionEpoch <= req.SessionEpoch {
 		t.Fatal("takeover did not advance the lease", err)
 	}

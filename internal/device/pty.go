@@ -235,7 +235,7 @@ func (h *Hub) signedRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	s := h.online[c.target()]
+	s := h.online.best(c.target())
 	h.mu.Unlock()
 	version := q.method == fileVersionMethod
 	if s == nil || s.socket == nil || h.draining.Load() || (!version && s.Channel == "") || (version && !fileVersionCapable(s.Capabilities)) {
@@ -250,7 +250,7 @@ func (h *Hub) signedRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.pty.end(q, id)
 	req := Request{Target: s.Target, RouteVersion: s.RouteVersion, SessionEpoch: s.SessionEpoch, DispatchID: c.ID, DeadlineMS: c.ExpiresAt.UnixMilli()}
-	if err = h.reservePTY(req); err != nil {
+	if err = h.reservePTY(s, req); err != nil {
 		status = 503
 		if errors.Is(err, errConflict) {
 			status = 409

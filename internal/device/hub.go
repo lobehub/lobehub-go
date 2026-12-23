@@ -17,9 +17,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
+
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/ledger"
-	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -52,7 +53,7 @@ type Hub struct {
 	cancel               context.CancelFunc
 	wg                   sync.WaitGroup
 	mu                   sync.Mutex
-	online               map[Target]*session
+	online               connections
 	native               map[string]*session
 	pending              map[pendingDispatch]*dispatchWait
 	late                 chan struct{}
@@ -99,6 +100,7 @@ func (w *dispatchWait) stop(result Result) {
 type session struct {
 	Info
 	pty       ptySessions
+	link      link
 	id        string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -178,7 +180,7 @@ func New(cfg Config) (*Hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, replicas: peers, routes: make(map[string]*session), ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout,
 		Transport: &http.Transport{MaxConnsPerHost: 32, MaxIdleConns: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: handshakeTimeout}},
-		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
+		online: make(connections), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
 	h.turns = ledger.New(db, ledger.Config{Deployment: cfg.DeploymentID})
 	h.startRoutes()
 	h.late = make(chan struct{}, 1)
@@ -261,40 +263,43 @@ func (h *Hub) RedisConnections() (total, idle uint64) {
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return Stats{uint64(len(h.online)), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load(), uint64(len(h.pending))}
+	return Stats{uint64(h.online.count()), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load(), uint64(len(h.pending))}
 }
 
 func (h *Hub) Devices() []Info {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	all := make([]Info, 0, len(h.online))
-	for _, s := range h.online {
-		item := s.Info
-		item.Capabilities = nil
-		all = append(all, item)
+	for _, sessions := range h.online {
+		for _, s := range sessions {
+			item := s.Info
+			item.Capabilities = nil
+			all = append(all, item)
+		}
 	}
 	return all
 }
 
-func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage, client ...string) (*session, error) {
+func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage, from link) (*session, error) {
+	from = from.of(t)
 	if len(capabilities) > 16384 || len(platform) > 64 {
 		return nil, errors.New("oversize capabilities")
 	}
 	h.mu.Lock()
-	full := h.online[t] == nil && len(h.online) >= maxSessions
+	full := h.online[t][from.ID] == nil && h.online.count() >= maxSessions
 	h.mu.Unlock()
 	if full || h.ctx.Err() != nil || h.draining.Load() {
 		return nil, errors.New("session limit")
 	}
-	epoch, err := h.sessionEpoch(t)
+	epoch, err := h.sessionEpoch(t, from)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
-	s := &session{Info: Info{Target: t, Online: true, RouteVersion: h.cfg.RouteVersion, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
+	s := &session{Info: Info{Target: t, RouteVersion: h.cfg.RouteVersion, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities}, link: from,
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
-	if ws != nil && len(client) == 1 && string(capabilityFields(capabilities)["terminalRpc"]) == "true" {
-		s.Channel = ptyChannel(client[0])
+	if ws != nil && string(capabilityFields(capabilities)["terminalRpc"]) == "true" {
+		s.Channel = ptyChannel(from.Channel)
 	}
 	if h.replicas != nil {
 		if err := h.replicas.take(s); err != nil {
@@ -304,11 +309,11 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	old := h.online[t]
-	if h.ctx.Err() != nil || old != nil && old.SessionEpoch >= epoch || old == nil && len(h.online) >= maxSessions {
+	old := h.online[t][from.ID]
+	if h.ctx.Err() != nil || old != nil && old.SessionEpoch >= epoch || old == nil && h.online.count() >= maxSessions {
 		cancel()
 		if h.replicas != nil {
-			h.replicas.discard(h.replicas.routeKey(t), h.replicas.location(s))
+			h.replicas.leave(s)
 		}
 		return nil, errRouting
 	}
@@ -319,9 +324,9 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 			h.wg.Go(func() { _ = old.socket.Close(websocket.StatusNormalClosure, "Replaced by new connection") })
 		}
 	}
-	h.online[t] = s
+	h.online.add(s)
 	if h.replicas != nil {
-		h.routes[routeID(t)] = s
+		h.routes[h.replicas.kick(s)] = s
 	}
 	if ws == nil {
 		h.native[s.id] = s
@@ -331,17 +336,17 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 }
 
 func (h *Hub) remove(s *session) {
-	if h.online[s.Target] != s {
+	if !h.online.has(s) {
 		return
 	}
 	if c := h.replicas; c != nil {
-		delete(h.routes, routeID(s.Target))
-		c.discard(c.routeKey(s.Target), c.location(s))
+		delete(h.routes, c.kick(s))
+		c.leave(s)
 		if s.socket == nil {
 			c.discard(c.alias("session", s.id), c.cfg.InstanceID)
 		}
 	}
-	delete(h.online, s.Target)
+	h.online.remove(s)
 	delete(h.native, s.id)
 	s.cancel()
 	for _, term := range h.terminals {

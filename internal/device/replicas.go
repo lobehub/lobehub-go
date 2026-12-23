@@ -39,7 +39,10 @@ type replicas struct {
 	transport *http.Transport
 	cleanup   chan cleanup
 }
-type cleanup struct{ key, value string }
+
+// cleanup removes a value of Redis that is still ours. With a field it is one of
+// the connections of a device.
+type cleanup struct{ key, field, value string }
 
 func newReplicas(config *ClusterConfig) (*replicas, error) {
 	if config == nil {
@@ -158,7 +161,16 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		return h.local(ctx, p)
 	}
 	c := h.replicas
-	route, err := c.resolve(ctx, p.Request.Target)
+	epoch := p.Request.SessionEpoch
+	if p.Type == "cancel" && epoch == 0 {
+		// Only the journal knows which connection got the call.
+		rec, err := h.find(p.Request.Target, p.Request.DispatchID, p.Request.OperationID, p.Request.ToolCallID)
+		if err != nil && !errors.Is(err, errMissing) {
+			return response{Error: "journal_unavailable"}
+		}
+		epoch = rec.SessionEpoch
+	}
+	route, err := c.resolve(ctx, p.Request.Target, epoch)
 	if err != nil {
 		return response{Error: "route_unavailable"}
 	}
@@ -220,7 +232,7 @@ func (h *Hub) forward(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		var route location
-		route, err = c.resolve(ctx, claims.target())
+		route, err = c.resolve(ctx, claims.target(), 0)
 		if err == nil && route.Hub == "" && r.URL.Path != "/api/exec/open" {
 			http.Error(w, "device unavailable", http.StatusPreconditionFailed)
 			return true

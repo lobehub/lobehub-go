@@ -4,9 +4,7 @@ import (
 	"context"
 
 	"encoding/json"
-	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/coder/websocket"
 	"github.com/redis/go-redis/v9"
@@ -19,21 +17,60 @@ type location struct {
 	Hub          string
 	Epoch        uint64
 	Capabilities string
+	Channel      string `json:",omitempty"`
 }
 
-var claimRoute = redis.NewScript(`
-local current=redis.call('GET',KEYS[1])
-if current then
-  local old=cjson.decode(current)
-  if old.Version>tonumber(ARGV[6]) or old.Epoch>=tonumber(ARGV[2]) then return 0 end
-  redis.call('PUBLISH',ARGV[4]..old.Hub,ARGV[5]..':'..tostring(old.Epoch))
+// A device has one hash. Each connection has a field with its location and
+// another one with the end of its lease.
+const connected = redisNow + `
+local function live(field)
+  return tonumber(redis.call('HGET', KEYS[1], field .. ':until') or '0') > now
 end
-redis.call('SET',KEYS[1],ARGV[1],'PX',ARGV[3])
+local function each(visit)
+  for _, field in ipairs(redis.call('HKEYS', KEYS[1])) do
+    if string.sub(field, -6) ~= ':until' then visit(field, redis.call('HGET', KEYS[1], field)) end
+  end
+end
+`
+
+var claimRoute = redis.NewScript(connected + `
+local newer = false
+each(function(field, raw)
+  if not live(field) then redis.call('HDEL', KEYS[1], field, field .. ':until')
+  elseif cjson.decode(raw).Version > tonumber(ARGV[6]) then newer = true end
+end)
+if newer then return 0 end
+local current = redis.call('HGET', KEYS[1], ARGV[7])
+if current then
+  local old = cjson.decode(current)
+  if old.Epoch >= tonumber(ARGV[2]) then return 0 end
+  redis.call('PUBLISH', ARGV[4] .. old.Hub, ARGV[5] .. ':' .. string.format('%.0f', old.Epoch))
+end
+redis.call('HSET', KEYS[1], ARGV[7], ARGV[1], ARGV[7] .. ':until', now + tonumber(ARGV[3]))
+redis.call('PEXPIRE', KEYS[1], ARGV[3])
 return 1`)
-var maintain = redis.NewScript(`
-if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
-if ARGV[2]=='release' then return redis.call('DEL',KEYS[1]) end
-return redis.call('PEXPIRE',KEYS[1],ARGV[2])`)
+
+// maintain checks a connection, and renews its lease when it gets one.
+var maintain = redis.NewScript(connected + `
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] or not live(ARGV[1]) then return 0 end
+if ARGV[3] ~= '0' then
+  redis.call('HSET', KEYS[1], ARGV[1] .. ':until', now + tonumber(ARGV[3]))
+  redis.call('PEXPIRE', KEYS[1], ARGV[3])
+end
+return 1`)
+
+var listRoutes = redis.NewScript(connected + `
+local out = {}
+each(function(field, raw) if live(field) then out[#out + 1] = raw end end)
+return out`)
+
+var release = redis.NewScript(`
+if ARGV[2] ~= '' then
+  if redis.call('HGET', KEYS[1], ARGV[2]) ~= ARGV[1] then return 0 end
+  return redis.call('HDEL', KEYS[1], ARGV[2], ARGV[2] .. ':until')
+end
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call('DEL', KEYS[1])`)
 
 func routeID(t Target) string                { return digest(indexKey(t, "")) }
 func (c *replicas) routeKey(t Target) string { return c.cfg.Namespace + "device:{" + routeID(t) + "}" }
@@ -41,36 +78,69 @@ func (c *replicas) alias(kind, id string) string {
 	return c.cfg.Namespace + kind + ":" + digest([]byte(id))
 }
 func (c *replicas) kicks() string { return c.cfg.Namespace + "replace:" }
+
+// kick is what tells a gateway that a session lost its place.
+func (c *replicas) kick(s *session) string {
+	return routeID(s.Target) + ":" + strconv.FormatUint(s.SessionEpoch, 10)
+}
+func (c *replicas) field(s *session) string { return digest([]byte(s.link.ID)) }
 func (c *replicas) location(s *session) string {
-	raw, _ := json.Marshal(location{s.RouteVersion, c.cfg.InstanceID, s.SessionEpoch, s.CapabilitiesHash})
+	raw, _ := json.Marshal(location{s.RouteVersion, c.cfg.InstanceID, s.SessionEpoch, s.CapabilitiesHash, s.link.Channel})
 	return string(raw)
 }
 
-func (c *replicas) resolve(parent context.Context, t Target) (location, error) {
+// resolve finds the connection with an epoch, or without such a one the
+// connection that gets the next call.
+func (c *replicas) resolve(parent context.Context, t Target, epoch uint64) (location, error) {
 	ctx, stop := context.WithTimeout(parent, routeTimeout)
 	defer stop()
-	var route location
-	raw, err := c.cfg.DB.Get(ctx, c.routeKey(t)).Bytes()
-	if errors.Is(err, redis.Nil) {
-		return route, nil
+	var best location
+	all, err := listRoutes.Run(ctx, c.cfg.DB, []string{c.routeKey(t)}).StringSlice()
+	if err != nil {
+		return best, errRouting
 	}
-	if err != nil || json.Unmarshal(raw, &route) != nil || c.members[route.Hub] == nil || route.Epoch == 0 {
+	for _, raw := range all {
+		var next location
+		if json.Unmarshal([]byte(raw), &next) != nil || next.Epoch == 0 {
+			return location{}, errRouting
+		}
+		if next.Epoch == epoch {
+			best = next
+			break
+		}
+		if best.Epoch == 0 || next.before(best) {
+			best = next
+		}
+	}
+	if best.Epoch != 0 && c.members[best.Hub] == nil {
 		return location{}, errRouting
 	}
-	return route, nil
+	return best, nil
+}
+
+// before orders like connections.best. During a cutover the connections that
+// already moved to the next gateways come first.
+func (l location) before(other location) bool {
+	if l.Version != other.Version {
+		return l.Version > other.Version
+	}
+	if a, b := rank(l.Channel), rank(other.Channel); a != b {
+		return a < b
+	}
+	return l.Epoch > other.Epoch
 }
 
 func (c *replicas) take(s *session) error {
 	ctx, stop := context.WithTimeout(s.ctx, routeTimeout)
 	defer stop()
 	key := c.routeKey(s.Target)
-	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target), s.RouteVersion).Int()
+	result, err := claimRoute.Run(ctx, c.cfg.DB, []string{key}, c.location(s), s.SessionEpoch, lease.Milliseconds(), c.kicks(), routeID(s.Target), s.RouteVersion, c.field(s)).Int()
 	if err != nil || result != 1 {
 		return errRouting
 	}
 	if s.socket == nil {
 		if err = c.cfg.DB.Set(ctx, c.alias("session", s.id), c.cfg.InstanceID, lease).Err(); err != nil {
-			c.discard(key, c.location(s))
+			c.leave(s)
 			return errRouting
 		}
 	}
@@ -78,7 +148,7 @@ func (c *replicas) take(s *session) error {
 }
 
 func (h *Hub) current(s *session, renew bool) bool {
-	if s == nil || s.ctx.Err() != nil || !h.sessionCurrent(s) {
+	if s == nil || s.ctx.Err() != nil || !h.sessionCurrent(s, renew) {
 		return false
 	}
 	c := h.replicas
@@ -87,14 +157,16 @@ func (h *Hub) current(s *session, renew bool) bool {
 	}
 	ctx, stop := context.WithTimeout(s.ctx, routeTimeout)
 	defer stop()
-	key := c.routeKey(s.Target)
-	if !renew {
-		value, err := c.cfg.DB.Get(ctx, key).Result()
-		return err == nil && value == c.location(s)
+	var ttl int64
+	if renew {
+		ttl = lease.Milliseconds()
 	}
-	matched, err := maintain.Run(ctx, c.cfg.DB, []string{key}, c.location(s), lease.Milliseconds()).Int()
+	matched, err := maintain.Run(ctx, c.cfg.DB, []string{c.routeKey(s.Target)}, c.field(s), c.location(s), ttl).Int()
 	if err != nil || matched != 1 {
 		return false
+	}
+	if !renew {
+		return true
 	}
 	if s.socket == nil {
 		ok, err := c.cfg.DB.PExpire(ctx, c.alias("session", s.id), lease).Result()
@@ -105,16 +177,20 @@ func (h *Hub) current(s *session, renew bool) bool {
 	return true
 }
 
-func (c *replicas) discard(key, value string) {
+func (c *replicas) leave(s *session) {
+	c.clean(cleanup{c.routeKey(s.Target), c.field(s), c.location(s)})
+}
+func (c *replicas) discard(key, value string) { c.clean(cleanup{key: key, value: value}) }
+func (c *replicas) clean(x cleanup) {
 	select {
-	case c.cleanup <- cleanup{key, value}:
+	case c.cleanup <- x:
 	default: // All records still expire, even during a shutdown surge.
 	}
 }
 func (c *replicas) delete(parent context.Context, x cleanup) {
 	ctx, stop := context.WithTimeout(parent, routeTimeout)
 	defer stop()
-	_ = maintain.Run(ctx, c.cfg.DB, []string{x.key}, x.value, "release").Err()
+	_ = release.Run(ctx, c.cfg.DB, []string{x.key}, x.value, x.field).Err()
 }
 
 func (h *Hub) startRoutes() {
@@ -140,12 +216,8 @@ func (h *Hub) startRoutes() {
 					ch = nil
 					continue
 				}
-				id, epoch, ok := strings.Cut(msg.Payload, ":")
-				if !ok {
-					continue
-				}
 				h.mu.Lock()
-				if old := h.routes[id]; old != nil && strconv.FormatUint(old.SessionEpoch, 10) == epoch {
+				if old := h.routes[msg.Payload]; old != nil {
 					h.remove(old)
 					if old.socket != nil {
 						h.wg.Go(func() { _ = old.socket.Close(websocket.StatusNormalClosure, "Replaced by new connection") })

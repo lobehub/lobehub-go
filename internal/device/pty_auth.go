@@ -46,16 +46,16 @@ func (h *Hub) rpcClaims(raw, path string) (claims, bool) {
 var consumeNonce = redis.NewScript(redisNow + currentEpoch + `
 local expires = tonumber(ARGV[3])
 if expires <= now or expires > now + 30000 then return 0 end
-if redis.call('SET', KEYS[2], '1', 'NX', 'PXAT', expires) then return 1 end
+if redis.call('SET', KEYS[3], '1', 'NX', 'PXAT', expires) then return 1 end
 return 0
 `)
 
-func (h *Hub) reservePTY(req Request) error {
+func (h *Hub) reservePTY(s *session, req Request) error {
 	if !req.Target.valid() || !validID(req.DispatchID) {
 		return errConflict
 	}
 	k := h.keys(req.Target)
-	ok, err := consumeNonce.Run(h.ctx, h.db, []string{k.base, k.base + ":nonce:" + digest([]byte(req.DispatchID))}, req.RouteVersion, req.SessionEpoch, req.DeadlineMS).Int()
+	ok, err := consumeNonce.Run(h.ctx, h.db, []string{k.base, k.session(s.link), k.base + ":nonce:" + digest([]byte(req.DispatchID))}, req.RouteVersion, req.SessionEpoch, req.DeadlineMS).Int()
 	if err != nil {
 		return err
 	}
