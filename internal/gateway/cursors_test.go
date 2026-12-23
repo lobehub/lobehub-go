@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // A Worker can lose its local view watermark after forwarding an event. The
@@ -25,16 +25,9 @@ func TestPublisherCursors(t *testing.T) {
 		testCursorHandoff(t, replica(t, cfg), replica(t, cfg))
 	})
 	t.Run("edge", func(t *testing.T) {
-		root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-		if root == "" {
-			t.Skip("set LOOP_GATEWAY_FIXTURES to run the local peer")
-		}
-		dir, err := filepath.Abs(root)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testpeer.Fixtures(t)
 		key := rand.Text() + rand.Text()
-		cfg := Config{JWTSecret: key, ServiceToken: rand.Text() + rand.Text(), AgentBridge: startPeer(t, dir, "agent", `{"keys":[]}`, key)}
+		cfg := Config{JWTSecret: key, ServiceToken: rand.Text() + rand.Text(), AgentBridge: &testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: key}).Config}
 		testCursorHandoff(t, replica(t, cfg), replica(t, cfg))
 	})
 }

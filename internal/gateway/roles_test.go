@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,23 +15,18 @@ import (
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lobehub/lobehub-go/internal/device"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // Exercise independent role selection against real edge peers. Both routes
 // remain usable while a stale dispatch is rejected at the private ingress.
 func TestLocalIndependentGatewayRoles(t *testing.T) {
-	root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-	if root == "" {
-		t.Skip("set LOOP_GATEWAY_FIXTURES for a local integration test")
-	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testpeer.Fixtures(t)
 	secret := func() string { return rand.Text() + rand.Text() }
 	key := secret()
-	agent := startPeer(t, root, "agent", `{"keys":[]}`, key)
-	devicePeer := startPeer(t, root, "device", `{"keys":[]}`, key)
+	agent := &testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: key}).Config
+	devicePeer := &testpeer.Start(t, testpeer.Options{Role: "device"}).Config
 	target := device.Target{UserID: "owner", DeviceID: "laptop"}
 	now := time.Now().Unix()
 	ticket, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{

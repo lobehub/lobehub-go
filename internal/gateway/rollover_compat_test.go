@@ -3,30 +3,22 @@ package gateway
 import (
 	"crypto/rand"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/lobehub/lobehub-go/internal/device"
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // Use the same local object storage across three independent peer starts.
 // No bridge, Go in-memory state or previous device session survives a restart.
 func TestLocalGatewayPeerRolloutAndRollback(t *testing.T) {
-	base := os.Getenv("LOOP_GATEWAY_FIXTURES")
-	if base == "" {
-		t.Skip("set LOOP_GATEWAY_FIXTURES for the local peer test")
-	}
-	root, err := filepath.Abs(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testpeer.Fixtures(t)
 	secret := func() string { return rand.Text() + rand.Text() }
 	agentState, deviceState := t.TempDir(), t.TempDir()
-	key := secret()
+	key, users := secret(), testpeer.NewUsers(t)
 	target := device.Target{DeviceID: "laptop", UserID: "owner"}
 	origin := Init{AgentAuthority: "edge", OperationID: "op_go_rollover", StreamID: "stream", UserID: target.UserID, TopicID: "topic", AgentID: "agent", RouteVersion: 1, Epoch: 1}
 	data := func(operation, typ string) json.RawMessage {
@@ -35,9 +27,9 @@ func TestLocalGatewayPeerRolloutAndRollback(t *testing.T) {
 	var req device.Request
 	for step, revision := range []uint64{1, 2, 1} {
 		if !t.Run([]string{"before", "cutover", "rollback"}[step], func(t *testing.T) {
-			agent := startPeerRevision(t, root, "agent", `{"keys":[]}`, key, agentState, revision)
-			dev := startPeerRevision(t, root, "device", `{"keys":[]}`, key, deviceState, revision)
-			s := replica(t, Config{Mode: "hybrid", ServiceToken: secret(), JWTSecret: key, AgentBridge: agent, DeviceBridge: dev})
+			agent := testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: key, Dir: agentState, Version: revision})
+			dev := testpeer.Start(t, testpeer.Options{Role: "device", Users: users, Dir: deviceState, Version: revision})
+			s := replica(t, Config{Mode: "hybrid", ServiceToken: secret(), JWTSecret: key, AgentBridge: &agent.Config, DeviceBridge: &dev.Config})
 			client := device.Client{BaseURL: s.url, ServiceToken: s.cfg.ServiceToken}
 			route := s.routeDescriptor()
 			if route.AgentRouteVersion != revision || route.DeviceRouteVersion != revision {
@@ -76,19 +68,12 @@ func TestLocalGatewayPeerRolloutAndRollback(t *testing.T) {
 				receiveKind(t, page, "session_complete")
 				return
 			}
-			now := time.Now().Unix()
-			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-				"iss": ticketIssuer, "aud": ticketIssuer + ":device", "sub": target.UserID, "deviceId": target.DeviceID, "iat": now, "exp": now + 240,
-			}).SignedString([]byte(key))
-			if err != nil {
-				t.Fatal(err)
-			}
-			socket, _, err := websocket.Dial(t.Context(), dev.URL+"/ws?engine=go-v1&deviceId=laptop&userId=owner", nil)
+			socket, _, err := websocket.Dial(t.Context(), dev.URL+"/ws?deviceId=laptop&userId=owner", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer socket.CloseNow()
-			write(t, socket, map[string]string{"type": "auth", "tokenType": "jwt", "token": token})
+			write(t, socket, map[string]string{"type": "auth", "tokenType": "jwt", "token": users.Token(t, target.UserID)})
 			read(t, socket, "auth_success")
 			info, err = client.Lookup(t.Context(), target)
 			if err != nil || !info.Online || info.SessionEpoch <= req.SessionEpoch {
@@ -97,7 +82,7 @@ func TestLocalGatewayPeerRolloutAndRollback(t *testing.T) {
 			if step == 0 {
 				pub := s.publisher(t, origin)
 				publish(t, pub, "first", data(origin.OperationID, "stream_chunk"))
-				req = device.Request{Target: target, Authority: "edge", RouteVersion: 1, SessionEpoch: info.SessionEpoch, ActionID: "action", DispatchID: "dispatch", OperationID: origin.OperationID, ToolCallID: "call", ToolName: "read", Identifier: "local", Arguments: json.RawMessage(`{}`), DeadlineMS: time.Now().Add(3 * time.Minute).UnixMilli()}
+				req = device.Request{Target: target, Authority: "edge", RouteVersion: 1, SessionEpoch: info.SessionEpoch, ActionID: "action", DispatchID: "dispatch", OperationID: origin.OperationID, ToolCallID: "call", ToolName: "runCommand", Identifier: "lobe-local-system", Arguments: json.RawMessage(`{}`), DeadlineMS: time.Now().Add(3 * time.Minute).UnixMilli()}
 				sent := make(chan device.Result, 1)
 				go func() { got, _ := client.Dispatch(t.Context(), req); sent <- got }()
 				call := read(t, socket, "tool_call_request")
@@ -121,8 +106,10 @@ func TestLocalGatewayPeerRolloutAndRollback(t *testing.T) {
 			duplicate := req
 			duplicate.RouteVersion = revision
 			duplicate.SessionEpoch = info.SessionEpoch
-			if _, err := client.Dispatch(t.Context(), duplicate); err == nil {
-				t.Fatal("earlier dispatch was rebound")
+			// The new connection does not get the call. The next frame that the
+			// device reads below is the acknowledgement.
+			if got, err := client.Dispatch(t.Context(), duplicate); err != nil || got.Status != "pending" {
+				t.Fatal("earlier dispatch was rebound", got.Status, err)
 			}
 			write(t, socket, map[string]any{"type": "tool_call_completion", "operationId": req.OperationID, "toolCallId": req.ToolCallID, "result": map[string]any{"success": true, "content": "done"}})
 			// The configured callback is deliberately unreachable. The device must
