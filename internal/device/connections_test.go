@@ -2,6 +2,7 @@ package device
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +97,7 @@ func TestAProgramReplacesItsOwnConnection(t *testing.T) {
 
 // A call belongs to the connection that got it, whatever connects afterwards.
 func TestACallStaysWithItsConnection(t *testing.T) {
-	f := start(t, setup(t, nil))
+	f := start(t, setup(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	desktop, epoch := f.connect(t, "desktop", "app")
 	r := Request{Target: owner, OperationID: "op", ActionID: "act", DispatchID: "disp", ToolCallID: "tool", SessionEpoch: epoch, ToolName: "query", Identifier: "local", Arguments: json.RawMessage(`{}`), DeadlineMS: soon()}
 	done := make(chan Result, 1)
