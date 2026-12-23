@@ -17,7 +17,7 @@ if not has("written") and not has("closed") then
 end
 set("writer", ARGV[2], "writeUntil", now + ARGV[3])
 redis.call("ZADD", final, now + ARGV[3], id)
-local out = {get("about"), get("published") or "", get("end"), get("endedAt"), get("received") or "0", tostring(now), has("written") and "1" or "", has("retired") and "1" or ""}
+local out = {get("about"), get("published") or "", get("end"), get("endedAt"), get("received") or "0", tostring(now), has("written") and "1" or ""}
 for i = 1, number("attached") do
   table.insert(out, get("event:" .. i))
   table.insert(out, get("result:" .. i))

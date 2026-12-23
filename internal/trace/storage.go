@@ -51,7 +51,6 @@ var (
 	rootPath   = regexp.MustCompile(`^agent-traces/v1/[0-9a-f]{64}/[0-9a-f]{64}/$`)
 	objectName = regexp.MustCompile(`^(directory-[0-9a-f]{64}\.json|[0-9a-f]{64})\.zst$`)
 	stageName  = regexp.MustCompile(`^snapshot-[0-9]+\.json\.zst$`)
-	indexPath  = regexp.MustCompile(`^agent-traces/v1/index/[0-9]{10}/[A-Za-z0-9_-]{1,200}\.json$`)
 )
 
 func (b Bucket) valid() bool {
@@ -266,26 +265,6 @@ func (s *segments) PutLatest(ctx context.Context, root string, body []byte, tag 
 		return unavailable(ctx)
 	}
 	return nil
-}
-
-func (s *segments) PutIndex(ctx context.Context, key string, body []byte) error {
-	if !indexPath.MatchString(key) || len(body) > latestLimit {
-		return errInvalid
-	}
-	limited, cancel := context.WithTimeout(ctx, requestTime)
-	defer cancel()
-	if _, err := s.client.PutObject(limited, &s3.PutObjectInput{Bucket: s.bucket, Key: &key, Body: bytes.NewReader(body),
-		ContentLength: aws.Int64(int64(len(body))), ContentType: aws.String("application/json")}); err != nil {
-		return unavailable(ctx)
-	}
-	return nil
-}
-
-func (s *segments) DeleteIndex(ctx context.Context, key string) error {
-	if !indexPath.MatchString(key) {
-		return errInvalid
-	}
-	return s.remove(ctx, key)
 }
 
 func (s *segments) remove(ctx context.Context, key string) error {

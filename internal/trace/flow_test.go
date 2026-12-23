@@ -62,15 +62,6 @@ func TestATurnIsRecordedWhileItRunsAndWrittenWhenItEnds(t *testing.T) {
 	if l.State != "ready" || *l.Expected != 4 || l.Covered != 4 || *l.Cause != "done" || l.Snapshot.Key != pathOf(p.id) || l.Snapshot.Revision != l.Revision || l.Snapshot.WrittenAt == "" {
 		t.Fatalf("latest.json at the end: %+v %+v", l, l.Snapshot)
 	}
-	index := f.s3.Keys("agent-traces/v1/index/")
-	if len(index) != 1 || index[0] != indexKey(time.Now().UTC().Format("2006010215"), p.id) && index[0] != indexKey(time.Now().Add(-time.Minute).UTC().Format("2006010215"), p.id) {
-		t.Fatalf("index: %q", index)
-	}
-	var one indexed
-	f.ok(json.Unmarshal(f.s3.Body(index[0]), &one))
-	if one != (indexed{p.id, dateOf(p.at), pathOf(p.id), l.Snapshot.Revision}) {
-		t.Fatalf("index: %+v", one)
-	}
 	eventually(t, "an end of the work", func() bool { return f.db.ZCard(f.ctx, f.keys(p.id)[7]).Val() == 0 })
 	if n := f.db.LLen(f.ctx, f.keys(p.id)[1]).Val(); n != 0 || f.db.HGet(f.ctx, f.keys(p.id)[2], "bytes").Val() != "0" {
 		t.Fatalf("%d parts stay in Redis, %s bytes are counted", n, f.db.HGet(f.ctx, f.keys(p.id)[2], "bytes").Val())

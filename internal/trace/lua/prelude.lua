@@ -8,7 +8,6 @@
 --                         that revision has, result:N and named:EVENT are they
 --   written               how many of them the finished snapshot has
 --   retired               set when the source was deleted
---   indexed               the hours whose index names the snapshot
 --   expires, purging, recheckAt   the cleanup
 local record, queue, stats, due, expiry, open, ended, final, head = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6], KEYS[7], KEYS[8], KEYS[9]
 local id = ARGV[1]
