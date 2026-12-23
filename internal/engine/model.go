@@ -1,0 +1,610 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/lobehub/lobehub-go/internal/contextengine"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/provider"
+	"github.com/lobehub/lobehub-go/internal/rules"
+	"github.com/lobehub/lobehub-go/internal/store"
+)
+
+// prompt is a model request before it is addressed.
+type prompt struct {
+	payload     object
+	activations object
+	offer       *rules.ToolOffer
+	accounting  object
+	// sources are what the added context was made from.
+	sources []string
+	// replays is set when the model reads its earlier reasoning again.
+	replays bool
+}
+
+func (t *turn) model() rules.Model {
+	return rules.Model{Provider: t.plan.route.GetProvider(), ID: t.plan.route.GetModel()}
+}
+
+// ask requests the next reply, or finds that history has to be summarized
+// first.
+func (t *turn) ask(ctx context.Context) error {
+	if t.leaving() {
+		return t.handOver(ctx)
+	}
+	t.begin()
+	if t.Answer == "" {
+		if err := t.openAnswer(ctx); err != nil {
+			return err
+		}
+	}
+	messages := t.talk.Messages()
+	p, compress, err := t.build(ctx, messages, false)
+	if err != nil {
+		return err
+	}
+	if compress != nil {
+		t.Next, t.Compress, t.Begun = compressing, compress, false
+		return t.save(ctx, false)
+	}
+	completion, err := t.request(ctx, p)
+	if err != nil {
+		return err
+	}
+	return t.answered(ctx, p, completion, messages)
+}
+
+// openAnswer adds the row the next reply is written to.
+func (t *turn) openAnswer(ctx context.Context) error {
+	next := t.nextAnswer()
+	t.write(write{Open: next})
+	return t.save(ctx, false)
+}
+
+func (t *turn) nextAnswer() *store.NewAnswer {
+	t.Answers++
+	t.Answer = t.answerID(t.Answers)
+	return &store.NewAnswer{
+		ID: t.Answer, ParentID: t.Parent, Model: t.model().ID, Provider: t.model().Provider,
+		Metadata: rawOf(js.Obj("operationId", t.id)),
+	}
+}
+
+func (t *turn) choice() rules.ToolChoice {
+	execution := obj(t.plan.materials.Get("execution"))
+	device := t.plan.device.GetId() != "" && (execution == nil || execution.Get("kind") == "device-unrouted")
+	return rules.ToolChoice{
+		Set: t.plan.tools, Activated: t.Activated, Device: device, Allowed: t.plan.allowed(), Finishing: t.Forced != "",
+		Alone: t.plan.alone(), Restricted: obj(t.plan.materials.Get("restricted")),
+	}
+}
+
+// build assembles the request, or decides that history is too long for it. The
+// request for a summary is never too long, and adds nothing to the context.
+func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt, *rules.Compression, error) {
+	var (
+		plan, model = t.plan, t.model()
+		offer       = t.Names.Offer(t.choice())
+		facts       = obj(plan.materials.Get("model"))
+		params      = contextengine.ModelParams(facts.With("model", model.ID, "provider", model.Provider), obj(facts.Get("facts")))
+		card, err   = parseObject(plan.route.GetCardJson(), "model card")
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	window := card.Get("contextWindowTokens")
+	if js.IsUndefined(window) {
+		window = nil
+	}
+	threshold := rules.CompressionThreshold(window, messages)
+	var static []any
+	if t.Forced == "" {
+		static = list(plan.tools.Get("tools"))
+	}
+	previews := rules.PlanPreviews(messages, static, threshold)
+
+	replays := js.Truthy(params.Get("shouldReplayAssistantReasoning"))
+	shown := messages
+	if !replays {
+		shown = contextengine.StripReasoning(messages)
+	}
+	replay, err := t.replay(ctx, messages)
+	if err != nil {
+		return nil, nil, err
+	}
+	input := plan.input().With(
+		"messages", contextengine.WithReplays(shown, replay.others), "contextReplay", replay.input,
+		"capabilities", params.Get("capabilities"), "historyCount", params.Get("historyCount"),
+		"enableAgentMode", params.Get("enableAgentMode"), "modelDisplayName", params.Get("modelDisplayName"),
+		"modelKnowledgeCutoff", params.Get("modelKnowledgeCutoff"), "model", model.ID, "provider", model.Provider,
+		"forceFinish", t.Forced != "", "attachmentPreviewFileIds", js.Undefined,
+		"toolsConfig", js.Obj("manifests", values(offer.Prompt), "tools", append([]any{}, offer.Enabled...)),
+		"toolDiscoveryConfig", js.Undefined,
+	)
+	if len(previews) > 0 {
+		input.Set("attachmentPreviewFileIds", anys(previews))
+	}
+	if offer.Discovery != nil {
+		input.Set("toolDiscoveryConfig", t.discovery(offer.Discovery))
+	}
+	if todo := obj(input.Get("planTodo")); todo != nil {
+		input.Set("planTodo", todo.With("injectTodos", contextengine.InjectTodos(shown, t.Step-1)))
+	}
+	env := contextengine.Env{
+		Now: t.Now(), LiteralMark: t.Mark, ToolNameMaxLength: t.Names.MaxLength,
+		ValidateSources: func(ctx context.Context, ids []string) ([]string, error) {
+			return t.revoked(ctx, ids)
+		},
+	}
+	built, err := contextengine.Build(ctx, input, env)
+	if err != nil {
+		return nil, nil, buildFailed(ctx, err)
+	}
+	accounting := rules.RequestTokens(built.Messages, offer.Tools)
+	if !summary && !t.Summarized && plan.start.GetCompression().GetEnabled() {
+		// The answer that waits must not count as the last reply.
+		summary := plan.start.GetCompression().GetSummaryRoute()
+		summaryCard, _ := parseObject(summary.GetCardJson(), "model card")
+		if compress := rules.ChooseCompression(rules.CompressionInput{
+			Accounting: accounting, Messages: messages, Previews: previews, Window: window, Model: model, PendingID: t.Answer,
+			Summarizer: rules.Model{Provider: summary.GetProvider(), ID: summary.GetModel()},
+			ModelRate:  rules.InputRate(card.Get("pricing")), SummarizerRate: rules.InputRate(summaryCard.Get("pricing")),
+			Now: float64(t.millis()),
+		}); compress != nil {
+			return nil, compress, nil
+		}
+	}
+	if !summary {
+		if built, err = t.commitReplay(ctx, input, env, built); err != nil {
+			return nil, nil, err
+		}
+	}
+	if text := plan.start.GetContext().GetFirstMessagesJson(); text != "" && !summary && t.Steps == 1 && len(t.talk.Rows) == 0 && t.claim.Parts[planPart] == nil {
+		// The first request is what LobeHub assembled itself.
+		first, err := js.Parse(text)
+		if err != nil {
+			return nil, nil, unreadable(err)
+		}
+		if own, theirs := js.StableDigest(built.Messages), js.StableDigest(first); own != theirs {
+			t.log.Warn("the context differs from the one LobeHub built", "own", own, "expected", theirs)
+		}
+		built.Messages = list(first)
+	}
+	if !slices.ContainsFunc(built.Messages, func(m any) bool { return obj(m).Get("role") != "system" }) {
+		return nil, nil, &failure{thrown("Error", fmt.Sprintf("call_llm produced no non-system messages for %s/%s (topic=%s, step=%d); refusing to dispatch",
+			model.Provider, model.ID, plan.start.GetScope().GetTopicId(), t.Step-1))}
+	}
+	activations, err := contextengine.ToolActivationContext(ctx, input, env,
+		contextengine.Activations{Steps: t.Activated, InitialToolIDs: list(plan.tools.Get("enabledToolIds"))}, built.Messages)
+	if err != nil {
+		return nil, nil, buildFailed(ctx, err)
+	}
+	p := &prompt{payload: t.payload(built.Messages, offer, params), activations: activations, offer: offer, accounting: accounting, replays: replays}
+	for _, id := range list(built.Snapshot.Get("sourceIds")) {
+		p.sources = append(p.sources, str(id))
+	}
+	return p, nil, nil
+}
+
+// payload is what the previous engine passed to the model runtime.
+func (t *turn) payload(messages []any, offer *rules.ToolOffer, params object) object {
+	extra, model := obj(t.plan.materials.Get("payload")), t.model()
+	payload := js.Obj("messages", messages, "model", model.ID, "tools", js.Undefined)
+	if len(offer.Tools) > 0 {
+		payload.Set("tools", offer.Tools)
+		if choice := extra.Get("toolChoice"); js.Truthy(choice) {
+			payload.Set("tool_choice", choice)
+		}
+	}
+	if mode := extra.Get("apiMode"); js.Truthy(mode) {
+		payload.Set("apiMode", mode)
+	}
+	payload.Assign(obj(params.Get("resolvedExtendParams")))
+	if stream, ok := params.Get("stream").(bool); ok {
+		payload.Set("stream", stream)
+	}
+	if most := t.outputCap(payload.Get("max_tokens")); most > 0 {
+		payload.Set("max_tokens", most)
+	}
+	if keep, ok := params.Get("preserveThinkingForPayload").(bool); ok {
+		payload.Set("preserveThinking", keep)
+	}
+	if name := t.deploymentName(model); name != "" {
+		payload.Set("deploymentName", name)
+	}
+	if !payload.Has("stream") {
+		payload.Set("stream", true)
+	}
+	return payload
+}
+
+// mostOutput is what one request may write unless it asks for less.
+const mostOutput = 64_000.0
+
+func (t *turn) cards() []any {
+	return list(obj(obj(t.plan.materials.Get("model")).Get("facts")).Get("cards"))
+}
+
+func (t *turn) outputCap(requested any) float64 {
+	if _, ok := requested.(float64); ok {
+		return 0
+	}
+	model := t.model()
+	var own, any float64
+	for _, item := range t.cards() {
+		card := obj(item)
+		if card.Get("id") != model.ID && card.Get("deploymentName") != model.ID {
+			continue
+		}
+		most, _ := card.Get("maxOutput").(float64)
+		if own == 0 && card.Get("providerId") == model.Provider {
+			own = most
+		}
+		if any == 0 {
+			any = most
+		}
+	}
+	if own == 0 {
+		own = any
+	}
+	if own <= mostOutput {
+		return 0
+	}
+	return mostOutput
+}
+
+// deploymentName is sent where a model answers to a name of the user's own.
+func (t *turn) deploymentName(model rules.Model) string {
+	if !slices.Contains([]string{"azure", "spark", "volcengine"}, model.Provider) {
+		return ""
+	}
+	for _, item := range t.cards() {
+		card := obj(item)
+		if card.Get("providerId") == model.Provider && (card.Get("id") == model.ID || card.Get("deploymentName") == model.ID) {
+			return str(card.Get("deploymentName"))
+		}
+	}
+	return ""
+}
+
+// discovery adds what LobeHub knows about tools to the ones that can be
+// activated, for example which credentials are connected.
+func (t *turn) discovery(found object) object {
+	notes := obj(t.plan.input().Get("toolDiscoveryNotes"))
+	if notes == nil {
+		return found
+	}
+	tools := slices.Clone(list(found.Get("availableTools")))
+	for i, tool := range tools {
+		if own := obj(notes.Get(str(obj(tool).Get("identifier")))); own != nil {
+			tools[i] = obj(tool).Clone().Assign(own)
+		}
+	}
+	return found.With("availableTools", tools)
+}
+
+// request sends the prompt until a model answers or the error is final.
+func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, error) {
+	for {
+		if err := t.stillReadable(ctx, p.sources); err != nil {
+			return nil, err
+		}
+		started := t.Now()
+		t.Call = &llmCall{ID: t.NewID(), Started: started.UnixMilli()}
+		if err := t.commit(ctx); err != nil {
+			t.Call = nil
+			return nil, err
+		}
+		if t.Failed == 0 {
+			t.show("stream_start", js.Obj("assistantMessage", js.Obj("id", t.Answer, "parentId", t.Parent), "model", t.model().ID, "provider", t.model().Provider))
+		}
+		completion, err := t.call(ctx, &Request{
+			Turn: t.id, LLMCall: t.Call.ID, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
+			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
+		})
+		if err == nil {
+			t.Failed++
+			return completion, nil
+		}
+		if errors.Is(err, errStopped) {
+			t.Failed++
+			t.interrupted(p, completion, started)
+			return nil, err
+		}
+		if err = t.retry(ctx, p, completion, err); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// stillReadable fails when the turn lost access to something in its request.
+func (t *turn) stillReadable(ctx context.Context, sources []string) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	revoked, err := t.revoked(ctx, sources)
+	if err == nil && len(revoked) > 0 {
+		err = &failure{thrown("Error", "Context source access revoked before dispatch")}
+	}
+	return err
+}
+
+// call runs one attempt while signals keep arriving.
+func (t *turn) call(ctx context.Context, request *Request) (*provider.Completion, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	type result struct {
+		completion *provider.Completion
+		err        error
+	}
+	done := make(chan result, 1)
+	answer := t.Answer
+	check := time.NewTicker(accessTime)
+	defer check.Stop()
+	go func() {
+		completion, err := t.Models.Call(ctx, request, func(event provider.Event) error {
+			if t.Viewer != nil {
+				t.Viewer.Show(t.id, Update{Kind: "stream_chunk", Answer: answer, Data: event})
+			}
+			return nil
+		})
+		done <- result{completion, err}
+	}()
+	for {
+		select {
+		case r := <-done:
+			if cause := context.Cause(ctx); r.err != nil && cause != nil {
+				r.err = cause
+			}
+			return r.completion, r.err
+		case <-t.signaled:
+			if err := t.hear(ctx); err != nil && ctx.Err() == nil {
+				t.log.Warn("signals could not be read", "error", err)
+				continue
+			}
+			if t.Stop != nil {
+				cancel(errStopped)
+			}
+		case <-check.C:
+			if reason, err := t.Access.Allowed(ctx, t.plan.start); err == nil && reason != "" {
+				cancel(t.denied(reason))
+			}
+		}
+	}
+}
+
+// accessTime is how often a long reply looks whether its people still may.
+const accessTime = 90 * time.Second
+
+// retry waits before the next attempt, or returns the error that ends the
+// turn.
+func (t *turn) retry(ctx context.Context, p *prompt, completion *provider.Completion, err error) error {
+	var failed *provider.Failure
+	if !errors.As(err, &failed) {
+		// The request could not be made. Nothing upstream is to blame.
+		var refused *provider.RefusedError
+		if !errors.As(err, &refused) {
+			return err
+		}
+		failed = &provider.Failure{Type: refused.Type, Message: refused.Message, Detail: js.Obj("errorType", refused.Type, "message", refused.Message)}
+	}
+	value := failureValue(failed, completion != nil)
+	t.Failed++
+	delay, again := rules.ModelRetryDelay(t.model().Provider, value, t.Failed)
+	if !again {
+		t.countCall(nil, t.Failed)
+		return &failure{value}
+	}
+	if t.leaving() {
+		return t.handOver(ctx)
+	}
+	known := rules.ClassifyModelError(value)
+	t.show("stream_retry", js.Obj("attempt", float64(t.Failed+1), "delayMs", float64(delay), "errorType", known.Code, "kind", "retry",
+		"maxAttempts", float64(rules.MaxModelAttempts(t.model().Provider))))
+	if err = t.save(ctx, false); err != nil {
+		return err
+	}
+	return t.pause(ctx, time.Duration(delay)*time.Millisecond)
+}
+
+// pause waits unless the user stops the turn.
+func (t *turn) pause(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		case <-t.signaled:
+			if err := t.hear(ctx); err != nil {
+				return err
+			}
+			if t.Stop != nil {
+				return errStopped
+			}
+		}
+	}
+}
+
+// failureValue is a failed call as the rules read it: what the runtime threw,
+// or the error of a stream that had begun.
+func failureValue(f *provider.Failure, begun bool) any {
+	if !begun && f.Type != "" {
+		return f.Detail
+	}
+	fields := f.Detail.Clone()
+	for key, value := range map[string]string{"message": f.Message, "name": f.Name} {
+		if !fields.Has(key) {
+			fields.Set(key, value)
+		}
+	}
+	return rules.Exception{Fields: fields}
+}
+
+func thrown(name, message string) rules.Exception {
+	return rules.Exception{Fields: js.Obj("message", message, "name", name)}
+}
+
+func buildFailed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &failure{thrown("Error", err.Error())}
+}
+
+func (t *turn) output(p *prompt, c *provider.Completion, started time.Time) *rules.Output {
+	out := &rules.Output{
+		Content: c.Content, Thinking: c.Thinking, Reasoning: c.Reasoning, Usage: c.Usage, Speed: c.Speed,
+		Salvaged: c.AnswerFromThinking, FinishReason: c.FinishReason, Grounding: c.Grounding,
+	}
+	if c.Grounding == nil {
+		out.Grounding = nil
+	}
+	out.ContentParts, out.HasContentImages = parts(c.ContentParts)
+	out.ReasoningParts, out.HasReasoningImages = parts(c.ReasoningParts)
+	for _, call := range c.ToolCalls {
+		out.ToolCalls = append(out.ToolCalls, call)
+	}
+	if c.CacheSeconds > 0 {
+		out.PromptCache = js.Obj("requestStartedAt", float64(started.UnixMilli()), "ttlSeconds", c.CacheSeconds)
+	}
+	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
+	for _, call := range t.Names.Resolve(out.ToolCalls, p.offer.Prompt, append([]string{}, p.offer.Names()...)) {
+		id := str(obj(call).Get("identifier"))
+		out.Calls = append(out.Calls, obj(call).With("executor", executors.Get(id), "source", sources.Get(id)))
+	}
+	return out
+}
+
+func parts(from []provider.Part) (out []any, images bool) {
+	for _, part := range from {
+		if part.Image != "" {
+			images = true
+			out = append(out, js.Obj("image", part.Image, "type", "image"))
+		} else {
+			out = append(out, js.Obj("text", part.Text, "type", "text"))
+		}
+	}
+	return out, images
+}
+
+func (t *turn) countCall(usage object, attempts int) {
+	next := rules.Usage{Usage: t.Usage, Cost: t.Cost}.AddModelCall(t.model().Provider, t.model().ID, usage, attempts, t.nowText())
+	t.Usage, t.Cost = next.Usage, next.Cost
+	t.countProgress()
+}
+
+// countProgress keeps the numbers of the operation row.
+func (t *turn) countProgress() {
+	count := func(path ...string) float64 {
+		var value any = t.Usage
+		for _, key := range path {
+			value = obj(value).Get(key)
+		}
+		n, _ := value.(float64)
+		return n
+	}
+	total, _ := t.Cost.Get("total").(float64)
+	t.Progress = store.Progress{
+		Steps: int32(t.Steps), LLMCalls: int32(count("llm", "apiCalls")), ToolCalls: int32(count("tools", "totalCalls")), Cost: total,
+		InputTokens: int64(count("llm", "tokens", "input")), OutputTokens: int64(count("llm", "tokens", "output")), TotalTokens: int64(count("llm", "tokens", "total")),
+	}
+}
+
+// answered records a reply. What follows from it is decided by act.
+func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Completion, messages []any) error {
+	started := time.UnixMilli(t.Call.Started)
+	out := t.output(p, completion, started)
+	limits := rules.LimitCalls(out.Calls, rules.EffectiveManifests(t.runState()), t.Guard, messages, false)
+	t.Guard = limits.Guard
+	if limits.Stop != "" {
+		stopped := out.Stopped(limits.Stop)
+		out = &stopped
+	}
+	t.show("stream_end", js.Obj("finalContent", out.Content, "grounding", out.Grounding, "reasoning", out.Thinking, "toolsCalling", out.Calls, "usage", out.Usage))
+	work := rules.WorkAnchor(out, t.id, t.plan.start.GetUserMessageId(), messages)
+	message := rules.FinalMessage(out, p.accounting, work)
+	t.countCall(out.Usage, t.Failed)
+	t.keepAnswer(message, nil)
+	refused := []refusal{}
+	for _, call := range limits.Refused {
+		refused = append(refused, refusal{ID: call.ID, Stale: call.Stale, Limit: call.Limit})
+	}
+	t.Round = &round{
+		Answer: t.Answer, Sent: js.Array(out.ToolCalls), Calls: js.Array(out.Calls), Refused: refused, Offered: p.offer.Names(),
+	}
+	t.Parent, t.Answer, t.Call, t.Failed, t.Next, t.Begun, t.Summarized = t.Answer, "", nil, 0, acting, false, false
+	t.change.Progress = true
+	return nil
+}
+
+// keepAnswer stores a reply in its row.
+func (t *turn) keepAnswer(message object, thrown object) {
+	metadata := js.Obj("operationId", t.id).Assign(obj(message.Get("metadata")))
+	row := js.Obj(
+		"id", t.Answer, "role", "assistant", "content", js.Coalesce(message.Get("content"), ""), "parentId", t.Parent,
+		"createdAt", t.nowText(), "updatedAt", t.nowText(), "model", t.model().ID, "provider", t.model().Provider,
+		"agentId", t.plan.start.GetScope().GetAgentId(), "metadata", metadata,
+	)
+	for _, key := range []string{"reasoning", "search", "tools", "imageList"} {
+		if value := message.Get(key); !js.Nullish(value) {
+			row.Set(key, value)
+		}
+	}
+	if thrown != nil {
+		row.Set("error", thrown)
+	}
+	t.put(row)
+	answer := &store.Answer{
+		ID: t.Answer, Tools: rawOf(message.Get("tools")), Reasoning: rawOf(message.Get("reasoning")), Search: rawOf(message.Get("search")),
+		Usage: rawOf(obj(message.Get("metadata")).Get("usage")), Metadata: rawOf(metadata), Error: rawOf(thrown), Model: t.model().ID, Provider: t.model().Provider,
+	}
+	if content, ok := message.Get("content").(string); ok {
+		answer.Content = &content
+	}
+	progress := t.Progress
+	t.write(write{Answer: answer, Progress: &progress})
+}
+
+// interrupted keeps what a stopped call produced.
+func (t *turn) interrupted(p *prompt, completion *provider.Completion, started time.Time) {
+	t.countCall(nil, t.Failed)
+	if completion == nil {
+		return
+	}
+	if message := rules.InterruptedMessage(t.output(p, completion, started), p.accounting); message != nil {
+		t.keepAnswer(message, nil)
+		t.Parent, t.Answer = t.Answer, ""
+	}
+}
+
+// runState is the state of the previous runtime as far as the rules read it.
+func (t *turn) runState() object {
+	state := js.Obj("operationToolSet", t.plan.tools, "activatedStepTools", []any(t.Activated))
+	if t.Found != nil {
+		state.Set("discoveredAgentFiles", t.Found)
+	}
+	return state
+}
+
+func values(o object) []any {
+	out := []any{}
+	for _, value := range o.All() {
+		out = append(out, value)
+	}
+	return out
+}
+
+func anys(texts []string) []any {
+	out := make([]any, len(texts))
+	for i, text := range texts {
+		out[i] = text
+	}
+	return out
+}

@@ -47,6 +47,12 @@ func (m *kimiModel) togglesThinking() bool {
 	return m != nil && !m.alwaysThinks() && m.major == 2 && m.minor >= 0
 }
 
+// KimiReplaysReasoning reports a model that must always get its reasoning back.
+func KimiReplaysReasoning(model string) bool {
+	m := parseKimi(model)
+	return m != nil && (m.major >= 3 || m.major == 2 && m.is("code") && m.minor >= 7)
+}
+
 func (m *kimiModel) keepsThinking() bool { return m != nil && m.major == 2 && m.minor == 6 }
 
 var (

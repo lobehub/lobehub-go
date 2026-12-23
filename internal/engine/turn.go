@@ -1,0 +1,406 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+
+	"google.golang.org/protobuf/proto"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/transcript"
+)
+
+// turn is a claimed turn. One goroutine owns it.
+type turn struct {
+	*Engine
+	state
+	id    string
+	claim *ledger.Claim
+	// row is the operation the turn writes for, held the same for the lease
+	// keeper, over how somebody else ended the operation.
+	row  store.Turn
+	held atomic.Pointer[store.Turn]
+	over *store.EndedError
+	// strained is set for a turn that lost several workers in a row.
+	strained bool
+	plan     *plan
+	// amend collects what changed the plan since the start.
+	amend amendment
+	talk  transcript.Transcript
+	// snapshots are what earlier requests added to the context, by answer.
+	snapshots map[string]object
+	// change is what the next save records, writes what it owes the database.
+	change ledger.Change
+	writes []write
+	// signaled receives when a signal arrived.
+	signaled chan struct{}
+	log      *slog.Logger
+}
+
+var (
+	// errHandedOver ends the work on a turn that goes on elsewhere.
+	errHandedOver = errors.New("the turn was handed over")
+	// errStopped interrupts a step because the user stopped the turn.
+	errStopped = errors.New("the turn was stopped")
+	// errChanged interrupts a step whose request has to be built again.
+	errChanged = errors.New("the plan changed")
+)
+
+// failure ends a turn with an error. Value is what the rules and the stored
+// error read: an object, or a rules.Exception.
+type failure struct{ value any }
+
+func (f *failure) Error() string { return fmt.Sprintf("%v", f.value) }
+
+// load reads the turn from its saved parts. A plan that cannot be read fails
+// the turn: another worker would read the same.
+func (t *turn) load(ctx context.Context) error {
+	start := &loopv1.StartRequest{}
+	t.freshChange()
+	t.plan = &plan{start: start, route: &loopv1.ModelRoute{}, materials: js.Obj(), tools: js.Obj()}
+	if err := proto.Unmarshal(t.claim.Parts["start"], start); err != nil {
+		return unreadable(err)
+	}
+	t.plan.route = start.GetRoute()
+	if saved := t.claim.Parts[planPart]; saved != nil {
+		if err := unmarshal(saved, &t.amend); err != nil {
+			return unreadable(err)
+		}
+	}
+	if err := t.restore(); err != nil {
+		return unreadable(err)
+	}
+	if err := t.replan(ctx); err != nil {
+		return err
+	}
+	if t.claim.Parts[basePart] == nil {
+		t.talk.Base = list(t.plan.input().Get("messages"))
+	}
+	if t.Next == "" {
+		t.Next, t.Parent = asking, start.GetUserMessageId()
+		if start.GetAssistantMessageId() != "" {
+			t.Answers, t.Answer = 1, start.GetAssistantMessageId()
+		}
+		if start.GetCause() != nil {
+			return t.beginWithCause(start.GetCause())
+		}
+	}
+	return nil
+}
+
+func unreadable(err error) error {
+	return &failure{thrown("Error", "The turn cannot be read: "+err.Error())}
+}
+
+// replan reads the plan again after a change.
+func (t *turn) replan(ctx context.Context) error {
+	start := t.plan.start
+	var catalog object
+	if hash := start.GetToolset().GetCatalogHash(); hash != "" {
+		var text []byte
+		err := t.insist(ctx, func(ctx context.Context) (err error) {
+			text, err = t.ledger.Catalog(ctx, hash)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if catalog, err = parseObject(string(text), "tool catalog"); err != nil {
+			return unreadable(err)
+		}
+	}
+	next, err := newPlan(start, catalog, &t.amend)
+	if err != nil {
+		return unreadable(err)
+	}
+	t.plan = next
+	return nil
+}
+
+// run works on the turn until it ends, waits, or goes to another worker. The
+// last two are errSettled and errHandedOver.
+func (t *turn) run(ctx context.Context) error {
+	err := t.resume(ctx)
+	for {
+		var failed *failure
+		var ended *store.EndedError
+		switch {
+		case err == nil, errors.Is(err, errStopped), errors.Is(err, errChanged):
+		case t.claim.Phase == ledger.Sealed:
+			return err
+		case errors.As(err, &failed):
+			t.fail(failed.value)
+		case errors.Is(err, store.ErrGone):
+			// The conversation was deleted. What it still owes the database
+			// has no place anymore.
+			t.writes = nil
+			if t.End == nil || t.End.Status == "done" {
+				t.fail(t.gone())
+			}
+		case errors.As(err, &ended):
+			// Somebody else ended the operation. Its row stays as it is.
+			if t.End == nil {
+				t.withdraw()
+				t.end(end{Status: "interrupted", Reason: "interrupted"})
+			}
+			t.writes = nil
+		default:
+			return err
+		}
+		if err = t.hear(ctx); err == nil {
+			err = t.step(ctx)
+		}
+	}
+}
+
+// resume continues where the last worker stopped.
+func (t *turn) resume(ctx context.Context) error {
+	if err := t.insist(ctx, func(ctx context.Context) (err error) {
+		t.row, err = t.Store.Claim(ctx, t.id, int64(t.claim.Epoch))
+		return err
+	}); err != nil {
+		t.row = store.Turn{ID: t.id}
+		if !errors.Is(err, store.ErrGone) && !errors.As(err, &t.over) {
+			return err
+		}
+		// Read the turn all the same, its end has to be reported.
+		if broken := t.load(ctx); broken != nil {
+			var failed *failure
+			if !errors.As(broken, &failed) {
+				return broken
+			}
+		}
+		if t.claim.Phase == ledger.Sealed {
+			return t.commitEnd(ctx)
+		}
+		return err
+	}
+	t.held.Store(&t.row)
+	if err := t.load(ctx); err != nil {
+		return err
+	}
+	if t.claim.Phase == ledger.Sealed {
+		return t.commitEnd(ctx)
+	}
+	if err := t.flush(ctx); err != nil {
+		return err
+	}
+	if t.claim.Crashes >= ledger.MaxCrashes && t.Next != ending {
+		t.abandon()
+		return nil
+	}
+	if t.claim.Phase == ledger.Parking {
+		return t.park(ctx)
+	}
+	return t.mayGoOn(ctx)
+}
+
+// abandon gives up a turn that keeps losing its workers.
+func (t *turn) abandon() {
+	const reason = "lease_expired"
+	message := "Operation abandoned: " + reason
+	stored := js.Obj("body", js.Obj("message", message, "reason", reason), "message", message, "type", "OperationInactivityTimeout")
+	t.withdraw()
+	t.mark(stored, nil)
+	t.show("error", js.Obj("error", message, "errorType", stored.Get("type")))
+	t.end(end{Status: "abandoned", Reason: reason, Error: stored})
+}
+
+func (t *turn) step(ctx context.Context) error {
+	if t.Stop != nil && t.Next != ending {
+		t.interrupt()
+		return nil
+	}
+	switch t.Next {
+	case asking:
+		return t.ask(ctx)
+	case compressing:
+		return t.compress(ctx)
+	case acting:
+		return t.act(ctx)
+	case ending:
+		return t.finish(ctx)
+	}
+	return fmt.Errorf("unknown phase %q", t.Next)
+}
+
+// hear applies the signals that arrived since the last call.
+func (t *turn) hear(ctx context.Context) error {
+	if t.claim.Phase == ledger.Sealed {
+		return nil
+	}
+	var received []ledger.Received
+	err := t.insist(ctx, func(ctx context.Context) (err error) {
+		received, err = t.claim.Signals(ctx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, one := range received {
+		signal := &loopv1.SignalRequest{}
+		if err = proto.Unmarshal(one.Body, signal); err != nil {
+			return err
+		}
+		if err = t.apply(ctx, signal, one); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from ledger.Received) error {
+	body := from.Body
+	switch kind := signal.GetKind().(type) {
+	case *loopv1.SignalRequest_Stop:
+		if t.Stop == nil {
+			t.Stop = &stopped{Reason: kind.Stop.GetReason(), At: signal.GetSentAtMs()}
+		}
+	case *loopv1.SignalRequest_SwitchModel:
+		next := kind.SwitchModel
+		t.amend.Route = next.GetRoute()
+		if next.GetDefinitionsJson() != "" {
+			value, err := js.Parse(next.GetDefinitionsJson())
+			if err != nil {
+				return err
+			}
+			t.amend.Definitions = append(js.Array{}, list(value)...)
+		}
+		return t.amended(ctx, next.GetMaterialsPatchJson())
+	case *loopv1.SignalRequest_FinishEarly:
+		t.Early = &early{Entry: kind.FinishEarly.GetEntryId(), Seq: from.Seq}
+	case *loopv1.SignalRequest_WithdrawSteer:
+		if t.Early != nil && t.Early.Entry == kind.WithdrawSteer.GetId() {
+			t.Early = nil
+		}
+	case *loopv1.SignalRequest_Decision:
+		t.Decisions = append(t.Decisions, body)
+	case *loopv1.SignalRequest_ToolResult:
+		t.received(kind.ToolResult.GetDispatchId(), body)
+		return t.amended(ctx, kind.ToolResult.GetMaterialsPatchJson())
+	case *loopv1.SignalRequest_ToolInput:
+		t.received(kind.ToolInput.GetDispatchId(), body)
+	case *loopv1.SignalRequest_PlanUpdate:
+		update := kind.PlanUpdate
+		for _, tool := range update.GetTools() {
+			if t.amend.Tools == nil {
+				t.amend.Tools = map[string]*loopv1.Tool{}
+			}
+			t.amend.Tools[tool.GetIdentifier()] = tool
+			delete(t.amend.Removed, tool.GetIdentifier())
+		}
+		for _, id := range update.GetRemovedToolIds() {
+			if t.amend.Removed == nil {
+				t.amend.Removed = map[string]bool{}
+			}
+			t.amend.Removed[id] = true
+			delete(t.amend.Tools, id)
+		}
+		if update.GetDevice() != nil {
+			t.amend.Device = update.GetDevice()
+		}
+		return t.amended(ctx, update.GetMaterialsPatchJson())
+	}
+	return nil
+}
+
+func (t *turn) received(dispatch string, body []byte) {
+	if t.Results == nil {
+		t.Results = map[string][]byte{}
+	}
+	t.Results[dispatch] = body
+}
+
+// amended records a change of the plan and applies it.
+func (t *turn) amended(ctx context.Context, patch string) error {
+	changes, err := parseObject(patch, "materials patch")
+	if err != nil {
+		return err
+	}
+	if changes.Len() > 0 {
+		t.amend.Materials = merge(t.amend.Materials, changes)
+	}
+	encoded, err := marshal(&t.amend)
+	if err != nil {
+		return err
+	}
+	t.change.Set[planPart] = encoded
+	return t.replan(ctx)
+}
+
+// commit saves a decision that a newer signal could change. It hears that
+// signal first, and gives up the decision when the signal concerns it.
+func (t *turn) commit(ctx context.Context) error {
+	for {
+		plan := t.plan
+		if err := t.hear(ctx); err != nil {
+			return err
+		}
+		if t.Stop != nil {
+			return errStopped
+		}
+		if t.plan != plan {
+			return errChanged
+		}
+		if err := t.save(ctx, true); !errors.Is(err, ledger.ErrAhead) {
+			return err
+		}
+	}
+}
+
+// begin counts a step and applies the limits of the run.
+func (t *turn) begin() {
+	if t.Begun {
+		return
+	}
+	t.Begun = true
+	t.Step++
+	t.Steps++
+	limits := t.plan.start.GetLimits()
+	switch most := int(limits.GetMaxSteps()); {
+	case t.Forced != "":
+	case most > 0 && t.Step > most:
+		t.Forced = stepLimit
+	case limits.GetDeadlineMs() > 0 && t.Now().UnixMilli() >= limits.GetDeadlineMs():
+		t.Forced = timeLimit
+	}
+}
+
+const (
+	stepLimit = "step_limit"
+	timeLimit = "time_limit"
+)
+
+// handOver leaves the turn to a worker of the release that replaces this one.
+func (t *turn) handOver(ctx context.Context) error {
+	if err := t.save(ctx, false); err != nil {
+		return err
+	}
+	if err := t.claim.Release(ctx, 0, true); err != nil {
+		return err
+	}
+	return errHandedOver
+}
+
+func (t *turn) gone() object {
+	return js.Obj("errorType", "ConversationParentMissing", "message",
+		fmt.Sprintf("Conversation parent message %s no longer exists. It was likely deleted while the operation was running.", t.Parent))
+}
+
+func (t *turn) show(kind string, data any) { t.showAs(kind, t.Answer, data) }
+
+func (t *turn) showAs(kind, answer string, data any) {
+	if t.Viewer != nil {
+		t.Viewer.Show(t.id, Update{Kind: kind, Answer: answer, Data: data})
+	}
+}
+
+func (t *turn) millis() int64 { return t.Now().UnixMilli() }
+
+func (t *turn) nowText() string { return isoTime(t.Now()) }

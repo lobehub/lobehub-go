@@ -690,8 +690,12 @@ type ApprovalRequested struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	AssistantMessageId string                 `protobuf:"bytes,1,opt,name=assistant_message_id,json=assistantMessageId,proto3" json:"assistant_message_id,omitempty"`
 	ToolMessageIds     []string               `protobuf:"bytes,2,rep,name=tool_message_ids,json=toolMessageIds,proto3" json:"tool_message_ids,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// In force when the calls were held.
+	Approval *Approval `protobuf:"bytes,3,opt,name=approval,proto3" json:"approval,omitempty"`
+	// One of the calls names an API that no definition of the turn has.
+	UnknownApi    bool `protobuf:"varint,4,opt,name=unknown_api,json=unknownApi,proto3" json:"unknown_api,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ApprovalRequested) Reset() {
@@ -736,6 +740,20 @@ func (x *ApprovalRequested) GetToolMessageIds() []string {
 		return x.ToolMessageIds
 	}
 	return nil
+}
+
+func (x *ApprovalRequested) GetApproval() *Approval {
+	if x != nil {
+		return x.Approval
+	}
+	return nil
+}
+
+func (x *ApprovalRequested) GetUnknownApi() bool {
+	if x != nil {
+		return x.UnknownApi
+	}
+	return false
 }
 
 type Parked struct {
@@ -1059,10 +1077,13 @@ const file_lobehub_loop_v1_host_proto_rawDesc = "" +
 	"\bfinished\x18\n" +
 	" \x01(\v2\x19.lobehub.loop.v1.FinishedH\x00R\bfinishedB\x06\n" +
 	"\x04kind\"\x0e\n" +
-	"\fTurnEventAck\"o\n" +
+	"\fTurnEventAck\"\xc7\x01\n" +
 	"\x11ApprovalRequested\x120\n" +
 	"\x14assistant_message_id\x18\x01 \x01(\tR\x12assistantMessageId\x12(\n" +
-	"\x10tool_message_ids\x18\x02 \x03(\tR\x0etoolMessageIds\"9\n" +
+	"\x10tool_message_ids\x18\x02 \x03(\tR\x0etoolMessageIds\x125\n" +
+	"\bapproval\x18\x03 \x01(\v2\x19.lobehub.loop.v1.ApprovalR\bapproval\x12\x1f\n" +
+	"\vunknown_api\x18\x04 \x01(\bR\n" +
+	"unknownApi\"9\n" +
 	"\x06Parked\x12\x17\n" +
 	"\apark_id\x18\x01 \x01(\tR\x06parkId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\"\"\n" +
@@ -1116,7 +1137,8 @@ var file_lobehub_loop_v1_host_proto_goTypes = []any{
 	(*Finished)(nil),           // 11: lobehub.loop.v1.Finished
 	(*TurnScope)(nil),          // 12: lobehub.loop.v1.TurnScope
 	(*ToolResult)(nil),         // 13: lobehub.loop.v1.ToolResult
-	(*Steer)(nil),              // 14: lobehub.loop.v1.Steer
+	(*Approval)(nil),           // 14: lobehub.loop.v1.Approval
+	(*Steer)(nil),              // 15: lobehub.loop.v1.Steer
 }
 var file_lobehub_loop_v1_host_proto_depIdxs = []int32{
 	12, // 0: lobehub.loop.v1.ExecuteToolRequest.scope:type_name -> lobehub.loop.v1.TurnScope
@@ -1130,16 +1152,17 @@ var file_lobehub_loop_v1_host_proto_depIdxs = []int32{
 	9,  // 8: lobehub.loop.v1.TurnEvent.resumed:type_name -> lobehub.loop.v1.Resumed
 	10, // 9: lobehub.loop.v1.TurnEvent.tool_cancelled:type_name -> lobehub.loop.v1.ToolCancelled
 	11, // 10: lobehub.loop.v1.TurnEvent.finished:type_name -> lobehub.loop.v1.Finished
-	14, // 11: lobehub.loop.v1.Finished.steers:type_name -> lobehub.loop.v1.Steer
-	0,  // 12: lobehub.loop.v1.HostService.ExecuteTool:input_type -> lobehub.loop.v1.ExecuteToolRequest
-	5,  // 13: lobehub.loop.v1.HostService.OnTurnEvent:input_type -> lobehub.loop.v1.TurnEvent
-	1,  // 14: lobehub.loop.v1.HostService.ExecuteTool:output_type -> lobehub.loop.v1.ExecuteToolEvent
-	6,  // 15: lobehub.loop.v1.HostService.OnTurnEvent:output_type -> lobehub.loop.v1.TurnEventAck
-	14, // [14:16] is the sub-list for method output_type
-	12, // [12:14] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	14, // 11: lobehub.loop.v1.ApprovalRequested.approval:type_name -> lobehub.loop.v1.Approval
+	15, // 12: lobehub.loop.v1.Finished.steers:type_name -> lobehub.loop.v1.Steer
+	0,  // 13: lobehub.loop.v1.HostService.ExecuteTool:input_type -> lobehub.loop.v1.ExecuteToolRequest
+	5,  // 14: lobehub.loop.v1.HostService.OnTurnEvent:input_type -> lobehub.loop.v1.TurnEvent
+	1,  // 15: lobehub.loop.v1.HostService.ExecuteTool:output_type -> lobehub.loop.v1.ExecuteToolEvent
+	6,  // 16: lobehub.loop.v1.HostService.OnTurnEvent:output_type -> lobehub.loop.v1.TurnEventAck
+	15, // [15:17] is the sub-list for method output_type
+	13, // [13:15] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_host_proto_init() }

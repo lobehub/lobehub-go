@@ -367,7 +367,41 @@ func TestSteersWaitUntilAdopted(t *testing.T) {
 	f.signal(l, steer("late", 0), Conflict, "withdrawn")
 	f.signal(l, Signal{Turn: "t", ID: "e", Kind: Early, Subject: "entry", Body: []byte("early")}, Accepted, "")
 	f.signal(l, withdraw("entry"), Accepted, "")
+	early := Signal{Turn: "t", ID: "e2", Kind: Early, Subject: "entry", Body: []byte("early again")}
+	f.signal(l, early, Conflict, "withdrawn")
 	waiting("c d")
+	// A steer that left before anybody read it is not read, and frees its place.
+	_, err = c.Signals(f.ctx)
+	f.ok(err)
+	f.signal(l, steer("x", 0), Accepted, "")
+	f.signal(l, withdraw("x"), Accepted, "")
+	got, err = c.Signals(f.ctx)
+	f.ok(err)
+	if texts(got) != "withdraw x" {
+		t.Fatalf("got %q", texts(got))
+	}
+	f.signal(l, steer("y", SteerLimit-3), Accepted, "")
+	f.signal(l, steer("z", SteerLimit-3), Full, "")
+}
+
+func TestABusyTurnIsDueWhenItsLeaseEnds(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	asleep := func() {
+		t.Helper()
+		score := f.db.ZScore(f.ctx, l.index(durable.Partition("t"), "due"), "t").Val()
+		if left := time.Until(time.UnixMilli(int64(score))); left < Lease/2 {
+			t.Fatalf("other workers look at it in %v", left)
+		}
+	}
+	asleep()
+	f.signal(l, Signal{Turn: "t", ID: "s", Kind: Stop}, Accepted, "")
+	asleep()
+	_, err := c.Renew(f.ctx, false)
+	f.ok(err)
+	asleep()
 }
 
 func TestActionsAndDispatchesAreAnsweredOnce(t *testing.T) {
@@ -398,6 +432,7 @@ func TestActionsAndDispatchesAreAnsweredOnce(t *testing.T) {
 		return Signal{Turn: "t", ID: id, Kind: Result, Subject: "call", Body: []byte(body), Grant: grant}
 	}
 	f.signal(l, result("r1", "forged", "guess"), Conflict, "grant")
+	f.signal(l, Signal{Turn: "t", ID: "u", Kind: Update, Subject: "call"}, Accepted, "")
 	f.signal(l, result("r2", "done", grant), Accepted, "")
 	f.signal(l, result("r3", "done", grant), Duplicate, "")
 	f.signal(l, result("r4", "other", grant), Conflict, "result:call")
@@ -417,7 +452,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 		f.ok(err)
 		f.ok(c.Enter(f.ctx, "p", deadline, Change{Set: map[string][]byte{"state": []byte("waiting")}}))
 	}
-	if err := c.Wait(f.ctx, nil); !errors.Is(err, ErrLost) {
+	if err := c.Wait(f.ctx); !errors.Is(err, ErrLost) {
 		t.Fatalf("waited without entering: %v", err)
 	}
 	park(time.Time{})
@@ -437,7 +472,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 	// A result that arrives while the wait is being stored is not slept over.
 	park(time.Time{})
 	f.signal(l, Signal{Turn: "t", ID: "r", Kind: Result, Subject: "x", Body: []byte("r")}, Accepted, "")
-	f.ok(c.Wait(f.ctx, nil))
+	f.ok(c.Wait(f.ctx))
 	c = f.claimed(l)
 	park(time.Now().Add(30 * time.Millisecond))
 	// The next owner completes a wait that was only half stored.
@@ -446,7 +481,7 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 	if c.Phase != Parking || c.Park != "p" || c.Woken {
 		t.Fatalf("%+v", c)
 	}
-	f.ok(c.Wait(f.ctx, nil))
+	f.ok(c.Wait(f.ctx))
 	time.Sleep(35 * time.Millisecond)
 	f.claimed(l)
 	if events := f.db.LRange(f.ctx, l.key("t", "events"), 0, -1).Val(); !slices.Equal(events, []string{"parked"}) {
@@ -470,9 +505,12 @@ func TestSealedTurnsTakeNoSignals(t *testing.T) {
 	}
 	f.ok(c.Seal(f.ctx, Change{Set: map[string][]byte{"outcome": []byte("done")}}))
 	stop := Signal{Turn: "t", ID: "2", Kind: Stop}
+	claim := Signal{Turn: "t", ID: "3", Kind: Claiming, Subject: "call", Client: "tab"}
 	f.signal(l, stop, Closing, "")
+	f.signal(l, claim, Closing, "")
 	f.ok(c.Finish(f.ctx, []byte("finished")))
 	f.signal(l, stop, Ended, "")
+	f.signal(l, claim, Ended, "")
 	if f.next(l) != nil {
 		t.Fatal("a finished turn runs again")
 	}
@@ -638,7 +676,7 @@ func TestRepeatedChangesHappenOnce(t *testing.T) {
 	c.rev = 1
 	f.ok(c.Seal(f.ctx, Change{}))
 	for range 2 {
-		status, _, err := l.run(f.ctx, settleScript, "t", c.token, c.Epoch, "end", "finished", "bye", 0, "")
+		status, _, err := l.run(f.ctx, settleScript, "t", c.token, c.Epoch, "end", "finished", 0, "", "bye")
 		if f.ok(err); status != "ok" {
 			t.Fatal(status)
 		}

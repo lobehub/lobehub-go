@@ -63,6 +63,8 @@ type NewTool struct {
 	State        json.RawMessage `json:"state,omitempty"`
 	Error        json.RawMessage `json:"error,omitempty"`
 	Position     int             `json:"position"`
+	// AgentID is set when another agent answers, as a member of a group does.
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 // ToolOutcome is the final result of a tool message, or a decision about it.

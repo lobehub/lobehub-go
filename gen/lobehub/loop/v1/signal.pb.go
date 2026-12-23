@@ -745,6 +745,9 @@ type Decision struct {
 	// Set when another turn proposed the call.
 	OriginTurnId  string `protobuf:"bytes,8,opt,name=origin_turn_id,json=originTurnId,proto3" json:"origin_turn_id,omitempty"`
 	ToolMessageId string `protobuf:"bytes,9,opt,name=tool_message_id,json=toolMessageId,proto3" json:"tool_message_id,omitempty"`
+	// How many decisions share resolution_id. 0 and 1 mean a single one. A batch
+	// takes effect once all of it arrived.
+	BatchSize     uint32 `protobuf:"varint,10,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -842,10 +845,19 @@ func (x *Decision) GetToolMessageId() string {
 	return ""
 }
 
+func (x *Decision) GetBatchSize() uint32 {
+	if x != nil {
+		return x.BatchSize
+	}
+	return 0
+}
+
 type ToolAnswer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Content       string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	StateJson     string                 `protobuf:"bytes,2,opt,name=state_json,json=stateJson,proto3" json:"state_json,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Content   string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
+	StateJson string                 `protobuf:"bytes,2,opt,name=state_json,json=stateJson,proto3" json:"state_json,omitempty"`
+	// Set when the answer is a failure.
+	ErrorJson     string `protobuf:"bytes,3,opt,name=error_json,json=errorJson,proto3" json:"error_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -890,6 +902,13 @@ func (x *ToolAnswer) GetContent() string {
 func (x *ToolAnswer) GetStateJson() string {
 	if x != nil {
 		return x.StateJson
+	}
+	return ""
+}
+
+func (x *ToolAnswer) GetErrorJson() string {
+	if x != nil {
+		return x.ErrorJson
 	}
 	return ""
 }
@@ -1319,7 +1338,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\rWithdrawSteer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"(\n" +
 	"\vFinishEarly\x12\x19\n" +
-	"\bentry_id\x18\x01 \x01(\tR\aentryId\"\xf1\x02\n" +
+	"\bentry_id\x18\x01 \x01(\tR\aentryId\"\x90\x03\n" +
 	"\bDecision\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
@@ -1329,13 +1348,18 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\bapproval\x18\x06 \x01(\v2\x19.lobehub.loop.v1.ApprovalR\bapproval\x12#\n" +
 	"\rresolution_id\x18\a \x01(\tR\fresolutionId\x12$\n" +
 	"\x0eorigin_turn_id\x18\b \x01(\tR\foriginTurnId\x12&\n" +
-	"\x0ftool_message_id\x18\t \x01(\tR\rtoolMessageIdB\x11\n" +
-	"\x0f_arguments_json\"E\n" +
+	"\x0ftool_message_id\x18\t \x01(\tR\rtoolMessageId\x12\x1d\n" +
+	"\n" +
+	"batch_size\x18\n" +
+	" \x01(\rR\tbatchSizeB\x11\n" +
+	"\x0f_arguments_json\"d\n" +
 	"\n" +
 	"ToolAnswer\x12\x18\n" +
 	"\acontent\x18\x01 \x01(\tR\acontent\x12\x1d\n" +
 	"\n" +
-	"state_json\x18\x02 \x01(\tR\tstateJson\"M\n" +
+	"state_json\x18\x02 \x01(\tR\tstateJson\x12\x1d\n" +
+	"\n" +
+	"error_json\x18\x03 \x01(\tR\terrorJson\"M\n" +
 	"\tToolInput\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
 	"dispatchId\x12\x1f\n" +

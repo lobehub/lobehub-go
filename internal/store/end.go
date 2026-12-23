@@ -132,9 +132,6 @@ func (s *Store) finish(ctx context.Context, t Turn, end End) error {
 				return err
 			}
 		}
-		if err := q.CloseReviews(ctx, db.CloseReviewsParams{OperationID: t.ID, Status: "cancelled"}); err != nil {
-			return err
-		}
 		sum, err := withChildren(ctx, q, t, end.Progress)
 		if err != nil {
 			return err

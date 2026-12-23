@@ -150,7 +150,7 @@ func (l *Ledger) claim(ctx context.Context, turn string, strained bool) (*Claim,
 	c := &Claim{
 		Turn: turn, l: l, token: token, leased: leased, Phase: Phase(text(r[0])), Epoch: uint64(number(r[1])),
 		rev: uint64(number(r[2])), Seen: uint64(number(r[3])), Read: uint64(number(r[3])),
-		Crashes: int(number(r[6])), Woken: number(r[7]) == 1, Park: text(r[8]), Parts: map[string][]byte{},
+		Crashes: int(number(r[5])), Woken: number(r[6]) == 1, Park: text(r[7]), Parts: map[string][]byte{},
 	}
 	read, cancel := context.WithTimeout(ctx, durable.Timeout)
 	defer cancel()
@@ -295,8 +295,8 @@ func (c *Claim) Enter(ctx context.Context, park string, deadline time.Time, chan
 
 // Wait gives the lease up until a signal or the deadline wakes the turn. A
 // signal that came in since Enter does so at once.
-func (c *Claim) Wait(ctx context.Context, event []byte) error {
-	return c.settle(ctx, "parked", event, 0, "")
+func (c *Claim) Wait(ctx context.Context, events ...[]byte) error {
+	return c.settle(ctx, "parked", events, 0, "")
 }
 
 // Seal fixes the outcome. Signals that arrive later find an ended turn.
@@ -307,7 +307,7 @@ func (c *Claim) Seal(ctx context.Context, change Change) error {
 
 // Finish follows the commit. Only the event is kept until it is confirmed.
 func (c *Claim) Finish(ctx context.Context, event []byte) error {
-	return c.settle(ctx, "finished", event, 0, "")
+	return c.settle(ctx, "finished", [][]byte{event}, 0, "")
 }
 
 // Release puts the turn back into the queue. With leave set it prefers another
@@ -320,8 +320,12 @@ func (c *Claim) Release(ctx context.Context, delay time.Duration, leave bool) er
 	return c.settle(ctx, "released", nil, delay, avoid)
 }
 
-func (c *Claim) settle(ctx context.Context, result string, event []byte, delay time.Duration, avoid string) error {
-	_, err := c.retry(ctx, settleScript, c.token, c.Epoch, random(), result, event, delay.Milliseconds(), avoid)
+func (c *Claim) settle(ctx context.Context, result string, events [][]byte, delay time.Duration, avoid string) error {
+	args := []any{c.token, c.Epoch, random(), result, delay.Milliseconds(), avoid}
+	for _, event := range events {
+		args = append(args, event)
+	}
+	_, err := c.retry(ctx, settleScript, args...)
 	return err
 }
 

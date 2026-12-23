@@ -1,0 +1,123 @@
+package engine
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+	_ "time/tzdata"
+
+	"google.golang.org/protobuf/proto"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/store"
+)
+
+// early is a request to make room for a message that needs its own turn.
+type early struct {
+	Entry string `json:"entry"`
+	Seq   uint64 `json:"seq"`
+}
+
+// join takes messages that were sent while the turn ran into the conversation,
+// or ends the turn when the first one needs a turn of its own. It reports
+// whether a message joined.
+func (t *turn) join(ctx context.Context) (bool, error) {
+	if err := t.hear(ctx); err != nil {
+		return false, err
+	}
+	if t.Stop != nil {
+		return false, errStopped
+	}
+	received, err := t.steers(ctx)
+	if err != nil {
+		return false, err
+	}
+	var batch []*loopv1.Steer
+	author := ""
+	for _, one := range received {
+		if t.Early != nil && one.Seq > t.Early.Seq {
+			break
+		}
+		signal := &loopv1.SignalRequest{}
+		if err = proto.Unmarshal(one.Body, signal); err != nil {
+			return false, err
+		}
+		steer := signal.GetSteer()
+		metadata, err := parseObject(steer.GetMetadataJson(), "metadata of a message")
+		if err != nil {
+			return false, err
+		}
+		from := senderOf(metadata)
+		if len(batch) > 0 && from != author {
+			break
+		}
+		author, batch = from, append(batch, steer)
+	}
+	if len(batch) == 0 {
+		if t.Early != nil {
+			t.end(end{Status: "done", Reason: "done", FinishReason: "queued_message_interrupt"})
+		}
+		return false, nil
+	}
+	if err = t.mayGoOn(ctx); err != nil {
+		return false, err
+	}
+	message, row := t.joined(batch)
+	t.put(row)
+	t.write(write{Users: []store.UserMessage{message}})
+	for _, steer := range batch {
+		t.change.Adopt = append(t.change.Adopt, steer.GetId())
+	}
+	t.Parent = message.ID
+	return true, nil
+}
+
+// steers are the messages nobody took in or withdrew yet.
+func (t *turn) steers(ctx context.Context) (out []ledger.Received, err error) {
+	err = t.insist(ctx, func(ctx context.Context) error {
+		out, err = t.claim.Steers(ctx)
+		return err
+	})
+	return out, err
+}
+
+// senderOf names who a message is from. Messages of two senders never become
+// one.
+func senderOf(metadata object) string {
+	agent := obj(metadata.Get("agentSender"))
+	if agent == nil {
+		return ""
+	}
+	return strings.Join([]string{js.AsString(agent.Get("agentId")), js.AsString(agent.Get("topicId")), js.AsString(agent.Get("threadId"))}, "|")
+}
+
+func (t *turn) joined(batch []*loopv1.Steer) (store.UserMessage, object) {
+	batch = slices.Clone(batch)
+	slices.SortStableFunc(batch, func(a, b *loopv1.Steer) int { return int(a.GetSentAtMs() - b.GetSentAtMs()) })
+	last := batch[len(batch)-1]
+	metadata, _ := parseObject(last.GetMetadataJson(), "metadata of a message")
+	metadata.Set("sentAt", sentAt(last.GetSentAtMs(), last.GetTimeZone())).Set("steer", true)
+	content, ids := []string{}, []any{t.id, "steer"}
+	for _, steer := range batch {
+		content = append(content, steer.GetText())
+		ids = append(ids, steer.GetId())
+	}
+	message := store.UserMessage{
+		ID: messageID(ids...), ParentID: t.Parent, Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
+	}
+	created := t.nowText()
+	return message, js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,
+		"updatedAt", created, "agentId", t.plan.start.GetScope().GetAgentId(), "metadata", metadata)
+}
+
+// sentAt is when a message was sent, on the clock of its sender.
+func sentAt(millis int64, zone string) object {
+	place, err := time.LoadLocation(zone)
+	if err != nil || zone == "" || zone == "Local" {
+		place, zone = time.UTC, "UTC"
+	}
+	return js.Obj("time", time.UnixMilli(millis).In(place).Format("2006-01-02T15:04:05-07:00"), "timezone", zone)
+}

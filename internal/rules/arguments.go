@@ -132,7 +132,7 @@ func PlanLanes(calls []any, manifests *js.Object) [][]any {
 		call := js.AsObject(item)
 		identifier := js.String(call.Get("identifier"))
 		api := find(array(get(manifests.Get(identifier), "api")), "name", call.Get("apiName"))
-		if api.Get("ordered") == true || isTodoChange(call.Get("identifier"), call.Get("apiName")) {
+		if api.Get("ordered") == true || IsTodoChange(call.Get("identifier"), call.Get("apiName")) {
 			ordered = append(ordered, call)
 			continue
 		}

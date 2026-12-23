@@ -46,6 +46,8 @@ end
 if kind == "steer" then
   if redis.call("HEXISTS", steers, subject) == 1 then return {"conflict", "withdrawn"} end
   if number("waiting") + tonumber(ARGV[7]) >= tonumber(ARGV[8]) then return {"full"} end
+elseif kind == "early" then
+  if redis.call("HGET", steers, subject) == "withdrawn" then return {"conflict", "withdrawn"} end
 elseif kind == "withdraw" then
   local state = redis.call("HGET", steers, subject)
   if state == "adopted" then return {"conflict", "adopted"} end
@@ -59,15 +61,12 @@ local seq = number("accepted") + 1
 if kind == "steer" then
   redis.call("HSET", steers, subject, "p" .. seq)
   redis.call("HINCRBY", head, "waiting", 1)
-elseif kind == "early" then
-  if redis.call("HGET", steers, subject) ~= "withdrawn" then redis.call("HSET", steers, subject, "early") end
 elseif kind == "withdraw" then
   redis.call("HSET", steers, subject, "withdrawn")
 end
 redis.call("HSET", inbox, "n:" .. seq, body, "id:" .. signal, seq .. ":" .. digest)
 if once then redis.call("HSET", inbox, once, seq .. ":" .. digest) end
 set("accepted", seq)
-if kind == "stop" then set("stop", seq) end
 if kind == "stop" or kind == "decision" or kind == "result" or kind == "input" or kind == "external" then
   set("wake", seq)
   if phase == "parked" then wake(now) end

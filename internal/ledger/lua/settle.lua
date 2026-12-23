@@ -1,4 +1,4 @@
--- id, token, epoch, nonce, result, event, delay, avoided release
+-- id, token, epoch, nonce, result, delay, avoided release, events...
 local result = ARGV[5]
 if get("settled") == ARGV[4] then return {"ok"} end
 if not owned(ARGV[2], ARGV[3]) then return {"stale"} end
@@ -7,7 +7,7 @@ if result == "parked" and phase ~= "parking" or result == "finished" and phase ~
 set("settled", ARGV[4], "token", "", "leaseUntil", 0, "worker", "")
 if result == "parked" then
   set("phase", "parked")
-  if ARGV[6] ~= "" then announce(ARGV[6]) end
+  for i = 8, #ARGV do announce(ARGV[i]) end
   if number("wake") > number("seen") then wake(now)
   elseif number("deadline") > 0 then wake(math.max(now, number("deadline")))
   else redis.call("ZREM", due, id) end
@@ -16,10 +16,10 @@ elseif result == "finished" then
   redis.call("ZREM", due, id)
   redis.call("HDEL", index, id)
   redis.call("UNLINK", parts, inbox, steers)
-  announce(ARGV[6])
+  for i = 8, #ARGV do announce(ARGV[i]) end
 else
   -- A draining owner names its release. For a while the turn prefers another.
-  if ARGV[8] ~= "" then set("avoid", ARGV[8], "avoidUntil", now + ARGV[7] + 30000) end
-  wake(now + ARGV[7])
+  if ARGV[7] ~= "" then set("avoid", ARGV[7], "avoidUntil", now + ARGV[6] + 30000) end
+  wake(now + ARGV[6])
 end
 return {"ok"}

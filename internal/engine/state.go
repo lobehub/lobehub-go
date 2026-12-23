@@ -1,0 +1,350 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/rules"
+	"github.com/lobehub/lobehub-go/internal/store"
+)
+
+// phase is what a turn does next.
+type phase string
+
+const (
+	asking      phase = "ask"      // request the model
+	compressing phase = "compress" // summarize history, then ask
+	acting      phase = "act"      // carry out what a reply asks for
+	ending      phase = "end"      // store the outcome
+)
+
+// state is what the next worker needs besides the messages. Every change is
+// saved before it takes effect outside of this process.
+type state struct {
+	Next phase `json:"next"`
+	// Step counts model requests, tool rounds and compressions since the run
+	// began. An approval begins a new run, as it did in the previous engine.
+	Step int `json:"step"`
+	// Begun is set while the current step is counted already.
+	Begun bool `json:"begun,omitempty"`
+	// Before is what earlier runs of this turn cost, for the cost limit.
+	Before float64 `json:"before,omitempty"`
+	// Steps counts all of them, for the database.
+	Steps int `json:"steps"`
+
+	// Answers counts the answers opened so far, and Answer is the row that
+	// waits for the next reply.
+	Answers int    `json:"answers"`
+	Answer  string `json:"answer,omitempty"`
+	Parent  string `json:"parent"`
+	// Summarized is set for the request after a compression, which is sent
+	// without asking whether to compress.
+	Summarized bool               `json:"summarized,omitempty"`
+	Compress   *rules.Compression `json:"compress,omitempty"`
+	Summary    *summary           `json:"summary,omitempty"`
+
+	Usage     object `json:"usage,omitempty"`
+	Cost      object `json:"cost,omitempty"`
+	Progress  store.Progress
+	Guard     object   `json:"guard,omitempty"`
+	Activated js.Array `json:"activated,omitempty"`
+	Found     object   `json:"found,omitempty"`
+	// Unresolved counts replies in a row whose tool names meant nothing.
+	Unresolved int `json:"unresolved,omitempty"`
+	// Forced says which limit ends the run.
+	Forced string `json:"forced,omitempty"`
+
+	// Call is the model request in flight, Failed the attempts it took so far.
+	Call   *llmCall `json:"call,omitempty"`
+	Failed int      `json:"failed,omitempty"`
+
+	Round *round `json:"round,omitempty"`
+	End   *end   `json:"end,omitempty"`
+	// Waiting is set from the moment the turn waits until it goes on.
+	Waiting *waiting `json:"waiting,omitempty"`
+	// Waited is how long people kept the turn waiting, Approvals how often.
+	Waited    int64 `json:"waited,omitempty"`
+	Approvals int32 `json:"approvals,omitempty"`
+
+	// Stop is set when the user stopped the turn.
+	Stop *stopped `json:"stop,omitempty"`
+	// Early names the queued message this turn should make room for.
+	Early *early `json:"early,omitempty"`
+	// Results are answers from outside that no round has used yet.
+	Results   map[string][]byte `json:"results,omitempty"`
+	Decisions [][]byte          `json:"decisions,omitempty"`
+
+	// Rows is the number of saved rows, Fixes of changes to older ones.
+	Rows  int `json:"rows"`
+	Fixes int `json:"fixes,omitempty"`
+}
+
+type stopped struct {
+	Reason string `json:"reason"`
+	At     int64  `json:"at"`
+}
+
+// llmCall is a model request that was about to be sent when the state was
+// saved.
+type llmCall struct {
+	ID      string `json:"id"`
+	Started int64  `json:"started"`
+}
+
+// write is a change to the database that was decided. It is saved with the
+// state and made afterwards, once or again: every one of them can be repeated.
+type write struct {
+	Open    *store.NewAnswer `json:"open,omitempty"`
+	Drop    string           `json:"drop,omitempty"`
+	Answer  *store.Answer    `json:"answer,omitempty"`
+	Refused []store.NewTool  `json:"refused,omitempty"`
+	// Tools are the rows of calls that Parent made.
+	Tools  []store.NewTool    `json:"tools,omitempty"`
+	Parent string             `json:"parent,omitempty"`
+	Result *store.ToolOutcome `json:"result,omitempty"`
+	// Next opens the answer after the last result.
+	Next     *store.NewAnswer    `json:"next,omitempty"`
+	Progress *store.Progress     `json:"progress,omitempty"`
+	Users    []store.UserMessage `json:"users,omitempty"`
+	Decision *store.Decision     `json:"decision,omitempty"`
+	Group    *store.Group        `json:"group,omitempty"`
+	// Summarized stores the text of a group, Ungrouped gives its messages back.
+	Summarized *summaryText `json:"summarized,omitempty"`
+	Ungroup    string       `json:"ungroup,omitempty"`
+}
+
+type summaryText struct {
+	ID, Text string
+	Sources  []string
+}
+
+func (w *write) apply(ctx context.Context, db Store, turn store.Turn) error {
+	progress := store.Progress{}
+	if w.Progress != nil {
+		progress = *w.Progress
+	}
+	switch {
+	case w.Open != nil:
+		return db.OpenAnswer(ctx, turn, *w.Open)
+	case w.Drop != "":
+		return db.DropAnswer(ctx, turn, w.Drop)
+	case w.Answer != nil:
+		return db.SaveAnswer(ctx, turn, *w.Answer, progress, w.Refused)
+	case w.Tools != nil:
+		return db.OpenTools(ctx, turn, w.Parent, w.Tools)
+	case w.Result != nil:
+		return db.FinishTool(ctx, turn, *w.Result, progress, w.Next)
+	case w.Users != nil:
+		return db.AddUserMessages(ctx, turn, w.Users)
+	case w.Decision != nil:
+		return db.Decide(ctx, turn, *w.Decision)
+	case w.Group != nil:
+		return db.OpenGroup(ctx, turn, *w.Group)
+	case w.Summarized != nil:
+		return db.FinishGroup(ctx, turn, w.Summarized.ID, w.Summarized.Text, w.Summarized.Sources)
+	case w.Ungroup != "":
+		return db.DropGroup(ctx, turn, w.Ungroup)
+	}
+	return errors.New("empty database change")
+}
+
+// messageID derives the ID of a row from what it is, so that a repeated step
+// writes the same row.
+func messageID(parts ...any) string {
+	sum := sha256.Sum256(js.Stringify(parts))
+	return "msg_" + hex.EncodeToString(sum[:])[:18]
+}
+
+func (t *turn) answerID(n int) string {
+	if n == 1 && t.plan.start.GetAssistantMessageId() != "" {
+		return t.plan.start.GetAssistantMessageId()
+	}
+	return messageID(t.id, "assistant", float64(n))
+}
+
+const (
+	statePart  = "state"
+	writesPart = "writes"
+	basePart   = "base"
+	planPart   = "plan"
+	rowPrefix  = "row:"
+	fixPrefix  = "fix:"
+)
+
+func rowPart(i int) string { return fmt.Sprintf("%s%08d", rowPrefix, i) }
+
+// put adds a row to the conversation, or replaces it, and saves it with the
+// next change.
+func (t *turn) put(row object) {
+	before := len(t.talk.Rows)
+	t.talk.Put(row)
+	at := before
+	if len(t.talk.Rows) == before {
+		at = slices.IndexFunc(t.talk.Rows, func(r any) bool { return obj(r).Get("id") == row.Get("id") })
+	}
+	t.change.Set[rowPart(at)] = js.Stringify(row)
+}
+
+// settleRow changes a tool row, which can belong to an earlier turn.
+func (t *turn) settleRow(id string, change object) {
+	for _, row := range t.talk.Rows {
+		if obj(row).Get("id") == id {
+			t.put(obj(row).Clone().Assign(change))
+			return
+		}
+	}
+	t.talk.Settle(id, change)
+	t.change.Set[fmt.Sprintf("%s%08d", fixPrefix, t.Fixes)] = js.Stringify(js.Obj("id", id, "change", change))
+	t.Fixes++
+}
+
+// rebase replaces the conversation by one with a summary.
+func (t *turn) rebase(messages []any) {
+	t.talk.Base, t.talk.Rows = messages, nil
+	for part := range t.claim.Parts {
+		if strings.HasPrefix(part, rowPrefix) || strings.HasPrefix(part, fixPrefix) {
+			t.change.Delete = append(t.change.Delete, part)
+		}
+	}
+	for part := range t.change.Set {
+		if strings.HasPrefix(part, rowPrefix) || strings.HasPrefix(part, fixPrefix) {
+			delete(t.change.Set, part)
+		}
+	}
+	t.change.Set[basePart] = js.Stringify(messages)
+	t.Fixes = 0
+}
+
+func (t *turn) write(w write) { t.writes = append(t.writes, w) }
+
+func (t *turn) freshChange() { t.change = ledger.Change{Set: map[string][]byte{}} }
+
+// prepare completes the change with the state itself.
+func (t *turn) prepare() error {
+	encoded, err := marshal(&t.state)
+	if err != nil {
+		return err
+	}
+	t.change.Set[statePart] = encoded
+	if len(t.writes) > 0 {
+		if t.change.Set[writesPart], err = marshal(t.writes); err != nil {
+			return err
+		}
+	} else if t.claim.Parts[writesPart] != nil {
+		t.change.Delete = append(t.change.Delete, writesPart)
+	}
+	return nil
+}
+
+// save makes the decided change permanent and then writes it to the database.
+// With current set it fails with ledger.ErrAhead when a signal arrived that the
+// decision has not seen; nothing changed then.
+func (t *turn) save(ctx context.Context, current bool) error {
+	if err := t.prepare(); err != nil {
+		return err
+	}
+	t.change.Current = current
+	if err := t.claim.Save(ctx, t.change); err != nil {
+		return err
+	}
+	if len(t.change.Events) > 0 {
+		nudge(t.outbox)
+	}
+	t.freshChange()
+	return t.flush(ctx)
+}
+
+// flush makes the database changes that were saved. A database that does not
+// answer is asked again for as long as the turn is ours.
+func (t *turn) flush(ctx context.Context) error {
+	for len(t.writes) > 0 {
+		if err := t.insist(ctx, func(ctx context.Context) error { return t.writes[0].apply(ctx, t.Store, t.row) }); err != nil {
+			return err
+		}
+		t.writes = t.writes[1:]
+	}
+	return nil
+}
+
+func (t *turn) insist(ctx context.Context, try func(context.Context) error) error {
+	for wait := 100 * time.Millisecond; ; wait = min(2*wait, 5*time.Second) {
+		attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := try(attempt)
+		cancel()
+		var ended *store.EndedError
+		if err == nil || errors.Is(err, ledger.ErrLost) || errors.As(err, &ended) || !store.Temporary(err) || refusedForGood(err) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		t.log.Warn("database change failed, trying again", "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// refusedForGood reports an answer of the host that asking again cannot change.
+func refusedForGood(err error) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodePermissionDenied, connect.CodeFailedPrecondition, connect.CodeUnimplemented:
+		return true
+	}
+	return false
+}
+
+// restore reads the saved parts of a turn.
+func (t *turn) restore() error {
+	parts := t.claim.Parts
+	for _, name := range slices.Sorted(maps.Keys(parts)) {
+		switch {
+		case name == statePart:
+			if err := unmarshal(parts[name], &t.state); err != nil {
+				return err
+			}
+		case name == writesPart:
+			if err := unmarshal(parts[name], &t.writes); err != nil {
+				return err
+			}
+		case name == basePart, strings.HasPrefix(name, rowPrefix), strings.HasPrefix(name, fixPrefix):
+			value, err := js.Parse(string(parts[name]))
+			if err != nil {
+				return err
+			}
+			// In this order: base, fixes, rows.
+			switch {
+			case name == basePart:
+				t.talk.Base = list(value)
+			case strings.HasPrefix(name, fixPrefix):
+				t.talk.Settle(str(obj(value).Get("id")), obj(obj(value).Get("change")))
+			default:
+				t.talk.Rows = append(t.talk.Rows, value)
+			}
+		}
+	}
+	return nil
+}
+
+func marshal(value any) ([]byte, error) { return json.Marshal(value) }
+
+func unmarshal(text []byte, value any) error { return json.Unmarshal(text, value) }
+
+func isoTime(at time.Time) string { return js.ISOString(float64(at.UnixMilli())) }
+
+func orElse[T comparable](a, b T) T { return cmp.Or(a, b) }

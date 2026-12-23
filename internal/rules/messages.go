@@ -38,7 +38,8 @@ func isSkillTool(identifier string) bool {
 	return identifier == skillsTool || identifier == "lobe-skills" || identifier == activatorTool
 }
 
-func isTodoChange(identifier, api any) bool {
+// IsTodoChange reports a call that rewrites the todo list.
+func IsTodoChange(identifier, api any) bool {
 	return identifier == "lobe-agent" && (api == "clearTodos" || api == "createTodos" || api == "updateTodos")
 }
 
@@ -85,7 +86,7 @@ func TodoStreaks(calls, messages []any) map[string]int {
 	streak := trailingTodoChanges(messages, pending)
 	streaks := map[string]int{}
 	for _, call := range calls {
-		if !isTodoChange(get(call, "identifier"), get(call, "apiName")) {
+		if !IsTodoChange(get(call, "identifier"), get(call, "apiName")) {
 			streak = 0
 			continue
 		}
@@ -105,7 +106,7 @@ func trailingTodoChanges(messages []any, pending map[any]bool) int {
 			if js.Truthy(call.callID) && pending[call.callID] {
 				continue
 			}
-			if !isTodoChange(call.identifier, call.api) {
+			if !IsTodoChange(call.identifier, call.api) {
 				return count
 			}
 			count++

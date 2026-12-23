@@ -115,3 +115,11 @@ func sliceEnd(s string, n int) string {
 	}
 	return Slice(s, -n, Units(s))
 }
+
+func TestStringOfNumbersWithoutJSON(t *testing.T) {
+	for want, value := range map[string]float64{"NaN": math.NaN(), "Infinity": math.Inf(1), "-Infinity": math.Inf(-1), "0": math.Copysign(0, -1), "1e+21": 1e21} {
+		if got := String(value); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}

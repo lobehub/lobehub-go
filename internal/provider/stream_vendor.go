@@ -266,14 +266,14 @@ func maskAzure(address string) string { return azureHost.ReplaceAllString(addres
 
 // azureFailure is LobeAzureOpenAI.handleError.
 func azureFailure(r *reading, e *ModelError) *Failure {
-	body, kind, message, status := e.plain(), "AgentRuntimeError", e.Message, 0
+	body, kind, message, status := e.plain(), "AgentRuntimeError", e.Message, js.Undefined
 	if e.api && js.Truthy(maybe(e.body, "code")) {
-		body, kind, status = e.object(), "ProviderBizError", e.status
+		body, kind, status = e.object(), "ProviderBizError", js.Or(float64(e.status), js.Undefined)
 		if text, ok := maybe(e.body, "message").(string); ok {
 			message = text
 		}
 	}
-	if refined := refineError(kind, message, "azure", status); refined != "" {
+	if refined := RefineError(kind, message, "azure", status); refined != "" {
 		kind = refined
 	}
 	clean := js.AsObject(sanitized(body))
