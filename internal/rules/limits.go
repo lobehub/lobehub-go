@@ -207,7 +207,7 @@ func sortKeys(value any, order *collate.Collator) any {
 // shortHash is cyrb53 in base 36.
 func shortHash(s string) string {
 	h1, h2 := uint32(0xdeadbeef), uint32(0x41c6ce57)
-	for _, unit := range utf16Units(s) {
+	for _, unit := range js.ToUnits(s) {
 		h1 = (h1 ^ uint32(unit)) * 2_654_435_761
 		h2 = (h2 ^ uint32(unit)) * 1_597_334_677
 	}

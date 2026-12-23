@@ -3,6 +3,8 @@ package rules
 import (
 	"math"
 	"strconv"
+
+	"github.com/lobehub/lobehub-go/internal/js"
 )
 
 // The grammar is the one browsers keep for patterns without the u flag: a stray
@@ -38,7 +40,7 @@ type regexpParser struct {
 }
 
 func compileRegexp(pattern string) (*jsRegexp, error) {
-	p := &regexpParser{pattern: utf16Units(pattern)}
+	p := &regexpParser{pattern: js.ToUnits(pattern)}
 	p.countGroups()
 	tree, err := p.choice()
 	if err != nil {

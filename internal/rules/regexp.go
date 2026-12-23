@@ -66,21 +66,9 @@ type matcher struct {
 	behind map[*look][]bool
 }
 
-func utf16Units(s string) []uint16 {
-	units := make([]uint16, 0, len(s))
-	for r := range js.CodePoints(s) {
-		if r > 0xFFFF {
-			units = append(units, uint16(0xD800+(r-0x10000)>>10), uint16(0xDC00+(r-0x10000)&0x3FF))
-		} else {
-			units = append(units, uint16(r))
-		}
-	}
-	return units
-}
-
 // test is RegExp.prototype.test.
 func (re *jsRegexp) test(text string) bool {
-	m := &matcher{text: utf16Units(text), behind: map[*look][]bool{}}
+	m := &matcher{text: js.ToUnits(text), behind: map[*look][]bool{}}
 	return m.run(re.steps, 0, true, nil)
 }
 
