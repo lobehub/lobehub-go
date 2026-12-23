@@ -102,6 +102,17 @@ func (h *cliHost) Register(_ context.Context, r *connect.Request[v1.RegisterRequ
 	return connect.NewResponse(&v1.RegisterResponse{Actions: []*v1.Action{proto.CloneOf(h.action)}}), nil
 }
 
+// A worker that resumes a wait asks again, to read a result it may have missed.
+func (h *cliHost) Claim(ctx context.Context, r *connect.Request[v1.ClaimRequest]) (*connect.Response[v1.ClaimResponse], error) {
+	h.mu.Lock()
+	if h.scenario == "deadline" && h.action.Status == "claimed" {
+		defer h.mu.Unlock()
+		return connect.NewResponse(&v1.ClaimResponse{Action: proto.CloneOf(h.action), DispatchId: h.action.Proposal.DispatchId, AlreadyDispatched: true}), nil
+	}
+	h.mu.Unlock()
+	return h.planHost.Claim(ctx, r)
+}
+
 func (h *cliHost) RecordReceipt(_ context.Context, r *connect.Request[v1.RecordReceiptRequest]) (*connect.Response[v1.RecordReceiptResponse], error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -182,11 +193,14 @@ func launchCLI(t *testing.T, h *cliHost, cfg Config) (*websocket.Conn, *websocke
 }
 
 func TestDelegatedCLIExecution(t *testing.T) {
-	for _, scenario := range []string{"immediate", "handoff", "stop", "lost", "registration", "error", "interrupted"} {
+	for _, scenario := range []string{"immediate", "handoff", "stop", "deadline", "lost", "registration", "error", "interrupted"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := &cliHost{planHost: &planHost{t: t, scenario: scenario, plan: delegationPlan(), done: make(chan struct{}), parked: make(chan struct{}), first: make(chan struct{})}}
 			h.plan.Gateway = &v1.GatewayRoute{Engine: "go-v1", Mode: "standalone", AgentAuthority: "go", AgentRouteVersion: 1, DeviceAuthority: "go", DeviceRouteVersion: 5}
 			cfg := Config{CheckpointRedisURL: testredis.URL(t), DeploymentID: newID(), ServiceToken: strings.Repeat("s", 36), GatewayToken: strings.Repeat("g", 36)}
+			if scenario == "deadline" {
+				h.plan.Budget.DeadlineMs = time.Now().Add(2 * time.Second).UnixMilli()
+			}
 			ws, browser, wake := launchCLI(t, h, cfg)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -200,7 +214,8 @@ func TestDelegatedCLIExecution(t *testing.T) {
 				t.Fatalf("unbound device frame: %v", err)
 			}
 			expected := "stop"
-			pending := scenario == "handoff" || scenario == "stop"
+			ended := scenario == "stop" || scenario == "deadline"
+			pending := scenario == "handoff" || ended
 			result := delegateDone
 			if scenario == "error" || scenario == "interrupted" {
 				expected = scenario
@@ -220,10 +235,12 @@ func TestDelegatedCLIExecution(t *testing.T) {
 				}
 				if scenario == "stop" {
 					h.commands = append(h.commands, &v1.Command{Kind: "stop", CommandId: "stop", Seq: 2})
+				}
+				if ended {
 					expected = "interrupted"
 				}
 				h.mu.Unlock()
-				if scenario != "stop" {
+				if !ended {
 					if err := wsjson.Write(ctx, ws, map[string]any{"type": "tool_call_completion", "operationId": "op1", "toolCallId": frame.Completion.ToolCallID, "result": json.RawMessage(delegateDone)}); err != nil {
 						t.Fatal(err)
 					}
@@ -232,8 +249,10 @@ func TestDelegatedCLIExecution(t *testing.T) {
 						t.Fatalf("uncommitted receipt %v %+v", err, ack)
 					}
 				}
-				wake(2)
-				if scenario == "stop" {
+				if scenario != "deadline" {
+					wake(2)
+				}
+				if ended {
 					var stop struct{ Type, RequestID string }
 					if err := wsjson.Read(ctx, ws, &stop); err != nil || stop.Type != "tool_call_cancel" || stop.RequestID != frame.RequestID {
 						t.Fatalf("wrong cancellation %v", err)
