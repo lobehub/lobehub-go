@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/lobehub/lobehub-go/internal/device"
+	"github.com/lobehub/lobehub-go/internal/devicetool"
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/fleet"
@@ -40,7 +42,10 @@ type Config struct {
 	// HostURL is LobeHub Server, ServiceToken the key for both directions.
 	HostURL, ServiceToken    string
 	GatewayURL, GatewayToken string
-	MetricsToken             string
+	// DeviceURL is the gateway of the devices, which takes the same token. The
+	// host makes the calls of devices when it is empty.
+	DeviceURL    string
+	MetricsToken string
 	// Release is equal for all workers of one rollout.
 	Release string
 	// Version is that of LobeHub Server. Providers see it.
@@ -55,7 +60,11 @@ type Config struct {
 }
 
 func (c *Config) check() error {
-	for name, raw := range map[string]string{"host": c.HostURL, "gateway": c.GatewayURL} {
+	urls := map[string]string{"host": c.HostURL, "gateway": c.GatewayURL}
+	if c.DeviceURL != "" {
+		urls["device gateway"] = c.DeviceURL
+	}
+	for name, raw := range urls {
 		u, err := url.Parse(raw)
 		if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("invalid %s service URL", name)
@@ -127,8 +136,12 @@ func New(c Config) (*Node, error) {
 	server := host.New(c.HostURL, c.ServiceToken)
 	snapshots := service.NewSnapshots(shared, c.Deployment)
 	peers := service.NewPeers(shared, c.Deployment, worker, views, c.Log)
+	devices := devicetool.Config{Access: db, Host: server, Routes: devicetool.SharedRoutes{Redis: shared, Deployment: c.Deployment}}
+	if c.DeviceURL != "" {
+		devices.Gateway = device.Client{BaseURL: c.DeviceURL, ServiceToken: c.GatewayToken}
+	}
 	run := engine.New(turns, engine.Config{
-		Slots: c.Slots, Store: db, Host: server, Models: models, Access: db, Snapshots: snapshots, Viewer: views, Names: c.names(), Log: c.Log,
+		Slots: c.Slots, Store: db, Host: server, Device: devicetool.New(devices), Models: models, Access: db, Snapshots: snapshots, Viewer: views, Names: c.names(), Log: c.Log,
 	})
 	return &Node{
 		cfg: c, redis: shared, sql: pool, engine: run, views: views, peers: peers,

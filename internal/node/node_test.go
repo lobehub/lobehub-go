@@ -79,6 +79,9 @@ func (l *lobehub) ExecuteTool(_ context.Context, r *connect.Request[loopv1.Execu
 	if r.Msg.GetApiName() == "check_context_sources" {
 		return out.Send(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{StateJson: `{"revoked":[]}`, Success: true}}})
 	}
+	if r.Msg.GetApiName() == "sign_device_run" {
+		return connect.NewError(connect.CodeInternal, nil)
+	}
 	l.mu.Lock()
 	l.calls = append(l.calls, r.Msg)
 	l.mu.Unlock()
@@ -172,6 +175,7 @@ type worker struct {
 	*Node
 	url    string
 	client loopv1connect.TurnServiceClient
+	kill   func()
 	done   chan struct{}
 }
 
@@ -181,7 +185,7 @@ func (l *lobehub) worker() *worker {
 	ok(l.t, err)
 	server := httptest.NewServer(n.Handler())
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &worker{Node: n, url: server.URL, done: make(chan struct{})}
+	w := &worker{Node: n, url: server.URL, kill: cancel, done: make(chan struct{})}
 	go func() { defer close(w.done); n.Run(ctx) }()
 	l.t.Cleanup(func() { cancel(); <-w.done; server.Close(); ok(l.t, n.Close()) })
 	w.client = loopv1connect.NewTurnServiceClient(server.Client(), server.URL, connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
@@ -405,6 +409,7 @@ func TestConfig(t *testing.T) {
 		"short token":    func(c *Config) { c.ServiceToken = "a" },
 		"one token":      func(c *Config) { c.GatewayToken = c.ServiceToken },
 		"shared metrics": func(c *Config) { c.MetricsToken = c.ServiceToken },
+		"device gateway": func(c *Config) { c.DeviceURL = "wss://gate" },
 		"no slots":       func(c *Config) { c.Slots = 0 },
 		"release":        func(c *Config) { c.Release = "a|b" },
 	} {
