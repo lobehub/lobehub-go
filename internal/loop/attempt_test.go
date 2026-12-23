@@ -70,6 +70,8 @@ func TestTransientFailuresBackOffLikeLegacy(t *testing.T) {
 		{name: "invalid", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"status":401}`},
 		{name: "rate limit", class: "provider_error", state: "rejected", evidence: "rate_limited", mapping: `{"status":429}`, want: five},
 		{name: "adapter lost", class: "transport", want: five},
+		// The relay retries its providers. It never sees a host that went away.
+		{name: "adapter lost on the official route", provider: "lobehub", class: "transport", want: five},
 		{name: "adapter refused", class: "adapter_refused"},
 		{name: "official", provider: "lobehub", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":503}`},
 		{name: "official limit", provider: "lobehub", class: "provider_error", state: "rejected", evidence: "rate_limited", mapping: `{"status":429}`},

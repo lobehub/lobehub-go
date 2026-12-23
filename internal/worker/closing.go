@@ -29,7 +29,15 @@ func ask(messages []*v1.ModelMessage) []*v1.ModelMessage {
 // still asks for are not run. Without any text the limit itself is the outcome.
 func (t *turn) conclude(run *v1.RunRecord, limit string) {
 	d := t.state
-	if d.NextIntent == "stopped" || run.ErrorClass != "" {
+	if d.NextIntent == "stopped" {
+		return
+	}
+	if refusedEmpty(run) {
+		// A host of an earlier release admits no request past the limits.
+		t.j.Closed, d.NextIntent = true, limit
+		return
+	}
+	if run.ErrorClass != "" {
 		return
 	}
 	t.j.Closed = true
@@ -45,4 +53,9 @@ func (t *turn) conclude(run *v1.RunRecord, limit string) {
 		// A tool approved meanwhile still runs, and its card shows the result.
 		d.NextIntent = "actions"
 	}
+}
+
+// refusedEmpty reports a request that the host did not admit.
+func refusedEmpty(run *v1.RunRecord) bool {
+	return run.ErrorClass == "adapter_refused" && run.Response.GetContent() == "" && run.Response.GetReasoning() == "" && len(run.Response.GetToolCalls()) == 0
 }

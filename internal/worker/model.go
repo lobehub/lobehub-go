@@ -178,6 +178,10 @@ func (t *turn) model(ctx context.Context) error {
 			disposition = "sent"
 		}
 		decision := policy.After(run, evidence)
+		if limit == "" && refusedEmpty(run) && t.overtime() {
+			// The time limit passed before the host admitted this request.
+			decision = loop.Decision{Retry: true}
+		}
 		if run.ErrorClass == "provider_error" && evidence.GetErrorClass() != "" {
 			run.ErrorClass = evidence.ErrorClass
 		}

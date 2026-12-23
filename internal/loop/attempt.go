@@ -19,7 +19,8 @@ type Decision struct {
 	Delay          time.Duration
 }
 
-// The official route is retried by its own relay.
+// The official route is retried by its own relay. That covers its providers, not
+// a host that disappears between this worker and the relay.
 const officialProvider = "lobehub"
 
 const (
@@ -37,11 +38,11 @@ func (p *Policy) delay() time.Duration {
 // the failed one stays recorded.
 func transient(run *v1.RunRecord, evidence *v1.RequestEvidence) uint32 {
 	limit := uint32(transientRetries)
-	if run.Provider == officialProvider {
-		limit = 0
-	}
 	if run.ErrorClass == "transport" {
 		return limit
+	}
+	if run.Provider == officialProvider {
+		limit = 0
 	}
 	if run.ErrorClass != "provider_error" || evidence == nil {
 		return 0
