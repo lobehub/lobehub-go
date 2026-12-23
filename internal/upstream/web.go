@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"golang.org/x/net/http/httpproxy"
@@ -156,7 +155,7 @@ func (w *web) do(ctx context.Context, client *http.Client, kind provider.Client,
 		cancel(nil)
 		return nil, plain(err)
 	}
-	answer.Body = &patientBody{ReadCloser: answer.Body, cancel: cancel, limit: idle}
+	answer.Body = &patientBody{ReadCloser: answer.Body, ctx: ctx, cancel: cancel, limit: idle}
 	return answer, nil
 }
 
@@ -173,28 +172,17 @@ func plain(err error) error {
 // patientBody fails when nothing arrives for a while.
 type patientBody struct {
 	io.ReadCloser
+	ctx    context.Context
 	cancel context.CancelCauseFunc
 	limit  time.Duration
-
-	mu   sync.Mutex
-	late bool
 }
 
 func (b *patientBody) Read(p []byte) (int, error) {
-	if b.limit == 0 {
-		return b.ReadCloser.Read(p)
+	if b.limit > 0 {
+		defer time.AfterFunc(b.limit, func() { b.cancel(errIdle) }).Stop()
 	}
-	timer := time.AfterFunc(b.limit, func() {
-		b.mu.Lock()
-		b.late = true
-		b.mu.Unlock()
-		b.cancel(errIdle)
-	})
 	n, err := b.ReadCloser.Read(p)
-	timer.Stop()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err != nil && b.late {
+	if err != nil && errors.Is(context.Cause(b.ctx), errIdle) {
 		err = errIdle
 	}
 	return n, err

@@ -27,6 +27,8 @@ type Config struct {
 	// Hosted marks a deployment for strangers. Their endpoints may never be in a
 	// private network, whatever the environment says.
 	Hosted bool
+	// Vaults may be nil where nobody connects ChatGPT or SuperGrok.
+	Vaults Vaults
 	Log    *slog.Logger
 	// Env looks up an environment variable, os.LookupEnv unless set.
 	Env func(name string) (string, bool)
@@ -39,10 +41,11 @@ type Upstream struct {
 	vault *vault
 	web   *web
 	// The rest is remembered for the life of the process: tokens by account, the
-	// place in a list of keys.
+	// place in a list of keys, who renews the tokens of a provider.
 	copilots *lru[*provider.CopilotTokens]
 	vertex   *lru[*vertexToken]
 	turns    *lru[*counter]
+	renewals *lru[*sync.Mutex]
 	plans    plans
 	sleep    func(context.Context, time.Duration) error
 	random   func() float64
@@ -75,6 +78,7 @@ func New(c Config) (*Upstream, error) {
 	u := &Upstream{
 		Config: c, vault: vault, web: newWeb(c.Env, c.Hosted), sleep: pause, random: rand.Float64,
 		copilots: newLRU[*provider.CopilotTokens](accounts), vertex: newLRU[*vertexToken](accounts), turns: newLRU[*counter](accounts),
+		renewals: newLRU[*sync.Mutex](accounts),
 	}
 	return u, nil
 }

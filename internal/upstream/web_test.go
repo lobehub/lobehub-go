@@ -96,13 +96,16 @@ func TestTypedEndpoint(t *testing.T) {
 func TestRedirectStaysGuarded(t *testing.T) {
 	secret := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the guarded server was asked") }))
 	defer secret.Close()
-	open := httptest.NewUnstartedServer(http.RedirectHandler("http://0.0.0.0:"+portOf(secret.URL), http.StatusTemporaryRedirect))
-	open.Start()
+	hits := 0
+	open := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Redirect(out, r, "http://0.0.0.0:"+portOf(secret.URL), http.StatusTemporaryRedirect)
+	}))
 	defer open.Close()
 	u := newUpstream(t, Config{}, map[string]string{"SSRF_ALLOW_PRIVATE_IP_ADDRESS": "0", "SSRF_ALLOW_IP_ADDRESS_LIST": "127.0.0.1"})
 	_, err := u.Call(t.Context(), ask(u.route("openai", "", js.Obj("apiKey", "k", "baseURL", open.URL))), none)
-	if failureOf(t, err).Type != "ProviderBaseURLBlocked" {
-		t.Error(err)
+	if failureOf(t, err).Type != "ProviderBaseURLBlocked" || hits != 1 {
+		t.Errorf("%v after %d requests", err, hits)
 	}
 }
 
@@ -160,7 +163,7 @@ func TestRedirects(t *testing.T) {
 	end := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { last = r.Header }))
 	defer end.Close()
 	start := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
-		http.Redirect(out, r, "http://localhost:"+portOf(end.URL), http.StatusTemporaryRedirect)
+		http.Redirect(out, r, end.URL, http.StatusTemporaryRedirect)
 	}))
 	defer start.Close()
 	w := newUpstream(t, Config{}, nil).web
@@ -199,6 +202,10 @@ func TestSilence(t *testing.T) {
 	_, err := w.do(t.Context(), w.client(provider.AnthropicClient, ""), provider.AnthropicClient, request)
 	if !errors.Is(err, errHeaders) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("headers: %v", err)
+	}
+	request, _ = http.NewRequest(http.MethodGet, "http://127.0.0.1:1/?key=sk-secret", nil)
+	if _, err = w.do(t.Context(), w.client(provider.OpenAIClient, ""), provider.OpenAIClient, request); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("refused: %v", err)
 	}
 	request, _ = http.NewRequest(http.MethodGet, server.URL+"/body", nil)
 	answer, err := w.do(t.Context(), w.client(provider.OpenAIClient, ""), provider.OpenAIClient, request)

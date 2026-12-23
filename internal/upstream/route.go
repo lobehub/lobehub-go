@@ -98,6 +98,17 @@ var vertexRegion = regexp.MustCompile(`^[a-z0-9-]+$`)
 // authorize adds the credential to a channel, the way initModelRuntimeFromDB does.
 func (u *Upstream) authorize(ctx context.Context, ch *channel, credential *loopv1.Credential) error {
 	call := &ch.call.Route
+	if row := credential.GetProviderRowId(); row != "" {
+		tokens, err := u.connected(ctx, ch, row)
+		if err != nil {
+			return err
+		}
+		call.APIKey = tokens.access
+		if tokens.account != "" {
+			call.Options = call.Options.With("chatgptAccountId", tokens.account)
+		}
+		return nil
+	}
 	fields := js.Obj()
 	if sealed := credential.GetSealed(); len(sealed) > 0 {
 		if opened, err := u.vault.open(string(sealed)); err == nil {
