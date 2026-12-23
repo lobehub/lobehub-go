@@ -47,6 +47,12 @@ FROM jsonb_to_recordset(@rows::jsonb) AS r(id text, tool_call_id text, type text
   intervention jsonb, api_name text, arguments text, identifier text, state jsonb, error jsonb)
 ON CONFLICT (id) DO NOTHING;
 
+-- name: LockMessage :exec
+SELECT id FROM messages WHERE id = @id FOR UPDATE;
+
+-- name: ToolIsAborted :one
+SELECT EXISTS (SELECT 1 FROM message_plugins WHERE id = @id AND intervention ->> 'status' = 'aborted')::bool AS aborted;
+
 -- name: SaveToolMessage :execrows
 UPDATE messages SET
   content = @content,

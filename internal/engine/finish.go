@@ -158,7 +158,7 @@ func (t *turn) closeRow(id string, call object) {
 	row := rules.AbortedRow(call)
 	t.settleRow(id, js.Obj("content", row.Get("content"), "pluginIntervention", row.Get("pluginIntervention"), "updatedAt", t.nowText()))
 	progress := t.Progress
-	t.write(write{Result: &store.ToolOutcome{ID: id, Content: str(row.Get("content")), Intervention: rawOf(row.Get("pluginIntervention"))}, Progress: &progress})
+	t.write(write{Result: &store.ToolOutcome{ID: id, Content: str(row.Get("content")), Intervention: rawOf(row.Get("pluginIntervention")), GivenUp: true}, Progress: &progress})
 }
 
 // finish commits the end. Once sealed the turn takes no more signals, and

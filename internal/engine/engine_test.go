@@ -956,6 +956,22 @@ func TestTheHostRefusesAnEvent(t *testing.T) {
 	w.finished("interrupted", "interrupted")
 }
 
+// The server closes the cards itself when a user stops on them or nobody
+// answered for a day. What it wrote says why.
+func TestAStopKeepsWhatTheServerWroteOnTheCards(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`)}
+	w.start(w.request())
+	w.engine()
+	w.until("a waiting turn", func() bool { return len(w.shown) > 0 && w.shown[len(w.shown)-1].Kind == "left" })
+	w.exec(`UPDATE messages SET content = 'expired' WHERE id = (SELECT id FROM message_plugins WHERE arguments::jsonb ->> 'path' = 'a')`)
+	w.exec(`UPDATE message_plugins SET intervention = intervention || '{"status":"aborted"}' WHERE arguments::jsonb ->> 'path' = 'a'`)
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
+	w.is(`["expired","Tool execution was aborted by user."]`, `SELECT jsonb_agg(m.content ORDER BY p.arguments) FROM messages m JOIN message_plugins p USING (id)`)
+	w.is(`["aborted","aborted"]`, `SELECT jsonb_agg(intervention -> 'status') FROM message_plugins`)
+}
+
 func TestATurnThatAnswersAnEarlierOne(t *testing.T) {
 	w := newWorld(t)
 	w.exec(`UPDATE messages SET created_at = now() - interval '1 hour', content = 'may I?', tools = '[{"id":"c1","identifier":"files","apiName":"remove","arguments":"{}","type":"builtin"}]' WHERE id = 'a1'`)

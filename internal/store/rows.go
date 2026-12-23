@@ -78,6 +78,9 @@ type ToolOutcome struct {
 	Error        json.RawMessage
 	Intervention json.RawMessage
 	Files        []string
+	// GivenUp closes a call without a result. A card that the server closed
+	// before keeps what it says.
+	GivenUp bool
 }
 
 // UserMessage is an instruction added while the turn runs.
@@ -292,6 +295,17 @@ func (s *Store) FinishTool(ctx context.Context, t Turn, r ToolOutcome, p Progres
 		return e.err
 	}
 	return s.write(ctx, t, rowsOnly, func(q *db.Queries) error {
+		if r.GivenUp {
+			// Whoever closes a card holds its message first.
+			if err := q.LockMessage(ctx, r.ID); err != nil {
+				return err
+			}
+			if aborted, err := q.ToolIsAborted(ctx, r.ID); err != nil {
+				return err
+			} else if aborted {
+				return saveProgress(ctx, q, t, p)
+			}
+		}
 		n, err := q.SaveToolMessage(ctx, message)
 		if err != nil {
 			return err
