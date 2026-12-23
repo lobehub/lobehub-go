@@ -24,7 +24,7 @@ if (score(expiry) or now + 1) <= now then
     redis.call("ZADD", expiry, lease(), id)
     redis.call("ZREM", due, id)
     set("purging", 1)
-    return {sweep and "sweep" or "delete", get("about"), get("indexed") or ""}
+    return {sweep and "sweep" or "delete", get("about")}
   end
   if number("expires") > now then redis.call("ZADD", expiry, get("expires"), id) else redis.call("ZREM", expiry, id) end
 end

@@ -315,9 +315,6 @@ func TestADeletedSource(t *testing.T) {
 		if got.Reason != "interrupted" || got.Loop["state"] != "incomplete" || len(got.Steps) != 1 || got.Cost != 0.5 {
 			t.Fatalf("%+v", got)
 		}
-		if len(f.s3.Keys("agent-traces/v1/index/")) != 0 {
-			t.Fatal("in the index")
-		}
 		f.ok(s.ship(f.ctx, p.id))
 		if keys := f.s3.Keys(""); len(keys) != 0 {
 			t.Fatalf("left: %q", keys)

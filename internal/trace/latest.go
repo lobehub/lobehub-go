@@ -36,19 +36,7 @@ type written struct {
 	WrittenAt string `json:"writtenAt,omitempty"`
 }
 
-// indexed names a finished snapshot in the index of the hour it was written.
-type indexed struct {
-	Operation   string `json:"operationId"`
-	CompletedAt string `json:"completedAt"`
-	SnapshotKey string `json:"snapshotKey"`
-	Revision    uint64 `json:"revision"`
-}
-
 func dateOf(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z") }
-
-func indexKey(hour, turn string) string {
-	return "agent-traces/v1/index/" + hour + "/" + turn + ".json"
-}
 
 func stageKey(root string, revision uint64) string {
 	return root + "snapshot-" + strconv.FormatUint(revision, 10) + ".json.zst"

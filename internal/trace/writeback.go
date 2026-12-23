@@ -35,8 +35,8 @@ func (s *Service) final(ctx context.Context, turn, token string, raw []string) e
 	}
 	src.received, _ = strconv.ParseUint(raw[4], 10, 64)
 	now, _ := strconv.ParseInt(raw[5], 10, 64)
-	again, retired := raw[6] != "", raw[7] != ""
-	for i := 8; i < len(raw); i += 2 {
+	again := raw[6] != ""
+	for i := 7; i < len(raw); i += 2 {
 		events, err := eventsOf([]byte(raw[i+1]))
 		if err != nil {
 			return err
@@ -55,7 +55,7 @@ func (s *Service) final(ctx context.Context, turn, token string, raw []string) e
 		if err != nil {
 			return err
 		}
-		if err = s.tell(ctx, turn, token, &src, now, retired); err != nil {
+		if err = s.tell(ctx, turn, token, &src, now); err != nil {
 			return err
 		}
 	}
@@ -116,27 +116,17 @@ func (s *Service) addResults(ctx context.Context, turn string, src *source) erro
 	return out.Commit()
 }
 
-// tell lets readers know that the snapshot is there.
-func (s *Service) tell(ctx context.Context, turn, token string, src *source, now int64, retired bool) error {
+// tell lets readers know that the snapshot is there, unless another writer took
+// over.
+func (s *Service) tell(ctx context.Context, turn, token string, src *source, now int64) error {
 	file := written{Key: src.about.Path, WrittenAt: dateOf(now)}
 	if src.newest != nil {
 		file.Revision = src.newest.Revision
 	}
-	if !retired {
-		hour := time.UnixMilli(now).UTC().Format("2006010215")
-		state, err := s.run(ctx, indexScript, turn, token, hour).Int()
-		if err != nil {
-			return err
-		}
-		if state < 0 {
-			return errLost
-		}
-		if state > 0 {
-			body := encode(indexed{Operation: turn, CompletedAt: dateOf(src.end.CompletedAt), SnapshotKey: file.Key, Revision: file.Revision})
-			if err = s.recordings.PutIndex(ctx, indexKey(hour, turn), body); err != nil {
-				return err
-			}
-		}
+	if held, err := s.run(ctx, renewScript, turn, token, s.writeLease.Milliseconds()).Int(); err != nil {
+		return err
+	} else if held != 1 {
+		return errLost
 	}
 	// When someone emptied the bucket, readers find the snapshot without it.
 	return updateLatest(ctx, s.recordings, src.about.Root, func(doc *latest) bool {
