@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lobehub/lobehub-go/internal/picture"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
@@ -136,7 +137,7 @@ func (m *media) fitted(ctx context.Context, source provider.Media) *provider.Med
 	case <-ctx.Done():
 		return &source
 	}
-	out, err := normalize(source, provider.MaxImageEdge, provider.MaxImageBase64)
+	out, _, err := picture.Fit(source, provider.MaxImageEdge, provider.MaxImageBase64)
 	if err != nil {
 		m.warn("a picture was not resized", "type", source.MIME, "bytes", len(source.Data), "error", err)
 	}

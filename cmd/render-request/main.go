@@ -33,6 +33,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	blobs := flags.String("blobs", "", "blob directory (default: blobs next to the input file)")
 	catalog := flags.String("catalog", "", "model catalog from scripts/export-model-catalog.mts (default: the open-source one)")
 	version := flags.String("lobehub-version", "", "LobeHub version for lines without a version field")
+	pictures := flags.String("pictures", "recorded", "images over the limits: recorded sends the bytes LobeHub sent, own encodes them here and compares")
 	concurrency := flags.Int("concurrency", 8, "calls in flight")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -44,7 +45,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "render-request:", err)
 		return 1
 	}
-	config := offline.Config{Blobs: *blobs, Version: *version, Concurrency: *concurrency}
+	if *pictures != "recorded" && *pictures != "own" {
+		return fail(errors.New("-pictures is recorded or own"))
+	}
+	config := offline.Config{Blobs: *blobs, Version: *version, Concurrency: *concurrency, OwnPictures: *pictures == "own"}
 	target, err := url.Parse(*capture)
 	if err != nil || target.Host == "" || target.Scheme != "https" && target.Scheme != "http" {
 		return fail(errors.New("-capture needs the http(s) address of the capture service"))

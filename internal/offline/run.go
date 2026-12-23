@@ -48,6 +48,8 @@ type Result struct {
 	Request *SentRequest    `json:"sent,omitempty"`
 	Missing []string        `json:"missing"`
 	Error   *Failure        `json:"error,omitempty"`
+	// Pictures compares the images this process encoded with LobeHub's.
+	Pictures *Pictures `json:"pictures,omitempty"`
 }
 
 // SentRequest identifies the request the capture service should hold.
@@ -76,6 +78,9 @@ type Config struct {
 	// Version is used for lines that do not name LobeHub's version.
 	Version     string
 	Concurrency int
+	// OwnPictures encodes images over the limits instead of taking the bytes
+	// LobeHub sent.
+	OwnPictures bool
 }
 
 // Run converts and sends every call in input order of the output. A failing
@@ -170,12 +175,12 @@ func (config Config) replay(ctx context.Context, client *http.Client, line strin
 		fail(Failed, "input", err.Error())
 		return result
 	}
-	call := &in.Request
-	call.Catalog = config.Catalog
-	if call.Version == "" {
-		call.Version = config.Version
+	id := in.ID()
+	request, err := config.convert(in)
+	if config.OwnPictures {
+		id = in.Op + ownSuffix + strings.TrimPrefix(id, in.Op)
+		request, result.Pictures, err = config.compare(line, request, err)
 	}
-	request, err := provider.Convert(call)
 	var (
 		missing     *provider.MissingError
 		refused     *provider.RefusedError
@@ -191,7 +196,7 @@ func (config Config) replay(ctx context.Context, client *http.Client, line strin
 	case err != nil:
 		fail(Failed, "convert", err.Error())
 	default:
-		if err := config.send(ctx, client, in.ID(), request); err != nil {
+		if err := config.send(ctx, client, id, request); err != nil {
 			fail(Failed, "capture", err.Error())
 			return result
 		}
@@ -200,6 +205,15 @@ func (config Config) replay(ctx context.Context, client *http.Client, line strin
 		result.Request = &SentRequest{URL: request.URL, Bytes: len(request.Body), SHA256: hex.EncodeToString(digest[:])}
 	}
 	return result
+}
+
+func (config Config) convert(in *Input) (*provider.Request, error) {
+	call := &in.Request
+	call.Catalog = config.Catalog
+	if call.Version == "" {
+		call.Version = config.Version
+	}
+	return provider.Convert(call)
 }
 
 // captureURL places the upstream address behind the capture service.

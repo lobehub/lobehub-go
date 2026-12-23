@@ -1,4 +1,6 @@
-package upstream
+// Package picture makes images fit the limits of a provider like the
+// TypeScript runtime does with sharp.
+package picture
 
 import (
 	"bytes"
@@ -33,45 +35,86 @@ var errPixels = errors.New("the image has too many pixels")
 
 // ladder are the WebP fallbacks for an image that is still too large, best
 // first. The steps are fixed, so that a source always gives the same bytes.
-var ladder = []struct{ scale, quality float64 }{{1, 85}, {1, 70}, {0.75, 70}, {0.5, 65}, {0.35, 60}}
+var ladder = []rung{{1, 85}, {1, 70}, {0.75, 70}, {0.5, 65}, {0.35, 60}}
 
-// normalize encodes an image so that it fits an edge and a size in base64.
-func normalize(source provider.Media, maxEdge, maxBase64 int) (out provider.Media, err error) {
+type rung struct{ scale, quality float64 }
+
+func (r rung) edge(fit int) int { return int(math.Floor(float64(fit)*r.scale + 0.5)) }
+
+// Untouched is the step of an image that is within the limits.
+const Untouched = -1
+
+// Fit encodes an image so that it fits an edge and a size in base64. The step
+// says how: 0 keeps the format, the others are those of the ladder. An image
+// that fails comes back as it was.
+func Fit(source provider.Media, maxEdge, maxBase64 int) (out provider.Media, step int, err error) {
 	// A decoder that gives up on a broken file must not take the worker along.
 	defer func() {
 		if broken := recover(); broken != nil {
-			err = fmt.Errorf("decoding failed: %v", broken)
+			out, step, err = source, Untouched, fmt.Errorf("decoding failed: %v", broken)
 		}
 	}()
-	decoded, err := decode(source.Data)
+	decoded, err := Decode(source.Data)
 	if err != nil {
-		return source, err
+		return source, Untouched, err
 	}
 	size := decoded.Bounds().Size()
 	long := max(size.X, size.Y)
 	if long <= maxEdge && base64.StdEncoding.EncodedLen(len(source.Data)) <= maxBase64 {
-		return source, nil
+		return source, Untouched, nil
 	}
 	turn, fit := orientation(source.Data), min(long, maxEdge)
-	format := "png"
-	switch source.MIME {
-	case "image/jpeg":
-		format = "jpeg"
-	case "image/webp":
-		format = "webp"
-	}
+	format := keptFormat(source.MIME)
 	data, err := encode(turned(shrunk(decoded, fit), turn), format, 80)
-	for _, step := range ladder {
+	for i, rung := range ladder {
 		if err != nil || base64.StdEncoding.EncodedLen(len(data)) <= maxBase64 {
 			break
 		}
-		format = "webp"
-		data, err = encode(turned(shrunk(decoded, int(math.Floor(float64(fit)*step.scale+0.5))), turn), format, int(step.quality))
+		format, step = "webp", i+1
+		data, err = encode(turned(shrunk(decoded, rung.edge(fit)), turn), format, int(rung.quality))
 	}
 	if err != nil {
-		return source, err
+		return source, Untouched, err
 	}
-	return provider.Media{MIME: "image/" + format, Data: data}, nil
+	return provider.Media{MIME: "image/" + format, Data: data}, step, nil
+}
+
+func keptFormat(mime string) string {
+	switch mime {
+	case "image/jpeg":
+		return "jpeg"
+	case "image/webp":
+		return "webp"
+	}
+	return "png"
+}
+
+// Steps lists the steps that give an image of this type and size. Steps with
+// the same scale cannot be told apart.
+func Steps(source provider.Media, maxEdge int, mime string, size image.Point) []int {
+	config, _, err := image.DecodeConfig(bytes.NewReader(source.Data))
+	if err != nil {
+		return nil
+	}
+	whole, turn := image.Pt(config.Width, config.Height), orientation(source.Data)
+	fit := min(max(whole.X, whole.Y), maxEdge)
+	matches := func(format string, edge int) bool {
+		out := scaled(whole, edge)
+		if turn >= 5 && turn <= 8 {
+			out.X, out.Y = out.Y, out.X
+		}
+		return mime == "image/"+format && size == out
+	}
+	var steps []int
+	if matches(keptFormat(source.MIME), fit) {
+		steps = append(steps, 0)
+	}
+	for i, rung := range ladder {
+		if matches("webp", rung.edge(fit)) {
+			steps = append(steps, i+1)
+		}
+	}
+	return steps
 }
 
 func encode(m *image.RGBA, format string, quality int) ([]byte, error) {
@@ -100,14 +143,19 @@ var lanczos = &resize.Kernel{Support: 3, At: func(t float64) float64 {
 	return 3 * math.Sin(x) * math.Sin(x/3) / (x * x)
 }}
 
+func scaled(size image.Point, edge int) image.Point {
+	long := max(size.X, size.Y)
+	if long <= edge {
+		return size
+	}
+	factor := float64(long) / float64(edge)
+	scale := func(n int) int { return max(1, int(math.Round(float64(n)/factor))) }
+	return image.Pt(scale(size.X), scale(size.Y))
+}
+
 // shrunk scales an image so that its long edge is at most edge.
 func shrunk(m image.Image, edge int) *image.RGBA {
-	size := m.Bounds().Size()
-	if long := max(size.X, size.Y); long > edge {
-		factor := float64(long) / float64(edge)
-		scale := func(n int) int { return max(1, int(math.Round(float64(n)/factor))) }
-		size = image.Pt(scale(size.X), scale(size.Y))
-	}
+	size := scaled(m.Bounds().Size(), edge)
 	out := image.NewRGBA(image.Rectangle{Max: size})
 	if size == m.Bounds().Size() {
 		draw.Draw(out, out.Rect, m, m.Bounds().Min, draw.Src)
@@ -153,9 +201,9 @@ func turned(m *image.RGBA, how int) *image.RGBA {
 	return out
 }
 
-// decode reads the formats Go and sharp have in common. An animation gives
+// Decode reads the formats Go and sharp have in common. An animation gives
 // its first picture.
-func decode(data []byte) (image.Image, error) {
+func Decode(data []byte) (image.Image, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, err

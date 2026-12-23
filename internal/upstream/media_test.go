@@ -14,10 +14,11 @@ import (
 
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/picture"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
-func picture(t *testing.T, width, height int) []byte {
+func drawn(t *testing.T, width, height int) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	if err := png.Encode(&out, image.NewGray(image.Rect(0, 0, width, height))); err != nil {
@@ -48,7 +49,7 @@ func library(t *testing.T, files http.HandlerFunc) (*Upstream, *world, *world) {
 }
 
 func TestPicturesAreLoadedOnce(t *testing.T) {
-	small, large := picture(t, 30, 20), picture(t, 2400, 1200)
+	small, large := drawn(t, 30, 20), drawn(t, 2400, 1200)
 	u, w, shelf := library(t, func(out http.ResponseWriter, r *http.Request) {
 		out.Header().Set("Content-Type", "image/png")
 		if r.URL.Path == "/large" {
@@ -57,7 +58,7 @@ func TestPicturesAreLoadedOnce(t *testing.T) {
 			_, _ = out.Write(small)
 		}
 	})
-	inline := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture(t, 2100, 700))
+	inline := "data:image/png;base64," + base64.StdEncoding.EncodeToString(drawn(t, 2100, 700))
 	request := u.shown("anthropic", "claude-sonnet-4-5", "image_url", "https://files/small", "https://files/large", inline)
 	for range 2 {
 		_, err := u.Call(t.Context(), request, none)
@@ -72,7 +73,7 @@ func TestPicturesAreLoadedOnce(t *testing.T) {
 	var sizes []image.Point
 	for _, part := range parts[1:] {
 		data, _ := base64.StdEncoding.DecodeString(js.AsString(js.AsObject(js.AsObject(part).Get("source")).Get("data")))
-		m, err := decode(data)
+		m, err := picture.Decode(data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +85,7 @@ func TestPicturesAreLoadedOnce(t *testing.T) {
 }
 
 func TestLinksForGemini(t *testing.T) {
-	small := picture(t, 30, 20)
+	small := drawn(t, 30, 20)
 	u, w, shelf := library(t, func(out http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gone" && r.Method == http.MethodHead {
 			out.WriteHeader(403)

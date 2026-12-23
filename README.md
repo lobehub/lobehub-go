@@ -233,7 +233,7 @@ recorded calls and sends the requests to a capture service, which records them
 and answers 400. It connects to no other host and uses a fake credential.
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o render-request ./cmd/render-request
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nodynamic -trimpath -o render-request ./cmd/render-request
 ./render-request -capture https://127.0.0.1:8443 -ca capture-ca.pem -in calls.jsonl -out results.jsonl
 ```
 
@@ -249,6 +249,7 @@ that depend on the vendor's own address still use the original one.
 | `-blobs` | Directory with `<sha256>` files for `assets`, by default `blobs` next to the input |
 | `-catalog` | Output of `scripts/export-model-catalog.mts`, for deployments with their own models |
 | `-lobehub-version` | Version for lines without a `version` field |
+| `-pictures` | `recorded` (default) or `own`, see below |
 | `-concurrency` | Calls in flight, 8 by default |
 
 Each output line has a `status`: `sent`, `refused` (LobeHub refuses the call
@@ -256,8 +257,22 @@ too), `missing` (lists the absent inputs), `unsupported` or `failed`. One call
 never stops the others. The exit code is 1 when a call failed or is
 unsupported, otherwise 2 when inputs are missing, otherwise 0.
 
-Images over the size limits are not encoded again here. The input has to name
-the bytes LobeHub sent as `sent`. `apiType` is one of LobeHub's channel types or,
+Images over the size limits are encoded again, and two image libraries do not
+write the same bytes. So such calls are compared in two runs:
+
+- `-pictures recorded` sends the bytes LobeHub sent, which the input has to name
+  as `sent`. The whole request has to be the same.
+- `-pictures own` ignores `sent` and encodes the images like the worker does. The
+  op gets the suffix `-own` in the capture address. The result has `pictures`: `onlyDifference` says that the request differs from the one of
+  the first run in nothing but the data and type of these images, otherwise
+  `difference` is the first other place. For each image it lists type, size,
+  bytes and `steps` of both versions. Step 0 keeps the format, 1 to 5 are the
+  smaller WebP versions for an image that is still too large. When both stop at
+  step 0, `sameShape` has to be true. Without `sent` the request is still sent,
+  and `onlyDifference` is absent. `error` names an image that this process
+  cannot read (AVIF, HEIC, SVG) and sends as it is.
+
+`apiType` is one of LobeHub's channel types or,
 for a user's own key, the id of the provider's runtime. Providers without a chat
 runtime are `refused`.
 
