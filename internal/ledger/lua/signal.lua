@@ -83,7 +83,7 @@ if kind == "decision" then
   end
 end
 set("accepted", seq)
-if kind == "stop" or kind == "decision" or kind == "result" or kind == "input" or kind == "external" then
+if kind == "stop" or kind == "decision" or kind == "result" or kind == "input" then
   set("wake", seq)
   if phase == "parked" then wake(now) end
 end

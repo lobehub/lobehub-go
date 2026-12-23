@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -43,6 +44,8 @@ type turn struct {
 	told []Update
 	// trial is set when the request is only measured.
 	trial *trial
+	// alarm wakes the turn when its parent does not wait any longer.
+	alarm *time.Timer
 	// signaled receives when a signal arrived.
 	signaled chan struct{}
 	log      *slog.Logger
@@ -83,6 +86,9 @@ func (t *turn) load(ctx context.Context) error {
 		return unreadable(err)
 	}
 	t.plan.route = start.GetRoute()
+	if last := start.GetLimits().GetStopMs(); last > 0 {
+		t.alarm = time.AfterFunc(time.Until(time.UnixMilli(last)), func() { nudge(t.signaled) })
+	}
 	if saved := t.claim.Parts[planPart]; saved != nil {
 		if err := unmarshal(saved, &t.amend); err != nil {
 			return unreadable(err)
@@ -211,6 +217,11 @@ func (t *turn) resume(ctx context.Context) error {
 		return err
 	}
 	if t.claim.Crashes >= ledger.MaxCrashes && t.Next != ending {
+		if t.claim.Parts[ledger.LostPart] != nil {
+			if err := t.salvage(ctx); err != nil {
+				return err
+			}
+		}
 		t.abandon()
 		return nil
 	}
@@ -290,8 +301,15 @@ func (t *turn) hear(ctx context.Context) error {
 			return err
 		}
 	}
+	if last := t.plan.start.GetLimits().GetStopMs(); last > 0 && t.millis() >= last && t.Stop == nil && t.End == nil {
+		t.Stop = &stopped{Reason: outOfTime, At: last}
+	}
 	return nil
 }
+
+// outOfTime is the reason of a turn that was stopped because its parent does
+// not wait any longer.
+const outOfTime = "timeout"
 
 func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from ledger.Received) error {
 	body := from.Body
@@ -408,6 +426,7 @@ func (t *turn) count() bool {
 	t.Begun = true
 	t.Step++
 	t.Steps++
+	t.StepAt = t.millis()
 	limits := t.plan.start.GetLimits()
 	switch most := int(limits.GetMaxSteps()); {
 	case t.Forced != "":

@@ -30,6 +30,8 @@ type end struct {
 	Commit       string `json:"commit"`
 	// Steers are the messages the turn did not take in.
 	Steers [][]byte `json:"steers,omitempty"`
+	// Reported is set once the hooks of the run heard of the last step.
+	Reported bool `json:"reported,omitempty"`
 }
 
 func (t *turn) end(e end) {
@@ -173,6 +175,10 @@ func (t *turn) finish(ctx context.Context) error {
 				return t.save(ctx, false)
 			}
 		}
+		if !t.End.Reported && t.End.Status != "abandoned" && t.End.Interruption.Get("reason") != "human_rejected" {
+			t.End.Reported = true
+			t.reportEnd(t.End.Status)
+		}
 		if err := t.save(ctx, false); err != nil {
 			return err
 		}
@@ -224,6 +230,9 @@ func (t *turn) commitEnd(ctx context.Context) error {
 	case errors.Is(err, store.ErrGone):
 	default:
 		return err
+	}
+	if status == "interrupted" && t.Stop != nil && t.Stop.Reason == outOfTime {
+		reason = outOfTime
 	}
 	event, err := t.finished(status, reason)
 	if err != nil {

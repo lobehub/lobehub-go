@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/engine"
@@ -88,4 +89,17 @@ func (s *Service) view(ctx context.Context, m *loopv1.GetViewRequest) (*loopv1.G
 		view.Dispatches = open
 	}
 	return view, nil
+}
+
+func steers(view *ledger.View) (out []*loopv1.Steer, err error) {
+	for _, one := range view.Steers {
+		m := &loopv1.SignalRequest{}
+		if err = proto.Unmarshal(one.Body, m); err != nil {
+			return nil, err
+		}
+		if steer := m.GetSteer(); steer != nil {
+			out = append(out, steer)
+		}
+	}
+	return out, nil
 }

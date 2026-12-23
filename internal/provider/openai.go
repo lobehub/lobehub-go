@@ -319,7 +319,7 @@ func (c *conversion) openAIRequest(runtime openAIRuntime, base, path, accept str
 		return nil, badInput("Invalid URL")
 	}
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
+		Client: OpenAIClient, Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }
 
@@ -479,7 +479,11 @@ func (c *conversion) completionPart(runtime openAIRuntime, part *js.Object) (*js
 				return part, nil
 			}
 		}
-		source, err := c.download(uri)
+		use := Content
+		if kind == "video_url" {
+			use = Video
+		}
+		source, err := c.download(uri, use, DownloadLimit)
 		if source == nil {
 			if kind == "video_url" {
 				err = nil // logged by the TypeScript runtime, which then sends the URL
@@ -488,8 +492,8 @@ func (c *conversion) completionPart(runtime openAIRuntime, part *js.Object) (*js
 		}
 		mime := source.MIME
 		if kind == "image_url" {
-			mime = resolveBytesType(mime, source.Data)
-		} else if !strings.HasPrefix(mime, "video/") || len(source.Data) > 100*megabyte {
+			mime = FileType(mime, source.Data)
+		} else if !strings.HasPrefix(mime, "video/") {
 			return part, nil
 		}
 		return part.With(kind, record.With("url", dataURI(mime, source.Data))), nil
@@ -502,12 +506,18 @@ func dataURI(mime string, data []byte) string {
 }
 
 // download returns nil without an error after noting the file as a missing input.
-func (c *conversion) download(uri string) (*Media, error) {
+func (c *conversion) download(uri string, use Use, limit int) (*Media, error) {
 	if !isRemoteURL(uri) {
 		return nil, badInput("cannot download " + uri)
 	}
 	if c.Assets != nil {
-		if asset, ok := c.Assets.Asset(uri); ok && asset.Source != nil {
+		asset, ok := c.Assets.Asset(uri, use)
+		switch {
+		case asset.Err != nil:
+			return nil, undownloaded(asset.Err, limit, "AgentRuntimeError")
+		case ok && asset.Source != nil && len(asset.Source.Data) > limit:
+			return nil, tooLarge(limit)
+		case ok && asset.Source != nil:
 			return asset.Source, nil
 		}
 	}
@@ -527,12 +537,9 @@ func (c *conversion) inputAudio(runtime openAIRuntime, part *js.Object) (*js.Obj
 		if !isURL(uri) {
 			return nil, badInput("Invalid audio URL: " + uri)
 		}
-		source, err := c.download(uri)
+		source, err := c.download(uri, Content, audioLimit)
 		if source == nil {
 			return part, err
-		}
-		if len(source.Data) > audioLimit {
-			return nil, badInput("the audio file is too large")
 		}
 		data = base64.StdEncoding.EncodeToString(source.Data)
 	}

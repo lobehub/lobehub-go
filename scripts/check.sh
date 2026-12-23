@@ -8,7 +8,7 @@ if [ -n "$unformatted" ]; then
   echo "$unformatted" >&2
   exit 1
 fi
-go vet ./...
+go vet -tags nodynamic ./...
 # Exercise the real Redis and PostgreSQL even on machines that run neither.
 # An explicit endpoint must point to an isolated loopback test database.
 containers=
@@ -52,7 +52,7 @@ if [ -z "${LOOP_TEST_DATABASE_URL:-}" ]; then
   LOOP_TEST_DATABASE_URL=postgres://postgres:test@$(docker port "$postgres" 5432/tcp)/postgres
   export LOOP_TEST_DATABASE_URL
 fi
-go test -race -count=1 ./...
+go test -race -count=1 -tags nodynamic ./...
 if [ "${1:-}" = "--images" ]; then
   docker build --target worker .
   docker build --target gateway .

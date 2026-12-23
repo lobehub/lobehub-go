@@ -154,12 +154,3 @@ func (t *turn) readsRevoked(ctx context.Context, rows []any) (bool, error) {
 	revoked, err := t.revoked(ctx, sources)
 	return len(revoked) > 0, err
 }
-
-// revoked returns the sources that the turn may no longer read.
-func (t *turn) revoked(ctx context.Context, sources []string) (out []string, err error) {
-	err = t.insist(ctx, func(ctx context.Context) error {
-		out, err = t.Access.Revoked(ctx, t.plan.start, sources)
-		return err
-	})
-	return out, err
-}

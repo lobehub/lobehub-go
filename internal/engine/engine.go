@@ -35,6 +35,7 @@ type Store interface {
 	DropGroup(ctx context.Context, t store.Turn, id string) error
 	Park(ctx context.Context, t store.Turn, status string, at time.Time, totals store.Totals) error
 	Finish(ctx context.Context, t store.Turn, end store.End) error
+	Remains(ctx context.Context, id string) (*store.Remains, error)
 }
 
 // Host is LobeHub Server: it runs tools and is told what became of a turn.
@@ -46,9 +47,11 @@ type Host interface {
 // Request is one attempt to call a model.
 type Request struct {
 	Turn, LLMCall string
-	Start         *loopv1.StartRequest
-	Route         *loopv1.ModelRoute
-	Payload       *js.Object
+	// Step of the turn, from 1.
+	Step    int
+	Start   *loopv1.StartRequest
+	Route   *loopv1.ModelRoute
+	Payload *js.Object
 	// Activations places tools that joined during the run, or is nil.
 	Activations *js.Object
 	// Attempt counts from 1.
@@ -74,8 +77,6 @@ type Tools interface {
 type Access interface {
 	// Allowed reports why the turn may not go on, or is empty.
 	Allowed(ctx context.Context, start *loopv1.StartRequest) (string, error)
-	// Revoked returns the sources of a context the turn may no longer read.
-	Revoked(ctx context.Context, start *loopv1.StartRequest, ids []string) ([]string, error)
 }
 
 // Snapshots keeps what context each request added, by user and answer.

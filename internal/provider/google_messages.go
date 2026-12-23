@@ -171,15 +171,15 @@ func (c *conversion) googlePart(sent googleModel, part *js.Object) (*js.Object, 
 		return nil, badInput("currently we don't support the media url: " + uri)
 	}
 	if sent.geminiAtLeast(3, 0) && isRemoteURL(uri) {
-		if external, err := c.externalFile(uri); external != nil || err != nil {
+		if external, inline, err := c.externalFile(uri); !inline {
 			return external, err
 		}
 	}
-	source, err := c.download(uri)
+	source, err := c.download(uri, Content, DownloadLimit)
 	if source == nil {
 		return nil, err
 	}
-	mime := resolveBytesType(source.MIME, source.Data)
+	mime := FileType(source.MIME, source.Data)
 	switch kind {
 	case "image_url":
 		if !supportedGoogleImage(mime) {
@@ -198,18 +198,18 @@ func (c *conversion) googlePart(sent googleModel, part *js.Object) (*js.Object, 
 	return inlineData(base64.StdEncoding.EncodeToString(source.Data), mime), nil
 }
 
-// externalFile passes a link on when the upstream can fetch it. nil means the
-// file has to be inlined.
-func (c *conversion) externalFile(uri string) (*js.Object, error) {
+// externalFile passes a link on when the upstream can fetch it. inline means
+// the file has to be downloaded.
+func (c *conversion) externalFile(uri string) (external *js.Object, inline bool, err error) {
 	var head *Head
 	if c.Assets != nil {
-		if asset, ok := c.Assets.Asset(uri); ok {
+		if asset, ok := c.Assets.Asset(uri, Headers); ok {
 			head = asset.Head
 		}
 	}
 	if head == nil {
 		c.lack("assets[%s].head", uri)
-		return nil, nil
+		return nil, false, nil
 	}
 	mime := normalizeType(head.MIME)
 	switch mime {
@@ -219,12 +219,12 @@ func (c *conversion) externalFile(uri string) (*js.Object, error) {
 		mime = "audio/mp3"
 	}
 	if !head.OK || head.Length < 0 || !slices.Contains(externalFileTypes, mime) {
-		return nil, nil
+		return nil, true, nil
 	}
 	if head.Length > externalFileLimit {
-		return nil, badInput("File too large")
+		return nil, false, badInput("File too large")
 	}
-	return signed("fileData", js.Obj("fileUri", uri, "mimeType", mime)), nil
+	return signed("fileData", js.Obj("fileUri", uri, "mimeType", mime)), false, nil
 }
 
 func googleTools(model googleModel, payload *js.Object) []any {

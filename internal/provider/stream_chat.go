@@ -404,7 +404,7 @@ func (s *modelStream) toolDeltas(calls []any, qwen bool) []any {
 }
 
 func (s *modelStream) chatFinish(chunk, item, delta, finish, usage any, event func(string, any) Event) []Event {
-	if blockedByFilter(item) {
+	if BlockedByFilter(item) {
 		return []Event{event("error", js.Obj(
 			"body", js.Obj("chunk", chunk, "finishReason", finish, "model", s.named(s.model), "provider", s.named(s.provider)),
 			"message", "Provider blocked the response due to content policy.",

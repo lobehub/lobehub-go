@@ -69,31 +69,6 @@ func (s *Service) send(ctx context.Context, m *loopv1.SignalRequest) (*loopv1.Si
 	if signal.Kind == ledger.Claiming && receipt.Status != ledger.Conflict {
 		out.Grant = receipt.Detail
 	}
-	if signal.Kind == ledger.External && (receipt.Status == ledger.Accepted || receipt.Status == ledger.Duplicate) {
-		view, err := s.Ledger.Inspect(ctx, signal.Turn)
-		if err != nil {
-			return nil, s.failed(ctx, "the turn could not be read", err)
-		}
-		if view != nil {
-			out.Steers, err = steers(view)
-			if err != nil {
-				return nil, s.failed(ctx, "a steer could not be read", err)
-			}
-		}
-	}
-	return out, nil
-}
-
-func steers(view *ledger.View) (out []*loopv1.Steer, err error) {
-	for _, one := range view.Steers {
-		m := &loopv1.SignalRequest{}
-		if err = proto.Unmarshal(one.Body, m); err != nil {
-			return nil, err
-		}
-		if steer := m.GetSteer(); steer != nil {
-			out = append(out, steer)
-		}
-	}
 	return out, nil
 }
 
@@ -174,9 +149,6 @@ func read(m *loopv1.SignalRequest) (out ledger.Signal, err error) {
 			}
 			objects = append(objects, tool.GetManifestJson())
 		}
-	case *loopv1.SignalRequest_ExternalEvents:
-		out.Kind, about = ledger.External, false
-		objects = append(objects, kind.ExternalEvents.GetEventsJson()...)
 	default:
 		return out, errorf("unknown kind of signal")
 	}

@@ -20,9 +20,10 @@ type Call struct {
 	Payload *js.Object
 	Options Options
 	Route   Route
-	// Env holds the environment variables that change a request. A variable the
-	// conversion reads must be present, with a nil value when it is unset.
-	Env     map[string]*string
+	// Env looks up an environment variable that changes a request: nil when it is
+	// unset. known is false when a recorded input does not say, which makes the
+	// variable a missing input.
+	Env     func(name string) (value *string, known bool)
 	Assets  Assets
 	Catalog *Catalog
 	// ModelsDev is models.dev's list of the OpenCode Go plan by model id. Without
@@ -71,9 +72,26 @@ type Request struct {
 	URL     string
 	Headers []Header
 	Body    []byte
+	// Client is the library the TypeScript runtime sends this request with. It
+	// decides about retries and time limits.
+	Client Client
 
 	reading *reading
 }
+
+// Client is a vendor's own HTTP client library.
+type Client int
+
+// PlainClient is fetch, or a library that adds nothing to it.
+const (
+	PlainClient Client = iota
+	OpenAIClient
+	AnthropicClient
+	GoogleClient
+	AWSClient
+	AzureClient
+	HuggingFaceClient
+)
 
 // Header returns the value of a header, matched without letter case.
 func (r *Request) Header(name string) string {
@@ -127,10 +145,13 @@ func (c *conversion) lack(format string, args ...any) {
 }
 
 func (c *conversion) env(name string) (string, bool) {
-	value, ok := c.Env[name]
-	if !ok {
+	var value *string
+	known := false
+	if c.Env != nil {
+		value, known = c.Env(name)
+	}
+	if !known {
 		c.lack("env.%s", name)
-		return "", false
 	}
 	if value == nil {
 		return "", false

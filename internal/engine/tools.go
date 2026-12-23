@@ -139,6 +139,10 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 			if err = t.took(ctx, s, o, &seen); err != nil {
 				return false, err
 			}
+			// A child can end before the call says that it waits for one.
+			if err = t.useResults(s); err != nil {
+				return false, err
+			}
 			// The last result is saved together with what follows from it.
 			if t.settledAll(s) {
 				break
@@ -525,8 +529,11 @@ func (t *turn) settle(ctx context.Context, s *step, at int, from *loopv1.ToolRes
 		}
 	}
 	row := rules.ToolRow(call, result, blocked)
-	metadata := t.toolMetadata(r.place).Assign(obj(more.Get("metadata"))).Assign(obj(row.Get("metadata")))
-	t.finishRow(r.Row, row.Set("metadata", metadata))
+	metadata := t.toolMetadata(r.place)
+	if waited(more) {
+		metadata = obj(t.rowOf(r.Row).Get("metadata")).Clone()
+	}
+	t.finishRow(r.Row, row.Set("metadata", metadata.Assign(obj(more.Get("metadata"))).Assign(obj(row.Get("metadata")))), waited(more))
 	for _, anchor := range list(more.Get("anchors")) {
 		t.anchor(r, obj(anchor))
 	}
@@ -550,15 +557,24 @@ func isAgentCall(result object) bool {
 	return kind == "execSubAgent" || kind == "execSubAgents"
 }
 
+// waited marks the result of a call that waited for a child. The state of its
+// row says what it waited for, and the result adds to that.
+func waited(more object) bool { return more.Get("mergeState") == true }
+
 // finishRow changes the row of a call in the conversation and the database.
-func (t *turn) finishRow(id string, row object) {
+// With merge set its state adds to the one the row has.
+func (t *turn) finishRow(id string, row object, merge bool) {
+	state, shown := row.Get("pluginState"), row.Get("pluginState")
+	if merge {
+		shown = objectOrNil(obj(t.rowOf(id).Get("pluginState")).Clone().Assign(obj(state)))
+	}
 	t.settleRow(id, js.Obj(
 		"content", js.Coalesce(row.Get("content"), ""), "metadata", row.Get("metadata"), "pluginError", row.Get("pluginError"),
-		"pluginState", row.Get("pluginState"), "updatedAt", t.nowText(),
+		"pluginState", shown, "updatedAt", t.nowText(),
 	).Assign(ifSet("pluginIntervention", row.Get("pluginIntervention"))))
 	progress := t.Progress
 	t.write(write{Result: &store.ToolOutcome{
-		ID: id, Content: js.AsString(row.Get("content")), Metadata: rawOf(row.Get("metadata")), State: rawOf(row.Get("pluginState")), ReplaceState: true,
+		ID: id, Content: js.AsString(row.Get("content")), Metadata: rawOf(row.Get("metadata")), State: rawOf(state), ReplaceState: !merge,
 		Error: rawOf(row.Get("pluginError")), Intervention: rawOf(row.Get("pluginIntervention")),
 	}, Progress: &progress})
 }
@@ -663,7 +679,7 @@ func (t *turn) anchor(r *run, a object) {
 			r.Anchors = map[string]bool{}
 		}
 	} else {
-		t.finishRow(id, change)
+		t.finishRow(id, change, false)
 	}
 	r.Anchors[id] = a.Get("settled") == true
 }
@@ -685,7 +701,7 @@ func (t *turn) useResults(s *step) error {
 				return err
 			}
 			row := rules.ToolRow(obj(t.rowOf(id).Get("plugin")), result, false)
-			t.finishRow(id, row.Set("metadata", obj(t.rowOf(id).Get("metadata")).Clone().Assign(obj(more.Get("metadata"))).Assign(obj(row.Get("metadata")))))
+			t.finishRow(id, row.Set("metadata", obj(t.rowOf(id).Get("metadata")).Clone().Assign(obj(more.Get("metadata"))).Assign(obj(row.Get("metadata")))), waited(more))
 			r.Anchors[id] = true
 			delete(t.Results, id)
 		}
@@ -693,11 +709,16 @@ func (t *turn) useResults(s *step) error {
 		if body == nil || r.Status == settled {
 			continue
 		}
-		delete(t.Results, r.Action)
 		signal, err := readSignal(body)
 		if err != nil {
 			return err
 		}
+		if _, more, err := resultOf(signal.GetToolResult()); err != nil {
+			return err
+		} else if waited(more) && r.Status != waits {
+			continue // What the call waits for belongs to the row first.
+		}
+		delete(t.Results, r.Action)
 		if input := signal.GetToolInput(); input != nil {
 			if r.Status == waits {
 				r.Answer = input.GetAnswerJson()
@@ -809,6 +830,12 @@ func (t *turn) finishCalls(s *step) {
 		if t.writes[i].Progress != nil {
 			progress := t.Progress
 			t.writes[i].Progress = &progress
+		}
+	}
+	for _, r := range s.Runs {
+		if r.Reason == "child" && obj(t.rowOf(r.Row).Get("pluginState")).Get("onComplete") == "finish" {
+			// The members have said it all, their supervisor adds nothing.
+			t.Round.Halt = true
 		}
 	}
 	t.Round.Next = t.Round.Answer

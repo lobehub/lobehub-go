@@ -310,9 +310,12 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 		}
 		t.show("stream_start", js.Obj("assistantMessage", t.seed(), "model", t.model().ID, "provider", t.model().Provider))
 		completion, err := t.call(ctx, p, &Request{
-			Turn: t.id, LLMCall: t.Call.ID, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
+			Turn: t.id, LLMCall: t.Call.ID, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
 		})
+		if err == nil || errors.Is(err, ErrStopped) {
+			t.keepImages(ctx, completion)
+		}
 		if err == nil {
 			t.Failed++
 			return completion, nil
@@ -344,9 +347,6 @@ func (t *turn) seed() object {
 
 // stillReadable fails when the turn lost access to something in its request.
 func (t *turn) stillReadable(ctx context.Context, sources []string) error {
-	if len(sources) == 0 {
-		return nil
-	}
 	revoked, err := t.revoked(ctx, sources)
 	if err == nil && len(revoked) > 0 {
 		err = &failure{thrown("Error", "Context source access revoked before dispatch")}
@@ -579,6 +579,7 @@ func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Com
 	t.countCall(out.Usage, t.Failed)
 	t.keepAnswer(message, nil)
 	t.stepped()
+	t.reportReply(out)
 	refused := []refusal{}
 	for _, call := range limits.Refused {
 		refused = append(refused, refusal{ID: call.ID, Stale: call.Stale, Limit: call.Limit})

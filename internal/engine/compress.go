@@ -169,7 +169,7 @@ func (t *turn) summarize(ctx context.Context, plan *rules.SummaryPlan, way rules
 	if t.leaving() {
 		return nil, t.handOver(ctx)
 	}
-	request := &Request{Turn: t.id, Start: t.plan.start, Route: t.plan.route, Attempt: 1, MaxAttempts: 1, Summary: true}
+	request := &Request{Turn: t.id, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Attempt: 1, MaxAttempts: 1, Summary: true}
 	var sources []string
 	if way.Strategy == "warm_prefix" {
 		p, _, err := t.build(ctx, messages, true)
@@ -237,6 +237,7 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 
 // compressed goes on with the request.
 func (t *turn) compressed(ctx context.Context, parent string) error {
+	t.reportStep(modelStep, "running", true, t.Step-1, js.Obj())
 	t.Next, t.Compress, t.Summary, t.Summarized, t.Begun, t.Parent = asking, nil, nil, true, false, parent
 	return t.save(ctx, false)
 }

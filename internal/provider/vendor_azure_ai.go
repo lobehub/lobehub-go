@@ -63,7 +63,7 @@ func (c *conversion) azureAI(payload *js.Object) (*Request, error) {
 	}
 	r.refuse = r.azureAIFailure
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, reading: r,
+		Client: AzureClient, Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }

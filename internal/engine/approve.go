@@ -124,7 +124,6 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		t.end(end{Status: "interrupted", Reason: "interrupted", Interruption: js.Obj("canResume", false, "interruptedAt", t.nowText(), "reason", "human_rejected")})
 		return true, nil
 	}
-	t.begin()
 	var more []step
 	if len(run.Calls) > 0 {
 		run.Usage, run.Cost = t.Usage, t.Cost
@@ -132,6 +131,10 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	}
 	if len(ask.Calls) > 0 {
 		more = append(more, ask)
+	}
+	if len(more) > 0 {
+		// Otherwise the model goes on, and that is the first step.
+		t.begin()
 	}
 	t.Round.Steps = slices.Insert(t.Round.Steps, at+1, more...)
 	return true, nil
@@ -152,6 +155,7 @@ func newRunOf(p place) *run { return &run{place: p, Attempt: 1} }
 // started an operation of its own.
 func (t *turn) newRun() {
 	t.Step, t.Begun, t.Guard, t.Forced, t.Unresolved, t.Summarized, t.Before = 0, false, nil, "", 0, false, t.Progress.Cost
+	t.Track = tracking{Reported: t.Track.Reported}
 }
 
 func (t *turn) decisionMark(d *loopv1.Decision, status string) object {
@@ -221,10 +225,16 @@ func (t *turn) answerCard(c *card, d *loopv1.Decision) error {
 
 func (t *turn) closeCard(c *card, content string, mark, state object, failed any) {
 	metadata := t.toolMetadata(c.place)
+	// A hook that withheld the answer leaves nothing of what the row showed.
+	withheld := state.Get("type") == "blocked"
+	shown := state
+	if state != nil && !withheld {
+		shown = obj(t.rowOf(c.Row).Get("pluginState")).Clone().Assign(state)
+	}
 	t.settleRow(c.Row, js.Obj("content", content, "metadata", metadata, "pluginIntervention", mark).
-		Assign(ifSet("pluginState", objectOrNil(state))).Assign(ifSet("pluginError", failed)))
+		Assign(ifSet("pluginState", objectOrNil(shown))).Assign(ifSet("pluginError", failed)))
 	t.write(write{Decision: &store.Decision{MessageID: c.Row, Intervention: rawOf(mark), Card: &store.ToolOutcome{
-		ID: c.Row, Content: content, Metadata: rawOf(metadata), State: rawOf(state), Error: rawOf(failed),
+		ID: c.Row, Content: content, Metadata: rawOf(metadata), State: rawOf(state), ReplaceState: withheld, Error: rawOf(failed),
 	}}})
 }
 

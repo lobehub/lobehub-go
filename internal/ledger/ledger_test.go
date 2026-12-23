@@ -775,3 +775,124 @@ func TestAnEventCanLetOthersGoFirst(t *testing.T) {
 		f.ok(e.Confirm(f.ctx))
 	}
 }
+
+// due is when the turn may be claimed, or 0 when it waits for a signal.
+func (f *fixture) due(l *Ledger, turn string) time.Duration {
+	f.t.Helper()
+	at, err := f.db.ZScore(f.ctx, l.index(durable.Partition(turn), "due"), turn).Result()
+	if errors.Is(err, redis.Nil) {
+		return 0
+	}
+	f.ok(err)
+	return time.Until(time.UnixMilli(int64(at)))
+}
+
+func (f *fixture) check(l *Ledger, turn string) Health {
+	f.t.Helper()
+	page, _, err := l.Check(f.ctx, durable.Partition(turn), 0, 100)
+	f.ok(err)
+	if len(page) != 1 || page[0].Turn != turn {
+		f.t.Fatalf("checked %+v", page)
+	}
+	return page[0]
+}
+
+func TestCheckRestoresWhatTheQueueForgot(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	forget := func(name string) {
+		t.Helper()
+		f.ok(f.db.ZRem(f.ctx, l.index(durable.Partition("t"), name), "t").Err())
+	}
+	f.start(l, "t")
+	if h := f.check(l, "t"); h != (Health{Turn: "t", Free: true}) {
+		t.Fatalf("%+v", h)
+	}
+	c := f.claimed(l)
+	_, err := c.Signals(f.ctx)
+	f.ok(err)
+	f.ok(c.Enter(f.ctx, "p", time.Time{}, Change{Set: map[string][]byte{"state": []byte("waiting")}}))
+	f.ok(c.Wait(f.ctx, []byte("parked")))
+	// It waits for a signal and is in no queue.
+	if h := f.check(l, "t"); h.Repaired || f.due(l, "t") != 0 {
+		t.Fatalf("%+v due in %v", h, f.due(l, "t"))
+	}
+	forget("outbox")
+	if h := f.check(l, "t"); !h.Repaired {
+		t.Fatal("the event stays undelivered")
+	}
+	if event, err := l.NextEvent(f.ctx, time.Minute); err != nil || event == nil {
+		t.Fatal(event, err)
+	}
+	f.signal(l, Signal{Turn: "t", ID: "d", Kind: Decision, Subject: "a", Body: []byte("d")}, Accepted, "")
+	forget("due")
+	if h := f.check(l, "t"); !h.Repaired || f.due(l, "t") > 0 {
+		t.Fatalf("%+v due in %v", h, f.due(l, "t"))
+	}
+	c = f.claimed(l)
+	_, err = c.Signals(f.ctx)
+	f.ok(err)
+	f.ok(c.Enter(f.ctx, "q", time.Now().Add(time.Hour), Change{Set: map[string][]byte{"state": []byte("waiting")}}))
+	f.ok(c.Wait(f.ctx))
+	forget("due")
+	if h := f.check(l, "t"); !h.Repaired || f.due(l, "t") < 59*time.Minute {
+		t.Fatalf("%+v due in %v", h, f.due(l, "t"))
+	}
+}
+
+func TestCheckCountsLostWorkers(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	if h := f.check(l, "t"); h.Crashes != 0 || h.Free {
+		t.Fatalf("%+v", h)
+	}
+	f.lose(l, "t")
+	if h := f.check(l, "t"); h.Crashes != 1 || !h.Free {
+		t.Fatalf("%+v", h)
+	}
+	// A worker that was killed while it drained is no crash of the turn.
+	c = f.claimed(l)
+	_, err := c.Renew(f.ctx, true)
+	f.ok(err)
+	f.lose(l, "t")
+	if h := f.check(l, "t"); h.Crashes != 1 {
+		t.Fatalf("%+v", h)
+	}
+	// Once sealed only the commit is missing, which is repeated.
+	c = f.claimed(l)
+	_, err = c.Signals(f.ctx)
+	f.ok(err)
+	f.ok(c.Seal(f.ctx, Change{Set: map[string][]byte{"state": []byte("end")}}))
+	f.lose(l, "t")
+	if h := f.check(l, "t"); h.Crashes != 1 {
+		t.Fatalf("%+v", h)
+	}
+}
+
+func TestRestore(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	if done, err := l.Restore(f.ctx, "t", "topic", "group", []byte("x"), 5); done || err != nil {
+		t.Fatal("overwrote a turn", err)
+	}
+	if missing, err := l.Missing(f.ctx, []string{"t", "u", "v"}); err != nil || !slices.Equal(missing, []string{"u", "v"}) {
+		t.Fatal(missing, err)
+	}
+	if done, err := l.Restore(f.ctx, "u", "topic", "group", []byte("x"), 5); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	c, err := l.Take(f.ctx, "u")
+	f.ok(err)
+	if c.Epoch != 6 || c.Crashes != MaxCrashes || c.Parts[LostPart] == nil || string(c.Parts["start"]) != "x" {
+		t.Fatalf("%+v", c)
+	}
+	if dup, err := l.Start(f.ctx, "u", "topic", "group", []byte("again")); !dup || err != nil {
+		t.Fatal(dup, err)
+	}
+	if again, err := l.Take(f.ctx, "u"); again != nil || err != nil {
+		t.Fatal("took a turn that is held", err)
+	}
+}

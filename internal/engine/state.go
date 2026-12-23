@@ -87,6 +87,11 @@ type state struct {
 	Results   map[string][]byte `json:"results,omitempty"`
 	Decisions [][]byte          `json:"decisions,omitempty"`
 
+	// StepAt is when the current step began, Track what reports about steps
+	// repeat.
+	StepAt int64    `json:"stepAt,omitempty"`
+	Track  tracking `json:"track,omitzero"`
+
 	// Rows is the number of saved rows, Fixes of changes to older ones.
 	Rows  int `json:"rows"`
 	Fixes int `json:"fixes,omitempty"`

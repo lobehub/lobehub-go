@@ -1,49 +1,19 @@
 package store
 
 import (
-	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/lobehub/lobehub-go/internal/testdb"
 )
 
 // open gives every test its own database schema built from schema.sql.
 func open(t *testing.T) *Store {
 	t.Helper()
-	url := os.Getenv("LOOP_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LOOP_TEST_DATABASE_URL is not set")
-	}
-	raw := make([]byte, 6)
-	rand.Read(raw)
-	name := "store_" + hex.EncodeToString(raw)
-	ctx := t.Context()
-	admin, err := pgx.Connect(ctx, url)
-	check(t, err)
-	_, err = admin.Exec(ctx, "CREATE SCHEMA "+name)
-	check(t, err)
-	config, err := pgxpool.ParseConfig(url)
-	check(t, err)
-	config.ConnConfig.RuntimeParams["search_path"] = name
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	check(t, err)
-	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+name+" CASCADE")
-		_ = admin.Close(context.Background())
-	})
-	schema, err := os.ReadFile("schema.sql")
-	check(t, err)
-	_, err = pool.Exec(ctx, strings.ReplaceAll(string(schema), `"public".`, ""))
-	check(t, err)
+	pool, _ := testdb.Open(t)
 	return New(pool)
 }
 

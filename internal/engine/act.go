@@ -315,7 +315,10 @@ func (t *turn) endRound(ctx context.Context) error {
 			return err
 		}
 	}
-	t.stepped()
+	if t.Begun {
+		t.stepped()
+		t.reportCalls()
+	}
 	t.Round, t.Next, t.Begun = nil, asking, false
 	if t.Answer != "" {
 		return nil

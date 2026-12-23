@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/proto"
@@ -28,6 +26,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/testdb"
 	"github.com/lobehub/lobehub-go/internal/testredis"
 )
 
@@ -65,6 +64,8 @@ type world struct {
 
 	denied    string
 	revoked   []string
+	images    []string
+	noFiles   bool
 	snapshots map[string]object
 }
 
@@ -75,30 +76,14 @@ type (
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	url := os.Getenv("LOOP_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("LOOP_TEST_DATABASE_URL is not set")
-	}
 	t.Parallel()
 	w := &world{t: t, dep: "engine-" + strings.ToLower(rand.Text()), tools: map[string]tool{}, snapshots: map[string]object{}}
 	var err error
 	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
 	w.ok(err)
-	admin, err := pgx.Connect(t.Context(), url)
-	w.ok(err)
-	schema := strings.ReplaceAll(w.dep, "-", "_")
-	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+schema)
-	w.ok(err)
-	config, err := pgxpool.ParseConfig(url)
-	w.ok(err)
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	w.sql, err = pgxpool.NewWithConfig(t.Context(), config)
-	w.ok(err)
+	w.sql, _ = testdb.Open(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		w.sql.Close()
-		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		_ = admin.Close(ctx)
 		for i := range durable.Partitions {
 			if keys, _ := w.redis.Keys(ctx, durable.Prefix(w.dep, i)+"*").Result(); len(keys) > 0 {
 				w.redis.Del(ctx, keys...)
@@ -106,9 +91,6 @@ func newWorld(t *testing.T) *world {
 		}
 		_ = w.redis.Close()
 	})
-	tables, err := os.ReadFile("../store/schema.sql")
-	w.ok(err)
-	w.exec(strings.ReplaceAll(string(tables), `"public".`, ""))
 	w.exec(`INSERT INTO users (id) VALUES ('u')`)
 	w.exec(`INSERT INTO topics (id, user_id, status, metadata) VALUES ('tpc', 'u', 'running',
 		'{"runningOperation":{"operationId":"op"},"loopBranch":{"id":"b","activeTurnId":"op","generation":1,"historyRev":4,"tailMessageId":"q"}}')`)
@@ -168,6 +150,9 @@ func (w *world) Call(ctx context.Context, r *Request, receive func(provider.Even
 }
 
 func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	if r.GetIdentifier() == InternalTool {
+		return w.internal(r, receive)
+	}
 	w.mu.Lock()
 	w.calls = append(w.calls, r)
 	run := w.tools[r.GetApiName()]
@@ -176,6 +161,30 @@ func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, r
 		return connect.NewError(connect.CodeNotFound, errors.New("no tool "+r.GetApiName()))
 	}
 	return run(ctx, r, receive)
+}
+
+// internal is what the host does for the engine itself.
+func (w *world) internal(r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	arguments, state := must(js.Parse(r.GetArgumentsJson())).(object), object(nil)
+	switch r.GetApiName() {
+	case "check_context_sources":
+		out := []any{}
+		for _, id := range list(arguments.Get("ids")) {
+			if slices.Contains(w.revoked, str(id)) {
+				out = append(out, id)
+			}
+		}
+		state = js.Obj("revoked", out)
+	case "save_generated_image":
+		if w.noFiles {
+			return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: "no storage"}}})
+		}
+		w.images = append(w.images, str(arguments.Get("mimeType"))+" "+str(arguments.Get("data")))
+		state = js.Obj("fileId", "f", "url", "https://files/"+str(arguments.Get("data")))
+	}
+	return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Success: true, StateJson: string(js.Stringify(state))}}})
 }
 
 func (w *world) OnTurnEvent(_ context.Context, event *loopv1.TurnEvent) error {
@@ -197,17 +206,6 @@ func (w *world) Allowed(context.Context, *loopv1.StartRequest) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.denied, nil
-}
-
-func (w *world) Revoked(_ context.Context, _ *loopv1.StartRequest, ids []string) (out []string, _ error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, id := range ids {
-		if slices.Contains(w.revoked, id) {
-			out = append(out, id)
-		}
-	}
-	return out, nil
 }
 
 func (w *world) Load(_ context.Context, _ string, ids []string) (map[string]object, error) {
@@ -1147,6 +1145,87 @@ func TestLongHistoryIsSummarized(t *testing.T) {
 				w.is(`"they talked"`, `SELECT content FROM message_groups`)
 				w.is(`true`, `SELECT count(*) > 10 FROM messages WHERE message_group_id IS NOT NULL`)
 			}
+		})
+	}
+}
+
+func child(state string) tool {
+	return func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2", RequestJson: `{"state":` + state + `}`}}})
+	}
+}
+
+func (w *world) childSays(state string) {
+	w.t.Helper()
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{
+		DispatchId: "a1/0", Content: "child says", Success: true, StateJson: state, MetadataJson: `{"mergeState":true}`,
+	}}})
+}
+
+// The result of a child adds to what the row says about it, also when it comes
+// before the call said that it waits.
+func TestTheResultOfAChildAddsToItsRow(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprint(early), func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("", `write {}`), says("done")}
+			w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+				if early {
+					w.childSays(`{"status":"completed"}`)
+					time.Sleep(200 * time.Millisecond)
+				}
+				return child(`{"threadId":"thd","status":"running"}`)(ctx, r, receive)
+			}
+			w.start(w.request())
+			w.engine()
+			if !early {
+				event(w, (*loopv1.TurnEvent).GetParked)
+				w.childSays(`{"status":"completed"}`)
+			}
+			w.finished("done", "done")
+			w.is(`{"threadId":"thd","status":"completed"}`, `SELECT state FROM message_plugins`)
+			w.is(`"op2"`, `SELECT metadata #> '{loopAction,childTurnId}' FROM messages WHERE role = 'tool'`)
+			w.equal(strings.Count(w.sent(1), "child says"), 1)
+		})
+	}
+}
+
+// A supervisor that handed over says nothing after its members.
+func TestAGroupCallThatEndsTheTurn(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = child(`{"onComplete":"finish"}`)
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.childSays(`{"status":"completed"}`)
+	w.finished("done", "done")
+	w.equal(len(w.requests), 1)
+}
+
+func TestAChildIsStoppedWhenItsParentGivesUp(t *testing.T) {
+	for what, reply1 := range map[string]reply{
+		"waits": says("", `remove {}`),
+		"runs":  says("", `write {}`),
+		"thinks": func(ctx context.Context, _ *Request) (*provider.Completion, error) {
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{reply1}
+			w.tools["write"] = func(ctx context.Context, _ *loopv1.ExecuteToolRequest, _ func(*loopv1.ExecuteToolEvent) error) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			r := w.request()
+			r.Limits = &loopv1.TurnLimits{StopMs: time.Now().Add(700 * time.Millisecond).UnixMilli()}
+			w.start(r)
+			w.engine()
+			f := event(w, (*loopv1.TurnEvent).GetFinished)
+			w.equal(f.GetStatus()+" "+f.GetReason(), "interrupted timeout")
+			w.is(`{"s":"interrupted","r":"interrupted"}`, `SELECT jsonb_build_object('s', status, 'r', completion_reason) FROM agent_operations WHERE id = 'op'`)
 		})
 	}
 }

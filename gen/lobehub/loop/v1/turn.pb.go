@@ -40,7 +40,9 @@ type StartRequest struct {
 	Gateway *GatewayRoute `protobuf:"bytes,14,opt,name=gateway,proto3" json:"gateway,omitempty"`
 	// Suspended behaviour this deployment turned on. Empty keeps the behaviour
 	// of the previous engine. An unknown name is refused.
-	Features      []string `protobuf:"bytes,15,rep,name=features,proto3" json:"features,omitempty"`
+	Features []string `protobuf:"bytes,15,rep,name=features,proto3" json:"features,omitempty"`
+	// Some hook of the run wants to hear about every step.
+	StepEvents    bool `protobuf:"varint,16,opt,name=step_events,json=stepEvents,proto3" json:"step_events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -178,6 +180,13 @@ func (x *StartRequest) GetFeatures() []string {
 		return x.Features
 	}
 	return nil
+}
+
+func (x *StartRequest) GetStepEvents() bool {
+	if x != nil {
+		return x.StepEvents
+	}
+	return false
 }
 
 type StartResponse struct {
@@ -1020,7 +1029,7 @@ var File_lobehub_loop_v1_turn_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_turn_proto_rawDesc = "" +
 	"\n" +
-	"\x1alobehub/loop/v1/turn.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\x1a\x1alobehub/loop/v1/plan.proto\x1a\x1clobehub/loop/v1/signal.proto\"\xf0\x05\n" +
+	"\x1alobehub/loop/v1/turn.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\x1a\x1alobehub/loop/v1/plan.proto\x1a\x1clobehub/loop/v1/signal.proto\"\x91\x06\n" +
 	"\fStartRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x120\n" +
 	"\x05scope\x18\x02 \x01(\v2\x1a.lobehub.loop.v1.TurnScopeR\x05scope\x12&\n" +
@@ -1037,7 +1046,9 @@ const file_lobehub_loop_v1_turn_proto_rawDesc = "" +
 	"\x05trace\x18\f \x01(\v2\x1c.lobehub.loop.v1.TracePolicyR\x05trace\x12,\n" +
 	"\x05cause\x18\r \x01(\v2\x16.lobehub.loop.v1.CauseR\x05cause\x127\n" +
 	"\agateway\x18\x0e \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\x12\x1a\n" +
-	"\bfeatures\x18\x0f \x03(\tR\bfeatures\"P\n" +
+	"\bfeatures\x18\x0f \x03(\tR\bfeatures\x12\x1f\n" +
+	"\vstep_events\x18\x10 \x01(\bR\n" +
+	"stepEvents\"P\n" +
 	"\rStartResponse\x12\x1c\n" +
 	"\tduplicate\x18\x01 \x01(\bR\tduplicate\x12!\n" +
 	"\fneed_catalog\x18\x02 \x01(\bR\vneedCatalog\"\xa9\x01\n" +
