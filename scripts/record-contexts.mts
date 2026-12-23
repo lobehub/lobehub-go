@@ -253,7 +253,7 @@ const conversation = async (cases: Cases, name: string) => {
     if (tools && cases.chance(0.06)) tools.change();
     if (tools) input = { ...input, toolsConfig: tools.config() };
     if (cases.chance(0.4)) messages.push(cases.user(group));
-    if (cases.chance(0.1)) messages.push(cases.special(group));
+    if (cases.chance(cases.reading ? 0.4 : 0.1)) messages.push(cases.special(group));
     if (cases.chance(0.05)) messages.splice(cases.int(messages.length), 1);
     if (cases.chance(0.05) && messages.length > 3) {
       const compressedMessages = messages.splice(0, 1 + cases.int(messages.length - 2));

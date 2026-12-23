@@ -33,7 +33,7 @@ const TOOLS: [string, string[]][] = [
   ['lobe-a2ui', ['render']],
   ['builtin-agent-mail', ['sendMail']],
   ['my mcp/server', ['do it', 'a-very-long-api-name-that-goes-over-the-limit-of-names']],
-  ['custom-plugin-with-a-really-long-identifier-1234567890', ['fetchEverythingFromEverywhere']],
+  ['custom-plugin-with-a-really-long-identifier-1234567890', ['fetchEverythingFromEverywhere', 'fetchE']],
 ];
 const MODELS: [string, string][] = [
   ['openai', 'gpt-5.5'], ['anthropic', 'claude-opus-4-8'], ['deepseek', 'deepseek-v4-pro'], ['google', 'gemini-3.5-flash'], ['lobehub', 'gpt-5.4-nano'], ['bedrock', 'claude-sonnet-4-6'],
@@ -95,7 +95,7 @@ export class Cases {
   // --- messages ---
 
   attachments = () => {
-    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'data:image/tiff;base64,', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
+    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'data:image/tiff;base64,', 'https://cdn.example.com/a;base64,AAAA', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
     return this.opt(0.3, {
       imageList: () => this.some(3, () => ({ alt: this.words(2), id: this.pick(FILE_IDS), url: url(), ...this.opt(0.3, { mimeType: () => this.pick(['image/png', 'image/svg+xml', 'IMAGE/SVG+XML; charset=utf-8', '']) }) })),
       videoList: () => this.some(2, () => ({ alt: 'clip', id: this.pick(FILE_IDS), url: 'https://cdn.example.com/v.mp4' })),
@@ -145,7 +145,7 @@ export class Cases {
       contextSelections: () => this.some(3, this.selection),
       localSystemToolSnapshots: () => this.some(2, () => ({ apiName: 'readFile', capturedAt: this.date(), identifier: 'lobe-local-system', snapshotId: this.id('snap'), success: true, toolCallId: this.id('call'),
         ...this.opt(0.7, { arguments: () => ({ path: '/a/b.ts', loc: [0, 20] }), content: () => this.words(4), error: () => ({ message: 'denied' }), state: () => ({ path: '/a/b.ts' }) }) })),
-      pageSelections: () => this.some(2, () => ({ content: this.words(3), id: this.id('sel'), pageId: 'page_1', ...this.opt(0.5, { startLine: () => 3, endLine: () => 9, xml: () => '<p id="1">x</p>', title: () => 'Page' }) })),
+      pageSelections: () => this.some(2, () => ({ content: this.words(3), id: this.id('sel'), pageId: 'page_1', ...this.opt(0.5, { startLine: () => 3, endLine: () => 9, xml: () => '<p id="1">x</p>', title: () => 'Page', lineRange: () => ({ startLine: 7 }) }) })),
       sentAt: () => ({ time: this.pick(['2026-12-20T11:04:05+08:00', '2026-02-31T00:00:00Z', '0001-01-01', '2026-1x-20T11:04:05Z', 'soon', '']), ...this.opt(0.6, { timezone: () => this.pick(ZONES) }) }),
       sourceDevice: () => ({ id: this.pick(['dev_1', '']), ...this.opt(0.6, { name: () => this.words(2), platform: () => 'darwin' }) }),
       steer: () => true,
@@ -187,7 +187,7 @@ export class Cases {
   /** One tool call with the result it got. `size` makes results that trimming acts on. */
   call = (size: number, activate?: string[]): { result: Any; tool: Any } => {
     const [identifier, apis] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
-    const apiName = this.pick(apis);
+    const apiName = size > 0 && this.files && this.chance(0.4) ? apis[0] : this.pick(apis);
     const path = this.pick(size > 0 ? ['/w/a.ts', '/w/b.md'] : ['/w/a.ts', '/w/b.md', 'c.txt']);
     const big = () => (size > 0 && this.chance(0.75) ? this.filler(200 + this.int(size)) : this.words(6));
     let args: Any = {};
@@ -226,7 +226,7 @@ export class Cases {
           () => `<guidance>${big()}</guidance>`,
           () => `<item url="https://e.com/?q=${'q'.repeat(this.pick([200, 300]))}">${this.words(3)}</item>`,
         ])();
-        content = this.chance(0.7) ? `<${root}>\n${this.some(many, element).join('\n')}\n</${root}>` : big();
+        content = this.chance(0.05) ? `<${root}>${this.pick([big(), this.words(3)])} plain${this.pick(['', `<b>${big()}</b>`])}</${root}>` : this.chance(0.7) ? `<${root}>\n${this.some(many, element).join('\n')}\n</${root}>` : big();
         break;
       }
       case 'activateTools': {
