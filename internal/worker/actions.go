@@ -119,9 +119,9 @@ func (t *turn) actionsStep(ctx context.Context) error {
 	if n := len(d.Runs); n > 0 {
 		run = d.Runs[n-1]
 		if len(run.Response.GetToolCalls()) > 0 && len(run.ActionIds) == 0 {
-			// Do not offer a new approval or reserve an action after reaching
-			// the iteration limit. No dispatch would be legal at this point.
-			if reason := loop.Limit(t.input.Plan.Budget, d, time.Now().UnixMilli()); reason != "" {
+			// The step and time limits let the tools of this step finish. A spent
+			// token budget offers no new approval and reserves no action.
+			if reason := t.limit(); reason == "budget" {
 				d.NextIntent = reason
 				return nil
 			}
@@ -150,12 +150,11 @@ func (t *turn) actionsStep(ctx context.Context) error {
 		if d.NextIntent == "stopped" || d.NextIntent == "action_rejected" {
 			return nil
 		}
-		budget := t.input.Plan.Budget
-		if reason := loop.Limit(budget, d, time.Now().UnixMilli()); reason != "" {
+		if reason := t.limit(); reason == "budget" {
 			d.NextIntent = reason
 			return nil
 		}
-		batch, err := loop.Batch(t.input.Recovery.Actions, t.definitions(), time.Now().UnixMilli(), budget.MaxParallel)
+		batch, err := loop.Batch(t.input.Recovery.Actions, t.definitions(), time.Now().UnixMilli(), t.input.Plan.Budget.MaxParallel)
 		if errors.Is(err, loop.ErrDependency) {
 			d.NextIntent = "dependency_failed"
 			return nil
@@ -182,7 +181,7 @@ func (t *turn) actionsStep(ctx context.Context) error {
 // child call, and any pending call inside a child, whose answer is returned to
 // the parent as soon as it ends.
 func (t *turn) awaitsApproval(a *v1.Action) bool {
-	if a.Status != "pending" || !a.WaitInTurn {
+	if a.Status != "pending" || !a.WaitInTurn || t.overtime() {
 		return false
 	}
 	return t.input.Plan.Budget.GetParentTurn() != "" || a.Executor != "device" && a.Executor != "browser"
@@ -212,7 +211,8 @@ func (t *turn) collect(run *v1.RunRecord) error {
 		}
 	}
 	if len(wait) > 0 {
-		if end := t.input.Plan.Budget.DeadlineMs; end > 0 {
+		// Past the time limit a running call still ends by its own limit.
+		if end := t.input.Plan.Budget.DeadlineMs; end > 0 && !t.overtime() {
 			until = min(until, end)
 		}
 		return t.park(wait, until)

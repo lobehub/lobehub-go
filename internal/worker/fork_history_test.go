@@ -104,7 +104,7 @@ func TestForkedToolHistory(t *testing.T) {
 
 func TestPreviewKeepsSurroundingContextForBlockedHistory(t *testing.T) {
 	h, svc, _ := newPlanHost(t, "branch")
-	blocked := &v1.ModelMessage{Role: "user", Id: "file", Parts: []*v1.Material{{Kind: "image", Required: true, AttachmentRef: "private-image"}}}
+	blocked := &v1.ModelMessage{Role: "user", Id: "file", Parts: []*v1.Material{{Kind: "image", Required: true, AttachmentRef: "private-image", Provider: "elsewhere", RouteRef: "elsewhere"}}}
 	preview := &v1.PreviewRequest{OperationId: "preview", Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{blocked}}
 	count := func() uint64 {
 		reply, err := svc.Preview(t.Context(), connect.NewRequest(preview))

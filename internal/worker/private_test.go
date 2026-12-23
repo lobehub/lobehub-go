@@ -75,7 +75,7 @@ func TestCheckpointDoesNotRevivePrivateStateOnNewOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr = reopenLocal(t, tr)
-	out, err := tr.compile(compiler.Input{})
+	out, _, err := tr.compile(compiler.Input{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -263,8 +263,9 @@ func TestToolGroups(t *testing.T) {
 					t.Fatal("unconfirmed acknowledgement reached next model", h.invoked, group.finished, result.FinishReason)
 				}
 			case "limited":
-				if h.invoked != 0 || len(group.byID) != 0 || result.FinishReason != "max_steps" || result.ErrorMessage != "" || len(result.Runs) != 1 {
-					t.Fatal("last model call created work outside the budget", h.invoked, len(group.byID), result.FinishReason, result.ErrorMessage)
+				// The closing answer reports the last tool and starts no other.
+				if h.invoked != 1 || len(group.byID) != 1 || result.FinishReason != "max_steps" || result.ErrorMessage != "" || len(result.Runs) != 2 {
+					t.Fatal("last step did not finish its tool", h.invoked, len(group.byID), result.FinishReason, result.ErrorMessage)
 				}
 			case "stalled":
 				if h.invoked != 20 || result.FinishReason != "tool_call_repeat_limit" || result.ErrorMessage != "" || len(result.Actions) != 20 || len(result.Runs) != 20 {

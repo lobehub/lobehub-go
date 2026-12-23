@@ -90,7 +90,7 @@ func (t *turn) delegate(ctx context.Context) error {
 	if len(actions) > 0 {
 		a = actions[0]
 	}
-	if t.state.NextIntent == "stopped" || t.state.NextIntent == "deadline" {
+	if t.state.NextIntent == "stopped" || t.overtime() {
 		t.cancelBoundDevices(ctx)
 		return t.finishDelegation(a, "interrupted", 0)
 	}

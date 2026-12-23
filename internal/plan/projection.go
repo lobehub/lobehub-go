@@ -90,6 +90,16 @@ func mediaKind(part *v1.Material) string {
 	}
 }
 
+// omittedMedia stands in for an attachment the route cannot take. The image text
+// is the one the legacy runtime sends.
+func omittedMedia(kind string) string {
+	if kind == "image" {
+		return "[image omitted: native vision is not supported. Do not infer or describe the image. If the request depends on it, use an available visual-analysis tool before answering; otherwise state that the image cannot be inspected.]"
+	}
+	kind = strings.TrimSuffix(kind, "s")
+	return "[" + kind + " omitted: native " + kind + " input is not supported. Do not infer or describe the " + kind + ". If the request depends on it, use an available tool before answering; otherwise state that the " + kind + " cannot be inspected.]"
+}
+
 func sameRoute(route *v1.Route, provider, ref string) bool {
 	return route.RouteRef != "" && ref == route.RouteRef && provider == route.Provider
 }
@@ -135,14 +145,15 @@ func (p *projector) part(e *exchange, part *v1.Material) (*v1.Material, error) {
 		e.change(part.Id, "converted", "authorized_excerpt")
 		return &v1.Material{Id: part.Id, Origin: part.Origin, Kind: "text", Text: part.Text, Required: part.Required, Version: part.Version}, nil
 	}
+	if scoped {
+		// The model can still answer, and it has to know what it did not see.
+		e.change(part.Id, "omitted", "unsupported_media")
+		return &v1.Material{Kind: "text", Text: omittedMedia(mediaKind(part))}, nil
+	}
 	if part.Required {
 		return nil, ErrRequiredMaterial
 	}
-	reason := "unsupported_media"
-	if !scoped {
-		reason = "private_route"
-	}
-	e.change(part.Id, "omitted", reason)
+	e.change(part.Id, "omitted", "private_route")
 	return &v1.Material{Kind: "text", Text: "[Historical attachment unavailable on this route]"}, nil
 }
 

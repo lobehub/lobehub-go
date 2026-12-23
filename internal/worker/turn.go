@@ -191,10 +191,6 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 				return err
 			}
 		}
-		b := input.Plan.Budget
-		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
-			t.state.NextIntent = "deadline"
-		}
 		if t.draining() && (t.state.NextIntent == "model" || t.state.NextIntent == "actions") {
 			// Tools already running here finish first and keep their receipts.
 			if t.early == nil {
@@ -215,7 +211,11 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 				t.state.NextIntent = "actions"
 				continue
 			}
-			if reason := loop.Limit(b, t.state, time.Now().UnixMilli()); reason != "" {
+			if j.Closed {
+				t.state.NextIntent = "finish"
+				continue
+			}
+			if reason := t.limit(); reason == "budget" {
 				t.state.NextIntent = reason
 				continue
 			}
@@ -531,7 +531,7 @@ func (t *turn) park(wait []string, until int64) error {
 
 func (t *turn) seal(ctx context.Context) error {
 	j, d := t.j, t.state
-	if d.NextIntent == "stopped" || d.NextIntent == "deadline" {
+	if d.NextIntent == "stopped" {
 		t.cancelBoundDevices(ctx)
 	}
 	// SaveProgress already owns the acknowledged prefix. Keep the last

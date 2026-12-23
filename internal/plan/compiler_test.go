@@ -103,6 +103,11 @@ func TestMediaPermissionsAndReadOnlyPreview(t *testing.T) {
 	part := &v1.Material{Id: "file", Kind: "file", Text: "image.png", AttachmentRef: "file", MediaType: "image/png", Required: true}
 	m.Parts = []*v1.Material{part}
 	in := Input{History: []*v1.ModelMessage{m}, Plan: p}
+	if part := compile(t, in).Messages[0].Parts[0]; part.AttachmentRef != "" || part.Text != omittedMedia("image") {
+		t.Fatal("kept unavailable reference", part)
+	}
+	// Material bound to another route is private there and still required here.
+	part.Provider, part.RouteRef = "other", "other"
 	if _, err := new(Compiler).Compile(in); !errors.Is(err, ErrRequiredMaterial) {
 		t.Fatal(err)
 	}
@@ -111,10 +116,7 @@ func TestMediaPermissionsAndReadOnlyPreview(t *testing.T) {
 		t.Fatal("preview hid missing media")
 	}
 	in.Preview = false
-	part.Required = false
-	if compile(t, in).Messages[0].Parts[0].AttachmentRef != "" {
-		t.Fatal("kept unavailable reference")
-	}
+	part.Provider, part.RouteRef, part.Required = "", "", false
 	p.Route.Capabilities = append(p.Route.Capabilities, "image")
 	if compile(t, in).Estimate.Media != 1 {
 		t.Fatal("image lost")

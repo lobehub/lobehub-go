@@ -85,6 +85,7 @@ type job struct {
 	AdoptSeq                                   uint64          `json:",omitempty"`
 	AdoptedThrough                             uint32          `json:",omitempty"`
 	ProgressThrough                            uint32          `json:",omitempty"`
+	Closed                                     bool            `json:",omitempty"`
 	AttemptDigest                              string          `json:",omitempty"`
 	attemptResult                              []byte
 	TracePrefix                                string `json:",omitempty"`

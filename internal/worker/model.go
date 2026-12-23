@@ -66,7 +66,7 @@ func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run
 	t.view.emit(ctx, t.pub, t.j, "context.updated", req.AttemptId, t.j.ViewSeq+1, panel)
 }
 
-func (t *turn) compile(in compiler.Input) (*compiler.Compiled, error) {
+func (t *turn) compile(in compiler.Input) (*compiler.Compiled, string, error) {
 	defer t.elapsed(mCompile, time.Now())
 	pins := map[string]bool{}
 	var pending uint32
@@ -81,12 +81,22 @@ func (t *turn) compile(in compiler.Input) (*compiler.Compiled, error) {
 	in.Plan, in.System, in.History, in.Anchor = t.input.Plan, t.input.SystemRole, t.history(), t.j.Source
 	in.Actions, in.Pinned = t.input.Recovery.Actions, pins
 	in.PrivateFrom, in.Prefix, in.OmitSampler = t.privateFrom, t.prefix, t.omitSampler
+	limit := t.limit()
+	if limit != "" {
+		// The closing answer has no tools, so their instructions leave too.
+		in.Plan = proto.CloneOf(in.Plan)
+		in.Plan.Tools = nil
+	}
 	out, err := t.engine.Compile(in)
 	if err == nil {
 		t.privateFrom = out.PrivateFrom
 		out.Estimate.PendingActions = pending
+		if limit != "" {
+			out.Messages = ask(out.Messages)
+			out.Digest = fingerprint([]byte(out.Digest + "\n" + closingPrompt))
+		}
 	}
-	return out, err
+	return out, limit, err
 }
 
 func modelAttemptID(claimID string, seq uint64) string {
@@ -106,7 +116,7 @@ func (t *turn) model(ctx context.Context) error {
 	t.actionChange = false
 	for {
 		authorized := t.input.Plan
-		out, err := t.compile(retry)
+		out, limit, err := t.compile(retry)
 		if err != nil {
 			switch {
 			case errors.Is(err, compiler.ErrBudget):
@@ -235,6 +245,9 @@ func (t *turn) model(ctx context.Context) error {
 			if d.NextIntent == "error" && disposition == "rejected" && run.ErrorClass == "context_length_exceeded" {
 				d.NextIntent = "context_budget"
 			}
+			if limit != "" {
+				t.conclude(run, limit)
+			}
 			// Durable response first. The next boundary can now adopt an
 			// input, register the group or atomically seal this exact result.
 			return t.checkpoint(running)
@@ -275,11 +288,11 @@ func (t *turn) model(ctx context.Context) error {
 
 func (t *turn) recheck(ctx context.Context, delay time.Duration) error {
 	end := time.Now().Add(delay)
+	if deadline := time.UnixMilli(t.input.Plan.Budget.DeadlineMs); time.Now().Before(deadline) && deadline.Before(end) {
+		// The closing answer does not wait for the rest of a longer delay.
+		end = deadline
+	}
 	for {
-		if deadline := t.input.Plan.Budget.DeadlineMs; deadline > 0 && end.UnixMilli() >= deadline {
-			t.state.NextIntent = "deadline"
-			return nil
-		}
 		wait := min(time.Until(end), t.nextRenewal())
 		if wait > 0 {
 			timer := time.NewTimer(wait)
@@ -298,7 +311,7 @@ func (t *turn) recheck(ctx context.Context, delay time.Duration) error {
 		if t.state.NextIntent != "model" {
 			return nil
 		}
-		if reason := loop.Limit(t.input.Plan.Budget, t.state, time.Now().UnixMilli()); reason != "" {
+		if reason := t.limit(); reason == "budget" {
 			t.state.NextIntent = reason
 			return nil
 		}
@@ -397,11 +410,8 @@ func usageOnly(f *v1.StreamModelResponse) bool {
 }
 
 func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest, run *v1.RunRecord) *v1.RequestEvidence {
+	// The time limit applies between steps. It never cuts an answer short.
 	ctx, cancel := context.WithCancel(parent)
-	if limit := req.Plan.Budget.DeadlineMs; limit > 0 {
-		cancel()
-		ctx, cancel = context.WithDeadline(parent, time.UnixMilli(limit))
-	}
 	defer cancel()
 	j := t.j
 	var content, reasoning strings.Builder
