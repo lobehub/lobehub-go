@@ -133,8 +133,10 @@ func (c *conversion) copilotSend(client Client, path string, headers headerSet, 
 }
 
 func (c *conversion) copilotClaude(r *reading, rest *js.Object, model string, stream bool) (*Request, error) {
+	messages, _ := js.AsArray(rest.Get("messages"))
 	body, err := c.defaultMessagesPayload(rest.With(
-		"effort", resolveAnthropicEffort(model, rest.Get("effort"), rest.Get("reasoning_effort")), "model", model,
+		"effort", resolveAnthropicEffort(model, rest.Get("effort"), rest.Get("reasoning_effort")),
+		"messages", withAcceptedToolUseIDs(messages, model, model), "model", model,
 	))
 	if err != nil {
 		return nil, err

@@ -84,7 +84,12 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
   const route = structuredClone(pick(routes));
   if (api === 'gateways' || api === 'opencode') gemini = chance(0.3);
   const model = pick(models);
-  const mapped = chance(0.3) ? pick(models) : undefined;
+  // FOREIGN_IDS=1 adds calls that another provider numbered, and channels that
+  // map a model to another family or to an endpoint ID.
+  const foreignIds = !!process.env.FOREIGN_IDS;
+  const mapped = chance(0.3)
+    ? pick(foreignIds ? [...models, 'kimi-k3', 'claude-sonnet-5-5', 'ep-1', 'K2P5'] : models)
+    : undefined;
   const routed = route.provider === 'lobehub';
   if (routed && openAI && chance(0.8)) route.channelId = 'ch_1';
   if (routed && openAI && chance(0.8)) route.routerId = 'router_1';
@@ -168,7 +173,9 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     if (chance(0.1)) messages.push({ content: text(), role: 'system' });
     if (chance(0.25) && turn === 0) break;
     const calls = Array.from({ length: chance(0.5) ? 1 + int(3) : 0 }, () => {
-      const id = `call_${ids.length}${api === 'anchoring' ? pick(['', '|fc_1', '.ü🌍', '-'.repeat(60)]) : ''}`;
+      const id = foreignIds && chance(0.5)
+        ? pick([`functions.${pick(NAMES)}:${ids.length}`, `a ${ids.length}\u0000调\ud83d`, `K${ids.length}-ü🌍`])
+        : `call_${ids.length}${api === 'anchoring' ? pick(['', '|fc_1', '.ü🌍', '-'.repeat(60)]) : ''}`;
       ids.push(id);
       return {
         function: {
