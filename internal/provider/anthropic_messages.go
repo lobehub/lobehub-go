@@ -2,7 +2,6 @@ package provider
 
 import (
 	"encoding/base64"
-	"errors"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -63,10 +62,6 @@ func (c *conversion) anthropicBlock(part *js.Object) (*js.Object, error) {
 		// file without content, which is dropped unless it is declared a picture.
 		source, err := c.download(uri, Picture, DownloadLimit)
 		if source == nil {
-			var refused *RefusedError
-			if errors.As(err, &refused) && refused.Type == "AgentRuntimeError" {
-				err = &RefusedError{Type: "ProviderBizError", Message: refused.Message}
-			}
 			return nil, err
 		}
 		mime := FileType(source.MIME, source.Data)
