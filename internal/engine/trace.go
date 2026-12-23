@@ -386,6 +386,10 @@ func (t *turn) rounded() {
 	var calls []any
 	cost := 0.0
 	for _, s := range r.Steps {
+		if s.Kind == rules.StepAsk && s.Done {
+			// What ran before the question was part of an earlier step.
+			calls, cost = nil, 0
+		}
 		if s.Kind == rules.StepRun || s.Kind == rules.StepReject {
 			calls = append(calls, s.Calls...)
 		}
