@@ -108,6 +108,35 @@ func TestClosingAnswerRunsNoTools(t *testing.T) {
 	}
 }
 
+// As in the legacy runtime, a message sent before the closing request joins it.
+func TestClosingAnswerReadsAnEarlierMessage(t *testing.T) {
+	h, _, send := newGroupHost(t, onlyTool)
+	h.plan.Budget.MaxRuns = 1
+	calls := h.provider
+	h.provider = func(n int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+		if n == 1 {
+			return calls(n, q)
+		}
+		return nil
+	}
+	h.tool = func(context.Context, string) {
+		h.mu.Lock()
+		h.commands = []*v1.Command{{Seq: 2, CommandId: "message", Kind: "followUps"}}
+		h.mu.Unlock()
+		send(2)
+	}
+	send(1)
+	result := h.result(t)
+	h.requireClosing(t, 2)
+	asked := h.input[1].Messages
+	if joined := asked[len(asked)-2]; joined.Id != "u2" || joined.Role != "user" {
+		t.Fatal("message before the closing prompt", joined.Role, joined.Content)
+	}
+	if len(h.adoptions) != 1 || h.adoptions[0].IterationNo != 2 || result.ErrorMessage != "" || result.FinishReason != "stop" {
+		t.Fatal(len(h.adoptions), result.ErrorMessage, result.FinishReason)
+	}
+}
+
 // A message sent during the last answer starts the next turn instead.
 func TestClosingAnswerIsTheLastRequest(t *testing.T) {
 	h, _, send := newGroupHost(t, onlyTool)
