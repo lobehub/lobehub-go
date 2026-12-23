@@ -25,6 +25,7 @@ let assets: Record<string, { head?: Head | null; sent?: Media; source?: Media }>
 const read = (media: Media) => readFileSync(path.join(blobs, media.blob));
 
 const state = globalThis as any;
+state.recordRoot = path.resolve(root);
 state.recordDownload = async (url: string, init?: { method?: string }) => {
   if (init?.method === 'HEAD') {
     const head = assets[url]?.head;
@@ -40,11 +41,14 @@ state.recordDownload = async (url: string, init?: { method?: string }) => {
 const STUBS: Record<string, string> = {
   '@lobechat/business-model-runtime': 'offline-router.cts',
   '@lobechat/ssrf-safe-fetch': 'offline-fetch.cts',
+  '@aws-sdk/client-bedrock-runtime': 'offline-sdks.cts',
+  '@azure-rest/ai-inference': 'offline-sdks.cts',
   'google-auth-library': 'offline-google-auth.cts',
 };
 registerHooks({
   resolve: (specifier, context, next) =>
-    specifier in STUBS
+    // offline-sdks.cts itself loads the real packages.
+    specifier in STUBS && !context.parentURL?.endsWith('package.json')
       ? { shortCircuit: true, url: new URL(STUBS[specifier], import.meta.url).href }
       : next(specifier, context),
 });
@@ -71,6 +75,22 @@ globalThis.fetch = (async (target: any, init: any) => {
     status: 400,
   });
 }) as typeof fetch;
+
+/** What the AWS and Azure AI SDKs send. Names an SDK gives itself are left out. */
+state.recordRequest = (request: any) => {
+  const headers: Record<string, string> = {};
+  const all = typeof request.headers.toJSON === 'function' ? request.headers.toJSON() : request.headers;
+  for (const [name, value] of Object.entries(all))
+    if (!/^(accept-encoding|amz-sdk-.*|content-length|host|user-agent|x-amz-user-agent|x-ms-.*)$/i.test(name) || state.recordAllHeaders)
+      headers[name.toLowerCase()] = String(value);
+  captured ??= {
+    body: Buffer.from(request.body ?? '').toString('utf8'),
+    headers,
+    method: request.method,
+    url: request.url ?? `${request.protocol}//${request.hostname}${request.path}`,
+  };
+  throw Object.assign(new Error('recorded'), { $metadata: {} });
+};
 
 // The runtime logs the failures this script causes.
 console.log = console.warn = console.error = console.info = console.debug = () => {};

@@ -245,10 +245,14 @@ unsupported, otherwise 2 when inputs are missing, otherwise 0.
 Images over the size limits are not encoded again here. The input has to name
 the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`,
 `openai`, `azureopenai`, `deepseek`, `moonshot`, `minimax`, `zhipu`, `qwen`,
-`xai`, `meta`, `volcengine`, `xiaomimimo`, `google` and `vertexai`.
+`xai`, `meta`, `volcengine`, `xiaomimimo`, `google`, `vertexai`, `azure`, `bedrock`
+and `cloudflare`.
 
 - `route.routerId` and `route.channelId` decide whether a stored reasoning
   signature is sent back, so include them when the call had them.
+- `bedrock` takes `route.options.region`, `us-east-1` by default. The rendered
+  request carries a bearer token; an AWS signature is added when it is sent.
+- `cloudflare` needs `route.options.baseURLOrAccountID`.
 - `vertexai` needs `route.options.project`, and `location` unless it is `global`.
 - Gemini 3 and later get a link instead of the content when a `HEAD` request
   for the file succeeds. Such an asset needs `head`: `{"mimeType": "image/png",

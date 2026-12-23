@@ -278,7 +278,9 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
       ...(chance(0.2) && { imageAspectRatio: pick(['auto', '16:9']) }),
       ...(chance(0.2) && { imageResolution: '2K' }),
     });
-  if (!openAI && options.toolActivationContext && chance(0.6)) {
+  if (api === 'bedrock' && model.startsWith('meta') && chance(0.8))
+    payload.messages = Array.from({ length: 1 + int(4) }, (_, i) => ({ content: text(), role: ['system', 'user', 'assistant', pick(['user', 'system', 'tool'])][i] }));
+  if (api === 'anthropic' && options.toolActivationContext && chance(0.6)) {
     // Every condition of inline tool changes has to hold at once.
     delete payload.enabledSearch;
     delete payload.enabledContextCaching;
@@ -367,9 +369,31 @@ const SETS: Record<string, CallSet> = {
       apiType: 'anthropic', provider: 'lobehub', options: { ...(baseURL && { baseURL }) },
     })),
   },
+  'azure': {
+    env: [], models: ['gpt-4o', 'o1', 'o1-mini', 'o3-mini', 'o4-mini', 'DeepSeek-V3', 'Meta-Llama-3.1-70B-Instruct', 'Phi-4'],
+    routes: routes('azure', [
+      'https://r.services.ai.azure.com/models', 'https://r.services.ai.azure.com/models/', 'https://r.cognitiveservices.azure.com/',
+      'https://r.test/openai?x=1', 'https://r.test/models?api-version=2025-01-01', 'https://r.test',
+    ]),
+  },
   'azureopenai': {
     env: [...VISION, 'AZURE_OPENAI_RESPONSES_TOOL_ANCHORING'], fixedEnv: MODULE_ENV, models: [...GPT, 'prod-gpt-5.4', 'grok-4'],
     routes: routes('azureopenai', ['https://r.openai.azure.com', 'https://r.openai.azure.com/openai/deployments/x?api-version=1', 'https://r.test/p/'], [{}, {}]),
+  },
+  'bedrock': {
+    env: [],
+    models: [
+      ...CLAUDE.slice(0, 10), 'us.anthropic.claude-sonnet-5-5-v1:0', 'anthropic.claude-3-5-sonnet-20241022-v2:0', 'eu.anthropic.claude-opus-4-8',
+      'us.anthropic.claude-haiku-4-5-20251001-v1:0', 'anthropic.claude-v2:1', 'arn:aws:bedrock:us-east-1:1:application-inference-profile/a b',
+      'meta.llama3-1-70b-instruct-v1:0', 'meta.llama2-70b-chat-v1', 'logical-model',
+    ],
+    routes: routes('bedrock', [undefined], [{}, ...['us-west-2', 'eu-central-1', 'cn-north-1', 'us-gov-west-1', 'us-iso-east-1', 'us-isob-east-1', 'eu-isoe-west-1', 'us-isof-south-1', 'eusc-de-east-1', 'mars-1'].map((region) => ({ region }))]),
+  },
+  'cloudflare': {
+    env: [], models: ['@cf/meta/llama-3.1-8b-instruct', '@hf/thebloke/x', '/@cf/a', 'plain', '../up', '@cf/a?b=1', '你 好'],
+    routes: ['0123456789abcdef0123456789abcdef', 'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/run', 'https://gateway.ai.test/v1/0123456789abcdef0123456789abcdef/gw/workers-ai/', 'http://Relay.test:8080/x'].flatMap((baseURLOrAccountID) =>
+      ['lobehub', 'cloudflare'].map((provider) => ({ apiType: 'cloudflare', options: { baseURLOrAccountID }, provider })),
+    ),
   },
   'deepseek': {
     env: [...VISION, 'DEEPSEEK_TOOL_ANCHORING', 'ANTHROPIC_MAX_USES', 'ANTHROPIC_ENABLE_INLINE_TOOLS'],
@@ -413,5 +437,5 @@ const SETS: Record<string, CallSet> = {
 const set = SETS[api];
 if (!set) throw new Error(`unknown call set ${api}`);
 const gemini = api === 'google' || api === 'vertexai';
-const openAI = api !== 'anthropic';
+const openAI = api !== 'anthropic' && api !== 'bedrock';
 for (let i = 0; i < Number(count); i++) process.stdout.write(JSON.stringify(makeCall(i, set.models, set.routes)) + '\n');

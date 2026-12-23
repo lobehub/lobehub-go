@@ -23,9 +23,13 @@ import (
 type recordedBody struct {
 	reads [][]byte
 	end   error
+	// tick is how long each read takes.
+	tick  time.Duration
+	clock *time.Time
 }
 
 func (b *recordedBody) Read(p []byte) (int, error) {
+	*b.clock = b.clock.Add(b.tick)
 	if len(b.reads) == 0 {
 		return 0, b.end
 	}
@@ -38,7 +42,7 @@ func (b *recordedBody) Read(p []byte) (int, error) {
 
 func (b *recordedBody) Close() error { return nil }
 
-func recordedResponse(t *testing.T, reply *js.Object) *http.Response {
+func recordedResponse(t *testing.T, reply *js.Object, clock *time.Time) *http.Response {
 	t.Helper()
 	data := []byte(js.AsString(reply.Get("body")))
 	if reply.Get("encoding") == "base64" {
@@ -49,7 +53,10 @@ func recordedResponse(t *testing.T, reply *js.Object) *http.Response {
 	} else {
 		data = []byte(strings.ToValidUTF8(string(data), "\uFFFD"))
 	}
-	body := &recordedBody{end: io.EOF}
+	body := &recordedBody{end: io.EOF, clock: clock}
+	if tick, ok := reply.Get("tick").(float64); ok {
+		body.tick = time.Duration(tick) * time.Millisecond
+	}
 	switch reply.Get("end") {
 	case "closed":
 		body.end = io.ErrUnexpectedEOF
@@ -183,8 +190,12 @@ func readReply(t *testing.T, line, wantLine string) string {
 	if reply.Get("end") == "refused" {
 		err = request.ConnectionFailure(errors.New("connect ECONNREFUSED 127.0.0.1:443"))
 	} else {
-		completion, err = request.Read(context.Background(), recordedResponse(t, reply), options, func(event provider.Event) error {
-			got = append(got, js.Obj("id", event.ID, "event", event.Type, "data", text(event.Data)))
+		completion, err = request.Read(context.Background(), recordedResponse(t, reply, &clock), options, func(event provider.Event) error {
+			record := js.Obj("event", event.Type, "data", text(event.Data))
+			if in.Request.Route.APIType != "cloudflare" { // whose events have no id
+				record = js.Obj("id", event.ID).Assign(record)
+			}
+			got = append(got, record)
 			return nil
 		})
 	}
@@ -217,7 +228,7 @@ func readReply(t *testing.T, line, wantLine string) string {
 	if completion == nil {
 		return "refuses the response: " + text(failure.Detail)
 	}
-	crashed := failure.Name == "TypeError" || failure.Name == "ZodError"
+	crashed := failure.Name == "TypeError" || failure.Name == "ZodError" || failure.Name == "SyntaxError"
 	events, _ := js.AsArray(want.Get("events"))
 	if crashed && len(events) < len(got) {
 		// The runtime drops what was in flight when it crashed.

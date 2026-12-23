@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -25,6 +26,12 @@ type ModelError struct {
 	observed  bool
 	status    int
 	requestID any
+	// header is the response an AWS error came with. modeled marks an error the
+	// AWS SDK has a class for, first one from the start of a stream.
+	header         http.Header
+	modeled, first bool
+	// unsent marks a request that got no response.
+	unsent bool
 }
 
 func (e *ModelError) Error() string { return e.Message }

@@ -274,9 +274,12 @@ func (s *modelStream) usageEvent(event func(string, any) Event, usage any) Event
 func (s *modelStream) usageMissing(finish, id any) {
 	s.completed.UsageMissing = js.Obj(
 		"apiMode", "chat_completions", "chunkIndex", float64(s.index), "finishReason", finish,
-		"hasUsageMetadata", false, "includeUsageRequested", s.includeUsage, "model", s.model, "provider", s.provider,
+		"hasUsageMetadata", false, "includeUsageRequested", s.includeUsage, "model", s.named(s.model), "provider", s.named(s.provider),
 		"responseId", id, "source", "openai_chat_completions", "terminalEventType", "chat.completion.chunk",
 	)
+	if s.unnamed {
+		s.completed.UsageMissing.Set("includeUsageRequested", js.Undefined)
+	}
 }
 
 func (s *modelStream) chatEvents(chunk any, event func(string, any) Event) []Event {
@@ -397,7 +400,7 @@ func (s *modelStream) toolDeltas(calls []any, qwen bool) []any {
 func (s *modelStream) chatFinish(chunk, item, delta, finish, usage any, event func(string, any) Event) []Event {
 	if blockedByFilter(item) {
 		return []Event{event("error", js.Obj(
-			"body", js.Obj("chunk", chunk, "finishReason", finish, "model", s.model, "provider", s.provider),
+			"body", js.Obj("chunk", chunk, "finishReason", finish, "model", s.named(s.model), "provider", s.named(s.provider)),
 			"message", "Provider blocked the response due to content policy.",
 			"type", "ProviderContentPolicyViolation",
 		))}

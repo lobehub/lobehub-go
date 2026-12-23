@@ -126,10 +126,10 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 
 var smallContextClaude = regexp.MustCompile(`claude-3-opus-20240229|claude-3-haiku-20240307|claude-v2(:1)?$`)
 
-func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model string) any {
+func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model, vendor string) any {
 	limit := payload.Get("max_tokens")
 	if js.Nullish(limit) {
-		limit = c.catalog().maxOutput("anthropic", model)
+		limit = c.catalog().maxOutput(vendor, model)
 	}
 	if js.Truthy(limit) {
 		return limit
@@ -221,7 +221,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 	if value := payload.Get("enabledContextCaching"); !js.IsUndefined(value) {
 		caching = js.Truthy(value)
 	}
-	maxTokens := resolveMessagesMaxTokens(c, payload, model)
+	maxTokens := resolveMessagesMaxTokens(c, payload, model, "anthropic")
 	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model)
 	thinks := thinking != nil && thinking.Get("type") != "disabled"
 
@@ -257,7 +257,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 			conversation = append(conversation, item)
 		}
 	}
-	history, err := c.anthropicHistory(conversation, caching)
+	history, err := c.anthropicHistory(conversation, caching, defaultImageBudget)
 	if err != nil {
 		return nil, err
 	}

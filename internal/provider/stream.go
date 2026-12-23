@@ -37,6 +37,10 @@ type reading struct {
 	// address is the same address in full, deployment the name an Azure model goes by.
 	address    string
 	deployment any
+	// unnamed keeps provider and model out of what the reader reports.
+	unnamed bool
+	// region is where an AWS model runs.
+	region string
 	// invalidKeyType and bizErrorType replace the usual error types.
 	invalidKeyType, bizErrorType string
 	// classifyStream names an error in the stream the vendor's own way.
@@ -48,6 +52,13 @@ type reading struct {
 	refuse func(*ModelError) *Failure
 	// unreachable is the vendor SDK's error for a request without a response.
 	unreachable func(error) *ModelError
+}
+
+func (r *reading) named(value string) any {
+	if r.unnamed {
+		return js.Undefined
+	}
+	return value
 }
 
 // modelStream is the StreamContext of one response and where its events go.

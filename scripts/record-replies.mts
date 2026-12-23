@@ -32,11 +32,14 @@ const STUBS: Record<string, string> = {
   '../executorHelpers': 'offline-server.cts',
   '@lobechat/business-model-runtime': 'offline-router.cts',
   '@lobechat/ssrf-safe-fetch': 'offline-fetch.cts',
+  '@aws-sdk/client-bedrock-runtime': 'offline-sdks.cts',
+  '@azure-rest/ai-inference': 'offline-sdks.cts',
   'google-auth-library': 'offline-google-auth.cts',
 };
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier in STUBS) return { shortCircuit: true, url: here(STUBS[specifier]) };
+    // offline-sdks.cts itself loads the real packages.
+    if (specifier in STUBS && !context.parentURL?.endsWith('package.json')) return { shortCircuit: true, url: here(STUBS[specifier]) };
     if (/\/utils\/uuid$/.test(specifier)) return { shortCircuit: true, url: here('offline-uuid.cts') };
     return next(specifier, context);
   },
@@ -54,8 +57,12 @@ loaders['.ts'] = (module: any, file: string) => {
 };
 
 const state = globalThis as any;
+state.recordRoot = path.resolve(root);
 state.recordDownload = async () => new Response('offline', { status: 404 });
-Date.now = () => 1_766_491_724_000;
+const START = 1_766_491_724_000;
+let clock = START;
+let calls = 0;
+Date.now = () => clock;
 
 interface Reply {
   body: string;
@@ -67,6 +74,8 @@ interface Reply {
   headers?: Record<string, string>;
   status?: number;
   statusText?: string;
+  /** Milliseconds each read takes. */
+  tick?: number;
 }
 let replies: Reply[] = [];
 const respond = (reply: Reply) => {
@@ -74,6 +83,7 @@ const respond = (reply: Reply) => {
     throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:443') });
   const bytes = Buffer.from(reply.body, reply.encoding ?? 'utf8');
   const cuts = [0, ...(reply.cuts ?? []), bytes.length];
+  const call = calls;
   const reads = cuts.slice(1).map((end, i) => bytes.subarray(cuts[i], end)).filter((b) => b.length);
   const stream = new ReadableStream(
     {
@@ -81,6 +91,8 @@ const respond = (reply: Reply) => {
         // Each read is its own task, as on a socket. LobeHub reads a clone of
         // the body too, and an error in the same task would drop the last read.
         await new Promise((resolve) => setImmediate(resolve));
+        // A call that crashed may leave its reads behind.
+        if (call === calls) clock += reply.tick ?? 0;
         const next = reads.shift();
         if (next) controller.enqueue(new Uint8Array(next));
         else if (!reply.end) controller.close();
@@ -105,6 +117,7 @@ globalThis.fetch = (async () => {
   const next = replies.length > 1 ? replies.shift() : replies[0];
   return respond(next!);
 }) as typeof fetch;
+state.recordReply = () => replies[0];
 
 const print = process.stdout.write.bind(process.stdout);
 console.log = console.warn = console.error = console.info = console.debug = () => {};
@@ -120,13 +133,14 @@ const { ServerCallLlmAttempt } = load(
 );
 if (overlaid !== UPSTREAM.length) throw new Error('the upstream sources were not used');
 
+const withoutStack = (json: string) => json.replaceAll(/,"stack":"(?:[^"\\]|\\.)*"/g, '');
 /** An error as JSON, without its stack. */
 const plain = (error: any): any =>
   JSON.parse(
     JSON.stringify(error, (key, value) => (key === 'stack' ? undefined : value)) ?? 'null',
   );
 const describe = (error: any) => ({
-  ...(error instanceof Error && { message: error.message, name: error.name }),
+  ...(error instanceof Error && { message: withoutStack(error.message), name: error.name }),
   ...plain(error),
 });
 
@@ -138,6 +152,8 @@ for (const line of lines) {
     if (typeof value === 'string') process.env[name] = value;
     else delete process.env[name];
   state.recordedIds = 0;
+  clock = START;
+  calls++;
   const { apiType, options: channel, provider } = call.route;
   const events: any[] = [];
   const sent: Uint8Array[] = [];
@@ -201,7 +217,7 @@ for (const line of lines) {
     const event: any = {};
     for (const field of block.split('\n')) {
       const at = field.indexOf(': ');
-      event[field.slice(0, at)] = field.slice(at + 2).replaceAll(/,"stack":"(?:[^"\\]|\\.)*"/g, '');
+      event[field.slice(0, at)] = withoutStack(field.slice(at + 2));
     }
     // A crash can cut the last event short.
     if ('data' in event) events.push(event);

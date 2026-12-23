@@ -5,6 +5,8 @@
  *
  *   tsx scripts/generate-replies.mts <reply set> <seed> <count> > replies.jsonl
  */
+import { crc32 } from 'node:zlib';
+
 const [api, seed, count] = process.argv.slice(2);
 let state = Number(seed) >>> 0;
 const random = () => {
@@ -63,12 +65,15 @@ const damage = (body: string) => {
 const reply = (body: string, extra: any = {}) => {
   const bytes = Buffer.byteLength(body);
   const reads = chance(0.2) ? bytes : int(12);
+  const wholeUntil = set.whole && [...body.matchAll(set.whole)].map((m) => Buffer.byteLength(body.slice(0, m.index + m[0].length)));
   const cuts = [...new Set(Array.from({ length: Math.min(reads, 400) }, () => 1 + int(Math.max(bytes - 1, 1))))]
-    .filter((at) => at < bytes)
+    .map((at) => (wholeUntil ? (wholeUntil.find((end) => end >= at) ?? bytes) : at))
+    .filter((at, i, all) => at < bytes && all.indexOf(at) === i)
     .sort((a, b) => a - b);
   return {
     body,
     ...(cuts.length > 0 && { cuts }),
+    ...(!set.server && chance(0.3) && { tick: 1 + int(900) }),
     ...(chance(0.05) && { end: pick(['closed', 'reset']) }),
     ...extra,
   };
@@ -94,6 +99,7 @@ const errorBody = (): string => {
     () => JSON.stringify({ code, reason: message }),
     () => JSON.stringify({ detail: message }),
     () => JSON.stringify([{ error }]),
+    () => JSON.stringify({ error: { ...error, choices: [{ finish_reason: 'content_filter' }] } }),
     () => JSON.stringify({ error: { code: pick([400, 429, 403]), details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', 'domain': 'googleapis.com', 'metadata': { a: 1 }, 'reason': 'API_KEY_INVALID' }], message: pick([message, 'API key not valid. Please pass a valid API key.', JSON.stringify({ error: { code: 429, message, status: 'X' } })]), status: 'INVALID_ARGUMENT' } }),
     () => message,
     () => `<html>${message}</html>`,
@@ -266,7 +272,7 @@ const claudeStream = () => {
   }
   if (chance(0.03)) add({ error: pick<any>([{ message: 'Overloaded', type: 'overloaded_error' }, { type: 'api_error' }, undefined]), type: 'error' }, pick(['error', 'message_delta']));
   if (chance(0.02)) items.push({ data: pick(['overloaded', 'null', '{"message":"insufficient balance","code":"insufficient_quota"}']), event: 'error' });
-  if (chance(0.02)) add({ choices: [{ delta: { content: 'x' } }], object: 'chat.completion.chunk' }, 'message_delta');
+  if (chance(0.02)) add({ choices: [{ delta: { content: 'x' } }], object: some(0.6, () => 'chat.completion.chunk') }, 'message_delta');
   if (chance(0.01)) items.push({ data: pick(['null', '1', '[]', '{bad']), event: 'message_delta' });
   if (chance(0.92)) add({ delta: { stop_reason: claudeStop(), stop_sequence: null }, type: 'message_delta', usage: claudeUsage() });
   if (chance(0.03)) add({ delta: { stop_reason: claudeStop() }, type: 'message_delta', usage: claudeUsage() });
@@ -403,6 +409,69 @@ const geminiStream = () => {
   return items;
 };
 
+// --- AWS event streams ------------------------------------------------------
+const awsHeader = (name: string, value: string) => {
+  const text = Buffer.from(value);
+  return Buffer.concat([Buffer.from([name.length]), Buffer.from(name), Buffer.from([7, text.length >> 8, text.length & 255]), text]);
+};
+const awsFrame = (headers: Record<string, string>, body: string) => {
+  const head = Buffer.concat(Object.entries(headers).map(([name, value]) => awsHeader(name, value)));
+  if (chance(0.05)) headers = {};
+  const out = Buffer.alloc(16 + head.length + Buffer.byteLength(body));
+  out.writeUInt32BE(out.length, 0);
+  out.writeUInt32BE(head.length, 4);
+  out.writeUInt32BE(crc32(out.subarray(0, 8)), 8);
+  head.copy(out, 12);
+  out.write(body, 12 + head.length);
+  out.writeUInt32BE(crc32(out.subarray(0, -4)), out.length - 4);
+  if (chance(0.002)) out[pick([9, out.length - 1])] ^= 1;
+  return out;
+};
+const awsChunk = (data: string) =>
+  awsFrame(
+    { ':event-type': 'chunk', ':content-type': 'application/json', ':message-type': 'event' },
+    JSON.stringify({ bytes: Buffer.from(data).toString('base64'), ...(chance(0.8) && { p: 'abcd' }) }),
+  );
+const awsOdd = () =>
+  pick([
+    () => awsFrame({ ':exception-type': pick(['throttlingException', 'modelStreamErrorException', 'validationException', 'internalServerException', 'serviceUnavailableException', 'modelTimeoutException']), ':message-type': 'exception', ':content-type': 'application/json' },
+      pick([JSON.stringify({ message: pick(ERRORS) }), JSON.stringify({ message: 'x', originalMessage: 'y', originalStatusCode: 400 }), '{}', ''])),
+    () => awsFrame({ ':exception-type': 'newException', ':message-type': 'exception' }, pick([JSON.stringify({ message: pick(ERRORS) }), ''])),
+    () => awsFrame({ ':error-code': 'InternalError', ':error-message': pick([...ERRORS, '']), ':message-type': 'error' }, ''),
+    () => awsFrame({ ':event-type': 'somethingNew', ':message-type': 'event' }, '{"a":1}'),
+    () => awsChunk(pick(['null', '1', 'not json', '', '[]', '{}'])),
+    () => awsFrame({ ':event-type': 'chunk', ':message-type': 'event' }, '{}'),
+  ])();
+const llamaStream = () => {
+  const items = list(6, () => JSON.stringify({ generation: text(), generation_token_count: 1, prompt_token_count: null, stop_reason: null }));
+  if (chance(0.9)) items.push(JSON.stringify({ 'amazon-bedrock-invocationMetrics': { inputTokenCount: 1, outputTokenCount: 2 }, 'generation': '', 'stop_reason': pick(['stop', 'length', 'stop']) }));
+  return items;
+};
+const awsStream = (llama: boolean) => {
+  const parts = (llama ? llamaStream() : claudeStream().map(({ data }) => data)).map(awsChunk);
+  if (chance(0.12)) parts.splice(int(parts.length + 1), 0, awsOdd());
+  let bytes = Buffer.concat(parts);
+  if (chance(0.04)) bytes = bytes.subarray(0, int(bytes.length));
+  return { body: bytes.toString('base64'), encoding: 'base64', ...(chance(0.5) && bytes.length > 1 && { cuts: [1 + int(bytes.length - 1)] }), ...(chance(0.05) && { end: pick(['closed', 'reset']) }) };
+};
+const awsFailure = () => ({
+  body: pick([JSON.stringify({ message: pick(ERRORS) }), JSON.stringify({ Message: pick(ERRORS) }), JSON.stringify({ __type: 'com.amazon#ValidationException:http://x', message: 'm' }), JSON.stringify({ code: 'ThrottlingException', message: 'Too many' }), '{}', '', '<html>', 'null', JSON.stringify({ message: '' })]),
+  headers: {
+    'content-type': 'application/json', ...(chance(0.7) && { 'x-amzn-requestid': 'req-1' }),
+    ...(chance(0.7) && { 'x-amzn-errortype': pick(['ValidationException', 'ThrottlingException:http://internal.amazon.com/', 'AccessDeniedException', 'NewException', 'ServiceUnavailableException', 'com.amazon.x#ResourceNotFoundException,y']) }),
+  },
+  status: pick([400, 400, 401, 403, 404, 408, 424, 429, 500, 503]),
+});
+
+// --- Cloudflare ------------------------------------------------------------
+const cloudflareStream = () => {
+  const items: Frame[] = list(8, () => ({ data: pick([JSON.stringify({ p: 'abc', response: text() }), JSON.stringify({ response: text() }), JSON.stringify({ response: pick([null, 5, 0, { a: 1 }]), tool_calls: [] }), JSON.stringify({ usage: { prompt_tokens: 1 } }), chance(0.1) ? pick(['null', '1', '{bad']) : '{"response":"x"}']) }));
+  if (chance(0.9)) items.push({ data: '[DONE]' });
+  if (chance(0.1)) items.push({ data: '{"response":"late"}' });
+  return items;
+};
+const cloudflareErrors = () => JSON.stringify({ errors: [{ code: 5007, message: 'No such model' }], messages: [], result: {}, success: false });
+
 // --- sets ------------------------------------------------------------------
 interface Set {
   apiTypes: Record<string, string[]>;
@@ -410,10 +479,32 @@ interface Set {
   message?: () => any;
   options?: Record<string, any[]>;
   payload?: () => any;
+  /** Makes the whole answer for a protocol without server-sent events. */
+  reply?: (model: string) => any;
+  /** Served over a real connection, where reads cannot be timed. */
+  server?: boolean;
   stream: () => Frame[];
+  /** Reads only end behind a match: LobeHub loses text that a read cuts. */
+  whole?: RegExp;
 }
 const ENV = { ANTHROPIC_BETA_HEADERS: null, ANTHROPIC_ENABLE_INLINE_TOOLS: null, ANTHROPIC_MAX_USES: null, OPENAI_SERVICE_TIER_FLEX: null };
 const SETS: Record<string, Set> = {
+  azure: {
+    apiTypes: { azure: ['DeepSeek-V3', 'o1', 'gpt-4o'] },
+    message: chatMessage,
+    options: { azure: [{ baseURL: 'https://r.services.ai.azure.com/models' }, { baseURL: 'https://r.cognitiveservices.azure.com/' }] },
+    server: true,
+    stream: chatStream,
+    whole: /\n/g,
+  },
+  bedrock: {
+    apiTypes: { bedrock: ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'claude-sonnet-4-5', 'meta.llama3-1-70b-instruct-v1:0'] },
+    options: { bedrock: [{}, { region: 'eu-west-1' }] },
+    payload: () => ({ enabledContextCaching: pick([true, false, undefined]), messages: [{ content: 'be kind', role: 'system' }, { content: 'hi', role: 'user' }] }),
+    reply: (model) => (chance(0.12) ? awsFailure() : awsStream(model.startsWith('meta'))),
+    server: true,
+    stream: claudeStream,
+  },
   chat: {
     apiTypes: {
       azureopenai: ['gpt-4o'], deepseek: ['deepseek-chat', 'deepseek-v4-pro'], minimax: ['MiniMax-M2.5'],
@@ -422,6 +513,12 @@ const SETS: Record<string, Set> = {
     },
     message: chatMessage,
     stream: chatStream,
+  },
+  cloudflare: {
+    apiTypes: { cloudflare: ['@cf/meta/llama-3.1-8b-instruct', '@cf/a?b=1'] },
+    options: { cloudflare: ['0123456789abcdef0123456789abcdef', 'https://gateway.ai.test:81/v1/0123456789abcdef0123456789abcdef/gw/workers-ai/'].map((baseURLOrAccountID) => ({ baseURLOrAccountID })) },
+    stream: cloudflareStream,
+    whole: /[^]/gu,
   },
   google: {
     apiTypes: {
@@ -455,11 +552,13 @@ for (let i = 0; i < Number(count); i++) {
   const apiType = pick(Object.keys(set.apiTypes));
   const options = structuredClone(pick(set.options?.[apiType] ?? [{}]));
   if (apiType === 'azureopenai') options.baseURL = 'https://r.openai.azure.com';
-  else if (apiType !== 'vertexai' && chance(0.3) && !options.baseURL) options.baseURL = 'https://relay.example.com/v1';
+  else if (apiType !== 'vertexai' && chance(0.3) && !options.baseURL) options.baseURL = pick(['https://relay.example.com/v1', 'https://relay.example.com/v1', 'https://relay.example.com:8443/v1?tenant=a']);
+  const model = pick(set.apiTypes[apiType]);
   const stream = !set.message ? true : pick([true, true, true, true, true, true, true, false, undefined]);
   let answer: any;
   if (chance(0.01)) answer = { body: '', end: 'refused' };
-  else if (chance(0.12)) answer = reply('', failure());
+  else if (set.reply) answer = set.reply(model);
+  else if (chance(0.12)) answer = reply('', { ...failure(), ...(api === 'cloudflare' && chance(0.3) && { body: cloudflareErrors() }) });
   else if (!stream && chance(0.9))
     answer = reply(damage(JSON.stringify(set.message!())), {
       headers: { 'content-type': pick(['application/json', 'application/json', 'application/json', 'text/plain']) },
@@ -468,7 +567,7 @@ for (let i = 0; i < Number(count); i++) {
   process.stdout.write(
     JSON.stringify({
       v: 1, version: '2.3.11', op: `op_${i}`, seq: 0, step: 0, call: 1, name: `${api}-${seed}-${i}`,
-      payload: { messages: [{ content: 'hi', role: 'user' }], model: pick(set.apiTypes[apiType]), ...set.payload?.(), ...(stream !== undefined && { stream }) },
+      payload: { messages: [{ content: 'hi', role: 'user' }], model, ...set.payload?.(), ...(stream !== undefined && { stream }) },
       route: { apiType, options, provider: chance(0.85) ? apiType : 'custom' },
       env: { ...ENV, ...set.env },
       reply: answer,

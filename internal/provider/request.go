@@ -185,6 +185,12 @@ func (c *conversion) convert() (*Request, error) {
 		return c.generateContent(false, payload)
 	case "vertexai":
 		return c.generateContent(true, payload)
+	case "azure":
+		return c.azureAI(payload)
+	case "bedrock":
+		return c.bedrock(payload)
+	case "cloudflare":
+		return c.cloudflare(payload)
 	}
 	return nil, &UnsupportedError{What: "api type " + c.Route.APIType}
 }
@@ -248,6 +254,8 @@ func (h *headerSet) set(name, value string) {
 	}
 	*h = append(*h, Header{strings.ToLower(name), value})
 }
+
+func (h headerSet) get(name string) string { return (&Request{Headers: h}).Header(name) }
 
 func (h *headerSet) setAll(headers *js.Object) {
 	for name, value := range headers.All() {
