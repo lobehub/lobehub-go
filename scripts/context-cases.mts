@@ -33,6 +33,7 @@ const TOOLS: [string, string[]][] = [
   ['lobe-a2ui', ['render']],
   ['builtin-agent-mail', ['sendMail']],
   ['my mcp/server', ['do it', 'a-very-long-api-name-that-goes-over-the-limit-of-names']],
+  ['forty-characters-long-identifier-of-tool', ['an-api-name-that-gets-replaced-by-its-hash']],
   ['custom-plugin-with-a-really-long-identifier-1234567890', ['fetchEverythingFromEverywhere', 'fetchE']],
 ];
 const MODELS: [string, string][] = [
@@ -47,6 +48,8 @@ export class Cases {
   private serial = 0;
   /** Makes most long results web pages. */
   webby = false;
+  /** Never writes files, so that reads replace reads. */
+  unwritten = false;
   /** Reads documents often. */
   reading = false;
   /** Makes most calls work on files. */
@@ -95,7 +98,7 @@ export class Cases {
   // --- messages ---
 
   attachments = () => {
-    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'data:image/tiff;base64,', 'https://cdn.example.com/a;base64,AAAA', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
+    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'data:image/tiff;base64,', 'data:image/svg+xml,%3Csvg/%3E', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
     return this.opt(0.3, {
       imageList: () => this.some(3, () => ({ alt: this.words(2), id: this.pick(FILE_IDS), url: url(), ...this.opt(0.3, { mimeType: () => this.pick(['image/png', 'image/svg+xml', 'IMAGE/SVG+XML; charset=utf-8', '']) }) })),
       videoList: () => this.some(2, () => ({ alt: 'clip', id: this.pick(FILE_IDS), url: 'https://cdn.example.com/v.mp4' })),
@@ -169,7 +172,9 @@ export class Cases {
     const text = this.content();
     const editor = this.opt(0.1, { editorData: () => ({ root: { children: [{ children: [{ actionCategory: this.pick(['skill', 'tool', 'credential', 'command']), type: 'action-tag' }], type: 'paragraph' }], type: 'root' } }) });
     const extra = [this.chance(0.15) ? this.references() : '', this.chance(editor.editorData ? 0.6 : 0.07) ? this.selected() : ''].filter(Boolean).join('\n');
-    this.tick();
+    // The time a provider keeps its cache.
+    if (this.chance(0.08)) this.clock += this.pick([300_000, 3_600_000]);
+    else this.tick();
     return {
       content: typeof text === 'string' && extra ? `${text}\n${extra}` : text,
       createdAt: this.stamp(),
@@ -186,10 +191,11 @@ export class Cases {
 
   /** One tool call with the result it got. `size` makes results that trimming acts on. */
   call = (size: number, activate?: string[]): { result: Any; tool: Any } => {
-    const [identifier, apis] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
+    const [identifier, all] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
+    const apis = this.unwritten ? all.filter((name) => name !== 'writeFile' && name !== 'editFile') : all;
     const apiName = size > 0 && this.files && this.chance(0.4) ? apis[0] : this.pick(apis);
     const path = this.pick(size > 0 ? ['/w/a.ts', '/w/b.md'] : ['/w/a.ts', '/w/b.md', 'c.txt']);
-    const big = () => (size > 0 && this.chance(0.75) ? this.filler(200 + this.int(size)) : this.words(6));
+    const big = () => (this.chance(0.03) ? this.filler(this.pick([1000, 1001, 2000, 2001])) : size > 0 && this.chance(0.75) ? this.filler(200 + this.int(size)) : this.words(6));
     let args: Any = {};
     let state: Any;
     let content: unknown = big();
@@ -273,7 +279,7 @@ export class Cases {
     const json = JSON.stringify(args);
     const id = this.chance(0.95) ? this.id('call') : 'call_same';
     const tool = {
-      apiName, arguments: this.pick<unknown>([json, json, json, json, json, json, json, json, json.slice(0, -1), '', 'nonsense', this.chance(0.3) ? args : json]), id, identifier, type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
+      apiName, arguments: this.pick<unknown>([json, json, json, json, json, json, JSON.stringify(args, null, 2), json.replaceAll(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`), json.slice(0, -1), json.slice(0, json.length / 2), '', 'nonsense', this.chance(0.3) ? args : json]), id, identifier, type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
       ...this.opt(0.1, { thoughtSignature: () => 'sig' }),
     };
     const result = {
