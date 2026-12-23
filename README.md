@@ -291,6 +291,86 @@ runtime are `refused`.
   for the file succeeds. Such an asset needs `head`: `{"mimeType": "image/png",
   "bytes": 123}` with the response headers, or `null` when the request failed.
 
+### Replay whole turns
+
+`replay-turn` runs a recorded turn through the engine itself: the same Lua on a
+Redis inside the process, with recorded answers, tool results and times. It
+reports what the engine passes to the conversion, and with `-capture` it also
+converts and sends every request like `render-request`.
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nodynamic -trimpath -o replay-turn ./cmd/replay-turn
+./replay-turn -in cmd/replay-turn/testdata/turn.jsonl -out results.jsonl
+```
+
+It takes the options above; without `-capture` nothing is sent, and `-pictures own`
+is refused. `-payloads
+calls.jsonl` also writes the requests as input for `render-request`.
+
+One line of input is one turn. `cmd/replay-turn/testdata/turn.jsonl` is a small
+example. Fields that are not listed are refused, and so are credentials.
+
+| Field | Required | Content |
+| --- | --- | --- |
+| `v`, `op` | yes | `1`, and the operation; it is also the turn's ID |
+| `commit`, `version`, `env`, `assets`, `modelsDev` | no | Passed on to the conversion, as for `render-request`. `env.TOOL_NAME_MAX_LENGTH` also counts for the engine |
+| `start` | yes | `StartRequest` in protobuf JSON, without credentials. Fields that end in `Json` may hold plain JSON instead of text. `context.firstMessagesJson` is not used; when the first request differs from it, that is a warning |
+| `snapshots` | for answers in the history | Context snapshots by message ID. `null` says that there is none; an answer that is not mentioned counts as missing |
+| `iterations` | yes | One entry for each step that asks a model |
+| `toolResults` | with `start.cause` | Results of calls that the history already holds |
+| `interrupted` | no | `true` when the recording ends before the turn did |
+
+An iteration:
+
+| Field | Required | Content |
+| --- | --- | --- |
+| `at` | yes | Time at which the context was built, in milliseconds |
+| `calls` | yes, the last one may have none | Requests of this step in order, each with `answer` or `error` |
+| `assistantMessageId` | unless it is a summary | ID of the answer |
+| `kind` | for a summary | `summary`; `turn` and `closing` are only checked |
+| `step` | no | Compared with the engine's; a difference is a warning |
+| `before` | no | Signals (`SignalRequest`) that arrived after the previous step, in order. `turnId`, `signalId` and `sentAtMs` may be left out, `steer.sentAtMs` not |
+| `toolResults` | for calls that ran | Results in the order in which the calls ended |
+| `revokedSources` | no | Context sources that could not be read any more; none when it is absent |
+| `userMessageId`, `messageGroupId` | no | IDs of the message made from steers, and of the summary |
+
+- `calls[].answer` needs `content`, `reasoning`, `toolCalls`, `finishReason` and
+  `usage`; `null` is fine. `toolCalls` are the ones the model sent: `id`, `type`,
+  `function.name`, `function.arguments`. Optional: `thinking`, `contentParts`,
+  `reasoningParts`, `speed`, `grounding`, `cacheTtlSeconds`, `answerFromThinking`.
+- `calls[].error` is the value the model runtime threw. Without `errorType` it
+  needs `name`. With an `answer` beside it, the reply broke off.
+- `calls[].route` is the channel in the format of `render-request`, by default
+  the one in `start.route` or the last `switchModel`. `calls[].sessionId` is
+  passed on.
+- `toolResults[]` has `toolCallId`, `messageId`, `content` and `success`, and
+  optionally `pluginState`, `error`, `stop`, `metadata` and `contextChanges`, the
+  changed materials by name. `toolCallId` is the one the model gave, even when a
+  request had to rename a repeated one. A call that waits has `deferred` instead of a
+  result, which then arrives in `before` as `toolResult` with the `dispatchId`
+  `<assistantMessageId>/<number of the call, from 0>`. When the tool is asked
+  again after `toolInput`, a second entry holds what it said then. A call that the engine
+  answers itself, for example after a refusal, needs no `success`; its
+  `content` is compared.
+- Large values can be `{"blob": "<sha256>"}` for the text of a file in `-blobs`,
+  or `{"blob": "<sha256>", "json": true}` for its JSON.
+
+The output has a line with `"record": "request"` for each request, and then one
+with `"record": "turn"`. Requests hold `seq`, `step`, `call`, `kind`, `messages`
+and `tools`. Their `status` is `built` without a capture service, otherwise one
+of `render-request`. The turn's is:
+
+| `status` | Meaning |
+| --- | --- |
+| `replayed` | The recording was used up, exactly |
+| `mismatch` | `problems` says what the engine asked for beyond the recording, or what it left |
+| `missing` | `missing` lists absent inputs. The requests before that are still reported |
+| `unsupported` | The recording holds something that cannot be replayed |
+| `failed` | Bad input, or an error of the command |
+
+The exit code is 1 when a turn or request is `mismatch`, `unsupported` or
+`failed`, otherwise 2 when one is `missing`, otherwise 0.
+
 How responses are read is compared the same way, with recorded answers instead
 of a network. After a change of the OSS revision, record the references and
 contexts again:

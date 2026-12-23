@@ -207,12 +207,29 @@ func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
 				e.Viewer.Show(t.id, Update{Kind: "left"})
 			}
 		}()
-		t.live(ctx)
+		_ = t.live(ctx)
 	})
 }
 
-// live runs the turn while it holds the lease.
-func (t *turn) live(process context.Context) {
+// ErrNotDue means that a turn waits for something, or runs elsewhere.
+var ErrNotDue = errors.New("the turn is not due")
+
+// Continue works on one turn that is due until it ends or waits. Nothing else
+// may run on this engine.
+func (e *Engine) Continue(ctx context.Context, id string) error {
+	claim, err := e.ledger.Take(ctx, id)
+	if err != nil {
+		return err
+	}
+	if claim == nil {
+		return ErrNotDue
+	}
+	return e.newTurn(claim).live(ctx)
+}
+
+// live runs the turn while it holds the lease. It returns why the turn broke
+// off.
+func (t *turn) live(process context.Context) error {
 	ctx, cancel := context.WithCancelCause(process)
 	var keeper sync.WaitGroup
 	keeper.Go(func() { t.keep(ctx, cancel) })
@@ -224,9 +241,10 @@ func (t *turn) live(process context.Context) {
 	keeper.Wait()
 	switch {
 	case errors.Is(err, errSettled), errors.Is(err, errHandedOver):
+		return nil
 	case process.Err() != nil:
 		// The process ends in the middle of a step. That is no crash.
-		if err = t.claim.Release(context.WithoutCancel(process), 0, true); err != nil && !errors.Is(err, ledger.ErrLost) {
+		if err := t.claim.Release(context.WithoutCancel(process), 0, true); err != nil && !errors.Is(err, ledger.ErrLost) {
 			t.log.Warn("the turn could not be released", "error", err)
 		}
 	case errors.Is(err, ledger.ErrLost), errors.Is(context.Cause(ctx), ledger.ErrLost):
@@ -236,6 +254,7 @@ func (t *turn) live(process context.Context) {
 		// crash: a turn that always fails like this has to end some day.
 		t.log.Error("the turn broke off", "error", err)
 	}
+	return err
 }
 
 func (t *turn) guarded(ctx context.Context) (err error) {

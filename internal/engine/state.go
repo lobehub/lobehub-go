@@ -177,7 +177,16 @@ func (t *turn) answerID(n int) string {
 	if n == 1 && t.plan.start.GetAssistantMessageId() != "" {
 		return t.plan.start.GetAssistantMessageId()
 	}
-	return messageID(t.id, "assistant", float64(n))
+	return t.rowID(Row{Role: "assistant", ID: messageID(t.id, "assistant", float64(n))})
+}
+
+// rowID settles the ID of a new row.
+func (t *turn) rowID(row Row) string {
+	if t.RowID == nil {
+		return row.ID
+	}
+	row.Turn = t.id
+	return t.RowID(row)
 }
 
 const (

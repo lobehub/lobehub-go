@@ -70,11 +70,11 @@ type place struct {
 	Row    string `json:"row"`
 }
 
-func (t *turn) newPlace() place {
+func (t *turn) newPlace(call object) place {
 	r := t.Round
 	action := fmt.Sprintf("%s/%d", r.Answer, r.Actions)
 	r.Actions++
-	return place{Action: action, Row: messageID("tool", action)}
+	return place{Action: action, Row: t.rowID(Row{Role: "tool", ID: messageID("tool", action), Answer: r.Answer, Call: js.String(call.Get("id"))})}
 }
 
 func (t *turn) toolMetadata(p place) object {
@@ -225,7 +225,7 @@ func (t *turn) refuse(s *step) {
 	for _, item := range s.Calls {
 		call := obj(item)
 		result, row := rules.RefusedResult(one, call)
-		at := t.newPlace()
+		at := t.newPlace(call)
 		rows = append(rows, t.openRow(at, call, row))
 		r.Next = at.Row
 		t.countTool(call, 0, false, 0)

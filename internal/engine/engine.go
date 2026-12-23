@@ -57,8 +57,9 @@ type Request struct {
 	// Attempt counts from 1.
 	Attempt, MaxAttempts int
 	StartedAt            time.Time
-	// Summary marks a request for a summary.
-	Summary bool
+	// Summary marks a request for a summary, Closing the last answer of a run
+	// that reached its limit.
+	Summary, Closing bool
 }
 
 // Models sends requests to models. The error of a call that failed upstream is
@@ -110,6 +111,20 @@ type Update struct {
 	Data         any
 }
 
+// Row is a row that a turn adds to the conversation.
+type Row struct {
+	Turn string
+	// ID is the one the engine derived.
+	ID string
+	// Role is assistant, tool, user or compressedGroup.
+	Role string
+	// Answer is the reply that made a call, Call the ID the model gave it.
+	Answer, Call string
+}
+
+// Awaited is a call that a turn waits for. Row is its message.
+type Awaited struct{ Dispatch, Row, Executor string }
+
 // Claimed describes a turn that begins here or goes on here.
 type Claimed struct {
 	Start *loopv1.StartRequest
@@ -132,6 +147,18 @@ type Config struct {
 	NewID     func() string
 	// Mark returns 24 random hexadecimal digits.
 	Mark func() string
+
+	// What follows lets internal/replay run a turn from a recording. A service
+	// leaves it out.
+
+	// RowID replaces the ID of a new row.
+	RowID func(Row) string
+	// Idle is told when a turn waits for these calls and starts no others, once
+	// for every result. Without calls the turn is between two steps, and reads
+	// its signals next. It returns true after it sent a signal.
+	Idle func(turn string, open []Awaited) bool
+	// After is time.After for the pause before a request is sent again.
+	After func(time.Duration) <-chan time.Time
 }
 
 // Engine runs the turns that the ledger hands out.
@@ -149,6 +176,9 @@ func New(l *ledger.Ledger, c Config) *Engine {
 		_, _ = rand.Read(mark[:])
 		return hex.EncodeToString(mark[:])
 	})
+	if c.After == nil {
+		c.After = time.After
+	}
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}

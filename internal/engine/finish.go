@@ -135,7 +135,7 @@ func (t *turn) withdraw() {
 			default:
 				var rows []store.NewTool
 				for _, call := range s.Calls {
-					rows = append(rows, t.openRow(t.newPlace(), obj(call), rules.AbortedRow(obj(call)).Without("role", "plugin", "tool_call_id")))
+					rows = append(rows, t.openRow(t.newPlace(obj(call)), obj(call), rules.AbortedRow(obj(call)).Without("role", "plugin", "tool_call_id")))
 				}
 				t.write(write{Tools: rows, Parent: t.Round.Answer})
 			}

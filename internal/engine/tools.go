@@ -92,6 +92,8 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 		draining = t.draining
 		patience <-chan time.Time
 		seen     rules.Discoveries
+		// told is set once Idle knows what the turn waits for.
+		told = false
 	)
 	for {
 		if err = t.startCalls(ctx, s, lanes, busy, func(i int, request *loopv1.ExecuteToolRequest) {
@@ -122,10 +124,17 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 				break
 			}
 		}
+		if t.Idle != nil && !told {
+			told = true
+			if t.Idle(t.id, t.awaited(s, busy)) {
+				nudge(t.signaled)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return false, context.Cause(ctx)
 		case o := <-outcomes:
+			told = false
 			delete(busy, o.at)
 			if r := s.Runs[o.at]; r.Status == settled || r.Attempt != o.attempt {
 				continue
@@ -155,9 +164,11 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 				t.cancelCalls(ctx, s, busy, outcomes, &seen)
 				return false, errStopped
 			}
+			open := t.awaited(s, busy)
 			if err = t.useResults(s); err != nil {
 				return false, err
 			}
+			told = told && len(t.awaited(s, busy)) == len(open)
 			for i := range busy {
 				if s.Runs[i].Status == settled {
 					delete(busy, i)
@@ -180,6 +191,16 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 	return false, nil
 }
 
+// awaited are the calls that run now.
+func (t *turn) awaited(s *step, busy map[int]bool) (out []Awaited) {
+	for i, r := range s.Runs {
+		if r.Status != settled && (busy[i] || r.Reason == "client") {
+			out = append(out, Awaited{Dispatch: r.Action, Row: r.Row, Executor: t.executor(obj(s.Calls[i]))})
+		}
+	}
+	return out
+}
+
 func (t *turn) settledAll(s *step) bool {
 	return !slices.ContainsFunc(s.Runs, func(r *run) bool { return r.Status != settled })
 }
@@ -189,7 +210,7 @@ func (t *turn) openCalls(s *step) {
 	s.Usage, s.Cost = t.Usage, t.Cost
 	var rows []store.NewTool
 	for _, item := range s.Calls {
-		r := &run{place: t.newPlace(), Attempt: 1}
+		r := &run{place: t.newPlace(obj(item)), Attempt: 1}
 		rows = append(rows, t.openRow(r.place, obj(item), js.Obj()))
 		s.Runs = append(s.Runs, r)
 	}
@@ -413,7 +434,8 @@ func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRe
 	}
 	patience := time.Now().Add(outageTime)
 	for wait := 200 * time.Millisecond; ; wait = min(2*wait, 5*time.Second) {
-		attempt, cancel := context.WithDeadline(ctx, time.UnixMilli(request.GetDeadlineMs()).Add(replyTime))
+		left := time.Duration(request.GetDeadlineMs()-t.millis()) * time.Millisecond
+		attempt, cancel := context.WithTimeout(ctx, left+replyTime)
 		err := on.ExecuteTool(attempt, request, receive)
 		cancel()
 		if o.result != nil || o.deferred != nil {
