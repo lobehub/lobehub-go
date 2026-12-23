@@ -19,6 +19,7 @@ import (
 type slowHost struct {
 	*planHost
 	frames   int
+	calls    []*v1.ToolCall // proposed by the first answer
 	gap      time.Duration
 	sync     func(n int32) (*v1.SyncResponse, error)
 	claim    func(n int32) error
@@ -58,6 +59,9 @@ func (h *slowHost) StreamModel(ctx context.Context, r *connect.Request[v1.Stream
 		if i == h.frames-1 {
 			out.Complete, out.FinishReason = true, "stop"
 			out.Evidence = &v1.RequestEvidence{Digest: q.PlanDigest, Disposition: "sent"}
+			if q.IterationNo == 1 && len(h.calls) > 0 {
+				out.ToolCalls, out.FinishReason = h.calls, "tool_calls"
+			}
 		}
 		if err := s.Send(out); err != nil {
 			return err

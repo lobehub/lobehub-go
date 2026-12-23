@@ -168,6 +168,16 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 		if t.state.NextIntent != "interrupted" && b.DeadlineMs > 0 && time.Now().UnixMilli() >= b.DeadlineMs && t.state.NextIntent != "stopped" {
 			t.state.NextIntent = "deadline"
 		}
+		if t.draining() && (t.state.NextIntent == "model" || t.state.NextIntent == "actions") {
+			// Tools already running here finish first and keep their receipts.
+			if t.early == nil {
+				return t.handOver()
+			}
+			if err = t.waitTools(ctx); err != nil {
+				return err
+			}
+			continue
+		}
 		switch {
 		case t.state.NextIntent == "interrupted":
 			err = t.seal(ctx)
@@ -300,6 +310,14 @@ func (t *turn) restore() error {
 	t.state.DispatchSeq = max(t.state.DispatchSeq, uint64(len(t.state.Runs)))
 	r.Commands = nil
 	return nil
+}
+
+// handOver leaves the remaining steps to another worker during a rollout.
+func (t *turn) handOver() error {
+	if err := t.checkpoint(running); err != nil {
+		return err
+	}
+	return errHandover
 }
 
 func (t *turn) checkpoint(next phase) error {

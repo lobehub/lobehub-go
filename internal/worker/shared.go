@@ -87,7 +87,7 @@ func (s *Service) listenHints(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.stop:
+		case <-s.idle:
 			return
 		case event, ok := <-events:
 			if !ok {

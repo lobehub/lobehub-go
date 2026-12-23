@@ -28,6 +28,7 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_GATEWAY_INTERNAL_URL` | Worker | Private gateway HTTP(S) base, e.g. `http://127.0.0.1:8081` |
 | `LOOP_WORKER_ADDR` | Worker | Listen address, defaults to `:8080` |
 | `LOOP_CONCURRENCY` | Worker | Concurrent turns, defaults to 8 |
+| `LOOP_SHUTDOWN_GRACE` | Worker | How long answers and tools in flight may finish after SIGTERM, defaults to `10m`. The platform's own termination grace period must be longer |
 | `LOOP_WORKER_METRICS_TOKEN` | Worker, monitoring | Optional dedicated read-only credential for private metrics |
 | `LOOP_GATEWAY_ADDR` | Gateway | Listen address, defaults to `:8081` |
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |

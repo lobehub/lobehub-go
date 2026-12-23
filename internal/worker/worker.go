@@ -43,7 +43,9 @@ type Service struct {
 	views           sync.Map // operation ID -> *liveView
 	signals         sync.Map // durable job key -> chan struct{}
 	notify          chan struct{}
-	stop            chan struct{}
+	stop            chan struct{} // no new claims
+	idle            chan struct{} // the last claimed turn has left this worker
+	turns           sync.WaitGroup
 	once            sync.Once
 	ready           atomic.Bool
 	active          atomic.Int64
@@ -90,7 +92,7 @@ func New(cfg Config) (*Service, error) {
 	pools := newRPCPools(cfg.Concurrency)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
-		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), cancel: cancel,
+		cfg: cfg, store: store, shared: shared, notify: make(chan struct{}, 1), stop: make(chan struct{}), idle: make(chan struct{}), cancel: cancel,
 		pools:   pools,
 		host:    rpc.NewTurnServiceClient(pools.control, cfg.HostURL, connect.WithReadMaxBytes(16<<20)),
 		adapter: rpc.NewAdapterServiceClient(pools.stream, cfg.AdapterURL, connect.WithReadMaxBytes(16<<20)),
@@ -148,10 +150,21 @@ func (s *Service) Handler() http.Handler {
 	return mux
 }
 
-// Drain stops new claims. Shutdown cancels in-flight RPCs after the grace
-// period. Recovery uses the last synced phase and never replays a model call.
+// Drain stops new claims. A running turn finishes the answer or tools already
+// in flight, then hands its remaining steps to another worker. Shutdown cancels
+// what is still in flight after the grace period. Recovery uses the last synced
+// phase and never replays a model call.
 func (s *Service) Drain() {
 	s.once.Do(func() { s.ready.Store(false); close(s.stop) })
+}
+
+func (s *Service) draining() bool {
+	select {
+	case <-s.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) Shutdown(ctx context.Context) error {
@@ -195,8 +208,10 @@ func (s *Service) run(ctx context.Context) {
 			counts[last]++
 			s.active.Add(1)
 			s.wg.Add(1)
+			s.turns.Add(1)
 			go func() {
 				defer s.wg.Done()
+				defer s.turns.Done()
 				s.observe(mQueue, time.Since(time.Unix(0, j.Due)))
 				defer func() { s.active.Add(-1); finished <- key }()
 				deadline, cancel := context.WithTimeout(ctx, s.cfg.TurnTimeout)
@@ -206,6 +221,12 @@ func (s *Service) run(ctx context.Context) {
 				cancel()
 				<-finishedLease
 				if errors.Is(err, errSuperseded) {
+					return
+				}
+				if errors.Is(err, errHandover) {
+					if err = s.store.retry(j, 0); err != nil {
+						slog.Error("cannot hand over turn", "turn", j.Turn)
+					}
 					return
 				}
 				code := connect.CodeOf(err)
@@ -233,6 +254,9 @@ func (s *Service) run(ctx context.Context) {
 		}
 		select {
 		case <-s.stop:
+			// Running turns still need inbox hints, live views and drafts.
+			s.turns.Wait()
+			close(s.idle)
 			return
 		case <-s.notify:
 		case key := <-finished:

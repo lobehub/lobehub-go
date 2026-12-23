@@ -32,6 +32,7 @@ var (
 	errAbsent     = errors.New("execution missing")
 	errCorrupt    = errors.New("inconsistent durable checkpoint")
 	errSuperseded = errors.New("execution lease superseded")
+	errHandover   = errors.New("worker draining")
 	errBusy       = errors.New("execution already held")
 )
 
