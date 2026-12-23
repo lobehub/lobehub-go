@@ -754,11 +754,15 @@ func (x *RecordReceiptRequest) GetGrant() string {
 }
 
 type RecordReceiptResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       uint64                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
-	AcceptedSeq   uint64                 `protobuf:"varint,2,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
-	Duplicate     bool                   `protobuf:"varint,3,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	OwnerTurn     string                 `protobuf:"bytes,4,opt,name=owner_turn,json=ownerTurn,proto3" json:"owner_turn,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Version     uint64                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	AcceptedSeq uint64                 `protobuf:"varint,2,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
+	Duplicate   bool                   `protobuf:"varint,3,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	OwnerTurn   string                 `protobuf:"bytes,4,opt,name=owner_turn,json=ownerTurn,proto3" json:"owner_turn,omitempty"`
+	// Set when the host shortened a long result, for example one that a device
+	// sent directly to the worker. It replaces the content of the receipt for
+	// the model. The host archived the full text if the run can read it.
+	Content       *string `protobuf:"bytes,5,opt,name=content,proto3,oneof" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -817,6 +821,13 @@ func (x *RecordReceiptResponse) GetDuplicate() bool {
 func (x *RecordReceiptResponse) GetOwnerTurn() string {
 	if x != nil {
 		return x.OwnerTurn
+	}
+	return ""
+}
+
+func (x *RecordReceiptResponse) GetContent() string {
+	if x != nil && x.Content != nil {
+		return *x.Content
 	}
 	return ""
 }
@@ -1102,13 +1113,16 @@ const file_lobehub_loop_v1_action_proto_rawDesc = "" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1b\n" +
 	"\taction_id\x18\x03 \x01(\tR\bactionId\x122\n" +
 	"\areceipt\x18\x04 \x01(\v2\x18.lobehub.loop.v1.ReceiptR\areceipt\x12\x14\n" +
-	"\x05grant\x18\x05 \x01(\tR\x05grant\"\x91\x01\n" +
+	"\x05grant\x18\x05 \x01(\tR\x05grant\"\xbc\x01\n" +
 	"\x15RecordReceiptResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12!\n" +
 	"\faccepted_seq\x18\x02 \x01(\x04R\vacceptedSeq\x12\x1c\n" +
 	"\tduplicate\x18\x03 \x01(\bR\tduplicate\x12\x1d\n" +
 	"\n" +
-	"owner_turn\x18\x04 \x01(\tR\townerTurn\"\xad\x02\n" +
+	"owner_turn\x18\x04 \x01(\tR\townerTurn\x12\x1d\n" +
+	"\acontent\x18\x05 \x01(\tH\x00R\acontent\x88\x01\x01B\n" +
+	"\n" +
+	"\b_content\"\xad\x02\n" +
 	"\x11InvokeToolRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1b\n" +
@@ -1195,6 +1209,7 @@ func file_lobehub_loop_v1_action_proto_init() {
 	}
 	file_lobehub_loop_v1_plan_proto_init()
 	file_lobehub_loop_v1_action_proto_msgTypes[5].OneofWrappers = []any{}
+	file_lobehub_loop_v1_action_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
