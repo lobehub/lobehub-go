@@ -42,7 +42,7 @@ type errorPattern struct {
 	providers       []any
 	text            string
 	anyCase         bool
-	regex           *regexp.Regexp
+	regex           *js.Regexp
 }
 
 type errorTable struct {
@@ -69,12 +69,9 @@ var errorCodes = sync.OnceValue(func() errorTable {
 		}
 		next.providers, _ = js.AsArray(row.Get("provider"))
 		if source := js.AsString(row.Get("regex")); source != "" {
-			if next.anyCase {
-				source = "(?i)" + source
-			}
-			next.regex = regexp.MustCompile(source)
+			next.regex = js.MustRegexp(source, next.anyCase)
 		} else if next.anyCase {
-			next.text = strings.ToLower(next.text)
+			next.text = js.ToLower(next.text)
 		}
 		table.patterns = append(table.patterns, next)
 	}
@@ -86,7 +83,7 @@ func matchError(errorType, message, provider string) string {
 	if message == "" {
 		return ""
 	}
-	lower := strings.ToLower(message)
+	lower := js.ToLower(message)
 	for _, p := range errorCodes().patterns {
 		if p.errorType != "" && p.errorType != errorType {
 			continue
@@ -96,7 +93,7 @@ func matchError(errorType, message, provider string) string {
 		}
 		switch {
 		case p.regex != nil:
-			if !p.regex.MatchString(message) {
+			if !p.regex.Test(message) {
 				continue
 			}
 		case p.anyCase:
@@ -125,8 +122,9 @@ func classify(message string) string { return matchError("", message, "") }
 
 var leadingStatus = regexp.MustCompile(`^` + jsSpace + `*([45]\d{2})\b`)
 
-// refineError is refineErrorCode, "" when the assigned type stays.
-func refineError(errorType, message, provider string, status int) string {
+// RefineError is refineErrorCode, "" when the assigned type stays. The status is
+// Undefined when the upstream gave none.
+func RefineError(errorType, message, provider string, status any) string {
 	switch errorType {
 	case "AgentRuntimeError", "ProviderBizError", "UpstreamHttpError", "500":
 	default:
@@ -138,28 +136,29 @@ func refineError(errorType, message, provider string, status int) string {
 	if errorType != "ProviderBizError" {
 		return ""
 	}
-	if status == 0 {
+	code, known := status.(float64)
+	if !known {
 		if m := leadingStatus.FindStringSubmatch(message); m != nil {
-			status, _ = strconv.Atoi(m[1])
+			code, _ = strconv.ParseFloat(m[1], 64)
 		}
 	}
 	switch {
-	case status == 429:
+	case code == 429:
 		return "RateLimitExceeded"
-	case status == 402:
+	case code == 402:
 		return "InsufficientQuota"
-	case status == 413:
+	case code == 413:
 		return "RequestBodyTooLarge"
-	case status >= 500 && status <= 599:
+	case code >= 500 && code <= 599:
 		return "ProviderServiceUnavailable"
-	case status >= 400 && status <= 499:
+	case code >= 400 && code <= 499:
 		return "UpstreamHttpError"
 	}
 	return ""
 }
 
-// quotaCode is getUpstreamQuotaCode.
-func quotaCode(body any) string {
+// QuotaCode is getUpstreamQuotaCode.
+func QuotaCode(body any) string {
 	for range 3 {
 		detail := js.AsObject(body)
 		if detail == nil {
@@ -401,7 +400,7 @@ func (r *reading) openAIFailure(e *ModelError) *Failure {
 	if assumed == "" {
 		assumed = r.bizError()
 	}
-	if refined := refineError(assumed, text, r.provider, 0); refined != "" {
+	if refined := RefineError(assumed, text, r.provider, js.Undefined); refined != "" {
 		assumed = refined
 	}
 	return fail(assumed, result, e.Message)

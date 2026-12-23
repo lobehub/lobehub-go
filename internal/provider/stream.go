@@ -207,7 +207,7 @@ func (e *ModelError) parsePosition() any {
 // stands for an error thrown while the response was read.
 func (s *modelStream) streamFailure(e *ModelError, classify func(*js.Object) string) *js.Object {
 	data := js.Obj("message", e.Message)
-	quota := quotaCode(js.Obj("code", e.code, "error", e.body))
+	quota := QuotaCode(js.Obj("code", e.code, "error", e.body))
 	if quota != "" {
 		data.Set("code", quota)
 	}
