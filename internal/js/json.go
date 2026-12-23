@@ -1,6 +1,8 @@
 package js
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -21,7 +23,7 @@ func Parse(text string) (any, error) {
 	}
 	p.space()
 	if p.at < len(p.text) {
-		return nil, p.unexpected()
+		return nil, p.broken("Unexpected non-whitespace character after")
 	}
 	return value, nil
 }
@@ -31,13 +33,6 @@ const maxDepth = 5000
 type parser struct {
 	text string
 	at   int
-}
-
-func (p *parser) unexpected() error {
-	if p.at >= len(p.text) {
-		return errors.New("unexpected end of JSON input")
-	}
-	return fmt.Errorf("unexpected token at position %d", p.at)
 }
 
 func (p *parser) space() {
@@ -52,10 +47,12 @@ func (p *parser) space() {
 }
 
 func (p *parser) literal(word string, value any) (any, error) {
-	if !strings.HasPrefix(p.text[p.at:], word) {
-		return nil, p.unexpected()
+	for i := range len(word) {
+		if p.at >= len(p.text) || p.text[p.at] != word[i] {
+			return nil, p.unexpected()
+		}
+		p.at++
 	}
-	p.at += len(word)
 	return value, nil
 }
 
@@ -93,10 +90,13 @@ func (p *parser) object(depth int) (any, error) {
 		p.at++
 		return o, nil
 	}
-	for {
+	for first := true; ; first = false {
 		p.space()
 		if p.at >= len(p.text) || p.text[p.at] != '"' {
-			return nil, p.unexpected()
+			if first {
+				return nil, p.broken("Expected property name or '}'")
+			}
+			return nil, p.broken("Expected double-quoted property name")
 		}
 		key, err := p.str()
 		if err != nil {
@@ -104,7 +104,7 @@ func (p *parser) object(depth int) (any, error) {
 		}
 		p.space()
 		if p.at >= len(p.text) || p.text[p.at] != ':' {
-			return nil, p.unexpected()
+			return nil, p.broken("Expected ':' after property name")
 		}
 		p.at++
 		p.space()
@@ -115,7 +115,7 @@ func (p *parser) object(depth int) (any, error) {
 		o.Set(key, value)
 		p.space()
 		if p.at >= len(p.text) {
-			return nil, p.unexpected()
+			return nil, p.broken("Expected ',' or '}' after property value")
 		}
 		switch p.text[p.at] {
 		case ',':
@@ -124,7 +124,7 @@ func (p *parser) object(depth int) (any, error) {
 			p.at++
 			return o, nil
 		default:
-			return nil, p.unexpected()
+			return nil, p.broken("Expected ',' or '}' after property value")
 		}
 	}
 }
@@ -146,7 +146,7 @@ func (p *parser) array(depth int) (any, error) {
 		items = append(items, value)
 		p.space()
 		if p.at >= len(p.text) {
-			return nil, p.unexpected()
+			return nil, p.broken("Expected ',' or ']' after array element")
 		}
 		switch p.text[p.at] {
 		case ',':
@@ -155,7 +155,7 @@ func (p *parser) array(depth int) (any, error) {
 			p.at++
 			return items, nil
 		default:
-			return nil, p.unexpected()
+			return nil, p.broken("Expected ',' or ']' after array element")
 		}
 	}
 }
@@ -175,13 +175,16 @@ func (p *parser) number() (any, error) {
 	}
 	if p.at < len(p.text) && p.text[p.at] == '0' {
 		p.at++
+		if p.at < len(p.text) && p.text[p.at] >= '0' && p.text[p.at] <= '9' {
+			return nil, p.unexpected()
+		}
 	} else if p.digits() == 0 {
-		return nil, p.unexpected()
+		return nil, p.broken("No number after minus sign")
 	}
 	if p.at < len(p.text) && p.text[p.at] == '.' {
 		p.at++
 		if p.digits() == 0 {
-			return nil, p.unexpected()
+			return nil, p.broken("Unterminated fractional number")
 		}
 	}
 	if p.at < len(p.text) && (p.text[p.at] == 'e' || p.text[p.at] == 'E') {
@@ -190,7 +193,7 @@ func (p *parser) number() (any, error) {
 			p.at++
 		}
 		if p.digits() == 0 {
-			return nil, p.unexpected()
+			return nil, p.broken("Exponent part is missing a number")
 		}
 	}
 	// A value outside the double range becomes an infinity, as in JavaScript.
@@ -213,23 +216,30 @@ func (p *parser) str() (string, error) {
 		case c == '\\':
 			return p.escaped(start)
 		case c < 0x20:
-			return "", p.unexpected()
+			return "", p.broken("Bad control character in string literal")
 		}
 		p.at++
 	}
-	return "", p.unexpected()
+	return "", p.broken("Unterminated string")
 }
 
 func (p *parser) hex4() (rune, bool) {
-	if p.at+4 > len(p.text) {
-		return 0, false
+	n := rune(0)
+	for range 4 {
+		if p.at >= len(p.text) {
+			return 0, false
+		}
+		digit := strings.IndexByte("0123456789abcdefABCDEF", p.text[p.at])
+		if digit < 0 {
+			return 0, false
+		}
+		if digit > 15 {
+			digit -= 6
+		}
+		n = n<<4 | rune(digit)
+		p.at++
 	}
-	n, err := strconv.ParseUint(p.text[p.at:p.at+4], 16, 32)
-	if err != nil {
-		return 0, false
-	}
-	p.at += 4
-	return rune(n), true
+	return n, true
 }
 
 func (p *parser) escaped(start int) (string, error) {
@@ -242,7 +252,7 @@ func (p *parser) escaped(start int) (string, error) {
 			return b.String(), nil
 		}
 		if c < 0x20 {
-			return "", p.unexpected()
+			return "", p.broken("Bad control character in string literal")
 		}
 		if c != '\\' {
 			b.WriteByte(c)
@@ -271,14 +281,14 @@ func (p *parser) escaped(start int) (string, error) {
 		case 'u':
 			r, ok := p.hex4()
 			if !ok {
-				return "", p.unexpected()
+				return "", p.broken("Bad Unicode escape")
 			}
 			if r >= 0xD800 && r < 0xDC00 && strings.HasPrefix(p.text[p.at:], `\u`) {
 				back := p.at
 				p.at += 2
 				low, ok := p.hex4()
 				if !ok {
-					return "", p.unexpected()
+					return "", p.broken("Bad Unicode escape")
 				}
 				if low >= 0xDC00 && low < 0xE000 {
 					b.WriteRune((r-0xD800)<<10 + (low - 0xDC00) + 0x10000)
@@ -289,10 +299,13 @@ func (p *parser) escaped(start int) (string, error) {
 			writeUnit(&b, r)
 		default:
 			p.at--
-			return "", p.unexpected()
+			if r, _ := utf8.DecodeRuneInString(p.text[p.at:]); r > 0xFF {
+				return "", p.unexpected()
+			}
+			return "", p.broken("Bad escaped character")
 		}
 	}
-	return "", p.unexpected()
+	return "", p.broken("Unterminated string")
 }
 
 // writeUnit appends one UTF-16 code unit, keeping a surrogate as three bytes.
@@ -465,4 +478,13 @@ func AppendNumber(out []byte, n float64) []byte {
 		out = strconv.AppendInt(out, int64(exponent), 10)
 	}
 	return out
+}
+
+// Indented is JSON.stringify(value, null, 2).
+func Indented(value any) string {
+	var out bytes.Buffer
+	if err := json.Indent(&out, Stringify(value), "", "  "); err != nil {
+		panic(err)
+	}
+	return out.String()
 }

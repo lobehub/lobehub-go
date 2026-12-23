@@ -33,6 +33,10 @@ type openAIRuntime struct {
 	responses func(*conversion, *js.Object) *js.Object
 	// responsesAnchoring picks how the Responses API declares activated tools.
 	responsesAnchoring func(c *conversion, base, model string) string
+	// chat reads the response; the zero value reads it as OpenAI's.
+	chat *chatReader
+	// refuse replaces the usual classification of a failed call.
+	refuse func(*reading, *ModelError) *Failure
 }
 
 // badInput is an error the TypeScript runtime throws before the request.
@@ -125,7 +129,34 @@ func (c *conversion) openAI(runtime openAIRuntime, payload, plan *js.Object) (*R
 		usage = js.Obj("include_usage", true)
 	}
 	body.Set("stream_options", usage).Set("model", c.requestModelValue(body.Get("model"), model))
-	return c.openAIRequest(base, "/chat/completions", "*/*", body), nil
+	request := c.openAIRequest(base, "/chat/completions", "*/*", body)
+	request.reading = c.openAIReading(runtime, base)
+	request.reading.streaming = js.Truthy(handled.Get("stream"))
+	request.reading.includeUsage = !js.IsUndefined(usage)
+	request.reading.thoughtScope = c.signatureScope("thought_signature", c.requestModel(requested, model), "chat_completions")
+	reader := openAIChat(nil)
+	if runtime.chat != nil {
+		reader = *runtime.chat
+	}
+	request.reading.open = reader.open
+	return request, nil
+}
+
+// openAIReading is what reading any response of an OpenAI-compatible runtime needs.
+func (c *conversion) openAIReading(runtime openAIRuntime, base string) *reading {
+	model := js.AsString(c.Payload.Get("model"))
+	r := &reading{
+		provider: c.Route.Provider, model: model, pricing: c.catalog().pricing(c.Route.Provider, model),
+		endpoint: base, address: base, deployment: c.Payload.Get("deploymentName"), unreachable: unreachable,
+	}
+	if base != runtime.baseURL {
+		r.endpoint = desensitizeURL(base)
+	}
+	r.refuse = r.openAIFailure
+	if runtime.refuse != nil {
+		r.refuse = func(e *ModelError) *Failure { return runtime.refuse(r, e) }
+	}
+	return r
 }
 
 func (c *conversion) user() any {

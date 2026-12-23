@@ -105,7 +105,12 @@ func (c *conversion) openAIResponses(runtime openAIRuntime, payload, plan *js.Ob
 	body.Set("safety_identifier", c.user())
 	body = withModelSampling(body)
 	body.Set("model", c.requestModelValue(body.Get("model"), logical))
-	return c.openAIRequest(base, "/responses", "", body), nil
+	request := c.openAIRequest(base, "/responses", "", body)
+	request.reading = c.openAIReading(runtime, base)
+	request.reading.streaming = stream == true
+	request.reading.reasoningScope = c.signatureScope("reasoning", upstream, "responses")
+	request.reading.open = (*modelStream).openResponses
+	return request, nil
 }
 
 // responsesInput is convertOpenAIResponseInputs with strict tool pairing.

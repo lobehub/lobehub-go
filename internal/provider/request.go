@@ -60,6 +60,8 @@ type Request struct {
 	URL     string
 	Headers []Header
 	Body    []byte
+
+	reading *reading
 }
 
 // Header returns the value of a header, matched without letter case.

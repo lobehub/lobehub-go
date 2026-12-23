@@ -203,7 +203,7 @@ func (c *conversion) azureOpenAI(payload, plan *js.Object) (*Request, error) {
 	u.Path, u.RawPath, u.RawQuery, u.Fragment = path+"/openai/v1", "", "", ""
 	return c.openAI(openAIRuntime{
 		baseURL: u.String(), fixedBase: true, useResponsesModels: responsesOnlyModels,
-		payload: azurePayload, responses: azureResponsesPayload,
+		payload: azurePayload, responses: azureResponsesPayload, refuse: azureFailure,
 		responsesAnchoring: func(c *conversion, base, model string) string {
 			return c.responsesAnchoringFor(base, model, "AZURE_OPENAI_RESPONSES_TOOL_ANCHORING")
 		},

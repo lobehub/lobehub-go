@@ -1,0 +1,404 @@
+/**
+ * Generates upstream responses that reach the branches of the response parsing,
+ * to compare internal/provider with the TypeScript runtime. The same seed gives
+ * the same responses.
+ *
+ *   tsx scripts/generate-replies.mts <reply set> <seed> <count> > replies.jsonl
+ */
+const [api, seed, count] = process.argv.slice(2);
+let state = Number(seed) >>> 0;
+const random = () => {
+  state = (state + 0x6d_2b_79_f5) >>> 0;
+  let t = state;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+};
+const chance = (p: number) => random() < p;
+const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+const int = (max: number) => Math.floor(random() * max);
+const some = <T,>(p: number, value: () => T): T | undefined => (chance(p) ? value() : undefined);
+const list = <T,>(max: number, value: (index: number) => T) =>
+  Array.from({ length: int(max + 1) }, (_, i) => value(i));
+
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+const TEXTS = [
+  'Hello', ' world', '你好 🌍', '', ' ', '\n', 'a\ud83d', '"q"\\', '<b>&', '\u2028x', '<think>', '</think>', 'x</think>y',
+  '<think>why', 'a</think>b</think>c', `![a](${PNG})`, ` pre ![a]( ${PNG} ) post ![](${PNG})`, '![a](https://x.test/a.png)', 'done.',
+];
+const text = () => pick(TEXTS);
+const count10 = () => pick([0, 1, 2, 10, 128, 4096, 40_000, 250_000, int(1_000_000)]);
+const ERRORS = [
+  'Rate limit reached for requests', 'insufficient balance', 'This model\'s maximum context length is 8192 tokens',
+  'Your account has been deactivated', 'something odd', 'Invalid API key', 'Input is too long for requested model',
+  'model overloaded, please retry', '余额不足', 'The model `x` does not exist', '429 too many', 'fetch failed', 'location is not supported',
+];
+
+// --- framing ---------------------------------------------------------------
+interface Frame {
+  data: string;
+  event?: string;
+}
+const frames = (items: Frame[], { bare = 0.05 } = {}) => {
+  const style = chance(0.75) ? '\n' : pick(['\r\n', '\r']);
+  let body = '';
+  for (const { data, event } of items) {
+    if (chance(0.04)) body += `: ping${style}`;
+    if (chance(0.03)) body += `id: 7${style}retry: 10${style}`;
+    if (event !== undefined && !chance(bare)) body += `event: ${event}${style}`;
+    const parts = chance(0.03) && data.startsWith('{"') ? ['{', data.slice(1)] : [data];
+    for (const part of parts) body += `data:${chance(0.92) ? ' ' : ''}${part}${style}`;
+    body += style;
+    if (chance(0.02)) body += style;
+  }
+  // Some relays leave out the last blank line.
+  return chance(0.04) ? body.trimEnd() : body;
+};
+const damage = (body: string) => {
+  if (chance(0.05)) return body.slice(0, int(body.length));
+  if (chance(0.03)) return body.replace('{', pick(['{,', '', '{"a"}', '<html>']));
+  return body;
+};
+const reply = (body: string, extra: any = {}) => {
+  const bytes = Buffer.byteLength(body);
+  const reads = chance(0.2) ? bytes : int(12);
+  const cuts = [...new Set(Array.from({ length: Math.min(reads, 400) }, () => 1 + int(Math.max(bytes - 1, 1))))]
+    .filter((at) => at < bytes)
+    .sort((a, b) => a - b);
+  return {
+    body,
+    ...(cuts.length > 0 && { cuts }),
+    ...(chance(0.05) && { end: pick(['closed', 'reset']) }),
+    ...extra,
+  };
+};
+
+// --- failures --------------------------------------------------------------
+const errorBody = (): string => {
+  const message = pick(ERRORS);
+  const code = pick([
+    undefined, null, 'insufficient_quota', 'insufficient_user_quota', 'model_not_found', 'context_length_exceeded',
+    'string_above_max_length', 'content_filter', 'rate_limit_exceeded', 429, 'x',
+  ]);
+  const type = pick([undefined, 'invalid_request_error', 'content_policy_violation', 'overloaded_error', 'x']);
+  const error = { code, message, param: some(0.3, () => pick([null, 'model'])), type };
+  return pick([
+    () => JSON.stringify({ error }),
+    () => JSON.stringify({ error }),
+    () => JSON.stringify({ error, type: 'error' }),
+    () => JSON.stringify({ error: { ...error, message: { text: message } } }),
+    () => JSON.stringify({ error: { error } }),
+    () => JSON.stringify({ error: message }),
+    () => JSON.stringify(error),
+    () => JSON.stringify({ code, reason: message }),
+    () => JSON.stringify({ detail: message }),
+    () => JSON.stringify([{ error }]),
+    () => JSON.stringify({ error: { code: pick([400, 429, 403]), details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', 'domain': 'googleapis.com', 'metadata': { a: 1 }, 'reason': 'API_KEY_INVALID' }], message: pick([message, 'API key not valid. Please pass a valid API key.', JSON.stringify({ error: { code: 429, message, status: 'X' } })]), status: 'INVALID_ARGUMENT' } }),
+    () => message,
+    () => `<html>${message}</html>`,
+    () => '',
+    () => 'null',
+    () => '"text"',
+  ])();
+};
+const failure = () => ({
+  body: errorBody(),
+  headers: { 'content-type': pick(['application/json', 'application/json; charset=utf-8', 'text/plain', 'text/html']) },
+  status: pick([400, 400, 400, 401, 402, 403, 404, 408, 409, 413, 418, 422, 429, 429, 500, 502, 503, 529]),
+});
+
+// --- Chat Completions --------------------------------------------------------
+const openAIUsage = (): any => ({
+  completion_tokens: count10(),
+  completion_tokens_details: some(0.5, () => ({
+    accepted_prediction_tokens: some(0.2, count10), audio_tokens: some(0.2, count10), image_tokens: some(0.1, count10),
+    reasoning_tokens: some(0.7, count10), rejected_prediction_tokens: some(0.2, count10),
+  })),
+  cost: some(0.1, () => pick([0.0012, '0.5', -1, ' ', 0])),
+  citation_tokens: some(0.05, count10),
+  prompt_cache_hit_tokens: some(0.1, count10),
+  prompt_cache_miss_tokens: some(0.1, count10),
+  prompt_tokens: chance(0.95) ? count10() : undefined,
+  prompt_tokens_details: some(0.5, () => ({
+    audio_tokens: some(0.2, count10), cache_write_tokens: some(0.2, count10), cached_tokens: some(0.8, count10),
+  })),
+  total_tokens: chance(0.95) ? count10() : undefined,
+});
+const link = () =>
+  pick<any>([
+    'https://a.test/1', { title: 'T', url: 'https://a.test/2' }, { link: 'https://a.test/3', title: 'L' }, { title: 'none' }, {},
+    { url_citation: { title: 'U', url: 'https://a.test/4' } }, { quote: 'q', url: 'https://a.test/5' },
+  ]);
+const toolDelta = (index: number): any => ({
+  function: chance(0.02) ? null : some(0.95, () => ({
+    arguments: some(0.85, () => pick(['', '{"a":', '1}', '{}', '"你"', '{"x":"\\u4f60"}'])), name: some(0.4, () => pick(['search', 'run', '', null])),
+  })),
+  id: some(0.5, () => pick([`call_${index}`, `call_${index}`, '', 'call_9'])),
+  index: chance(0.9) ? index : pick([undefined, -1, 0, 2]),
+  thoughtSignature: some(0.08, () => pick(['sig', '', 5])),
+  type: some(0.6, () => 'function'),
+});
+const chatDelta = (): any => {
+  const kind = random();
+  if (kind < 0.35) return { content: text() };
+  if (kind < 0.45) return { content: pick([null, '', undefined]), reasoning_content: pick(['think ', '', 'more', null]) };
+  if (kind < 0.5) return { content: text(), reasoning_content: pick(['think ', '', null]) };
+  if (kind < 0.54) return { [pick(['reasoning_text', 'reasoning'])]: pick(['r', '', null]), content: some(0.3, text) };
+  if (kind < 0.58)
+    return { reasoning_details: pick<any>([[{ text: 'a' }, { x: 1 }, { text: 'b' }], 'str', { text: 't' }, { y: 1 }, null, 5]), content: some(0.3, text) };
+  if (kind < 0.61)
+    return { content: [{ thinking: [{ text: 'm1', type: 'text' }, { type: 'x' }], type: 'thinking' }, { text: 'n', type: 'text' }] };
+  if (kind < 0.63) return { content: [pick<any>([{ image: 'https://x.test/i.png' }, { text: 't' }])] };
+  if (kind < 0.83) return { content: some(0.4, () => pick([null, '', 'mixed'])), tool_calls: list(3, () => toolDelta(int(3))) };
+  if (kind < 0.86)
+    return { images: list(3, () => pick<any>([{ image_url: { url: PNG } }, { url: 'https://x.test/a.png' }, PNG, {}, { image_url: { image_url: { url: PNG } } }])) };
+  if (kind < 0.89) return { annotations: list(3, link), content: some(0.5, text), role: 'assistant' };
+  if (kind < 0.93) return {};
+  if (kind < 0.95) return { content: null, role: 'assistant' };
+  if (kind < 0.97) return { content: 'x', role: 'tool' };
+  return undefined;
+};
+const chatChunk = (last: boolean): any => {
+  const id = pick(['chatcmpl-1', 'chatcmpl-1', undefined]);
+  const usage = some(last ? 0.5 : 0.03, openAIUsage);
+  if (chance(0.03)) return { base_resp: { message: some(0.3, () => 'm'), status_code: pick([0, 1002, 1004, 1008, 1039, 1041, 2045, 2049, 1]), status_msg: some(0.7, () => 'insufficient balance') }, choices: null, id, usage };
+  if (chance(0.01)) return { error: { code: pick([undefined, 'insufficient_quota', 500]), message: pick(ERRORS) } };
+  if (chance(0.03)) return { choices: pick<any>([[], null, undefined, [null]]), id, usage };
+  return {
+    id,
+    model: 'm',
+    object: 'chat.completion.chunk',
+    choices: [
+      {
+        index: 0,
+        delta: chatDelta(),
+        finish_reason: last || chance(0.02) ? pick(['stop', 'stop', 'length', 'tool_calls', 'content_filter', 'network_error', 'sensitive']) : pick([null, undefined]),
+        messages: some(0.02, () => [{ role: 'user' }, { annotations: list(2, link), role: 'assistant' }]),
+      },
+    ],
+    citations: some(0.06, () => list(3, () => pick(['https://c.test/1', '']))),
+    search_info: some(0.03, () => ({ search_results: list(2, link) })),
+    search_results: some(0.03, () => list(2, link)),
+    web_search: some(0.03, () => list(2, link)),
+    usage,
+  };
+};
+const chatStream = () => {
+  const items: Frame[] = [];
+  const total = 1 + int(10);
+  for (let i = 0; i < total; i++) items.push({ data: JSON.stringify(chatChunk(false)) });
+  if (chance(0.9)) items.push({ data: JSON.stringify(chatChunk(true)) });
+  if (chance(0.6)) items.push({ data: JSON.stringify({ choices: [], id: 'chatcmpl-1', usage: openAIUsage() }) });
+  if (chance(0.03)) items.push({ data: pick(['not json', 'null', '1', '"s"', '[]', '']) });
+  if (chance(0.85)) items.push({ data: '[DONE]' });
+  if (chance(0.03)) items.push({ data: JSON.stringify(chatChunk(false)) });
+  return items;
+};
+const chatMessage = (): any => ({
+  id: 'chatcmpl-2', created: 1, model: 'm', object: 'chat.completion', system_fingerprint: some(0.3, () => 'fp'),
+  choices: chance(0.05) ? pick([[], undefined]) : [
+    {
+      index: 0,
+      finish_reason: pick(['stop', 'length', 'tool_calls', 'content_filter']),
+      message: {
+        content: pick([text(), text(), null, undefined]), role: 'assistant',
+        reasoning_content: some(0.3, () => pick(['think', ''])),
+        reasoning_details: some(0.2, () => list(2, () => ({ text: pick(['why', '', undefined]) }))),
+        tool_calls: some(0.3, () => list(2, (i) => ({ function: { arguments: '{"a":1}', name: 'run' }, id: `call_${i}`, type: 'function' }))),
+      },
+    },
+  ],
+  usage: some(0.8, openAIUsage),
+  base_resp: some(0.05, () => ({ status_code: pick([0, 1008]), status_msg: 'x' })),
+});
+
+// --- Claude Messages -------------------------------------------------------
+const claudeUsage = (): any =>
+  chance(0.05) ? pick([null, undefined, {}]) : ({
+    cache_creation: some(0.1, () => ({ ephemeral_1h_input_tokens: count10(), ephemeral_5m_input_tokens: count10() })),
+    cache_creation_input_tokens: some(0.6, () => pick([null, 0, count10()])),
+    cache_read_input_tokens: some(0.6, () => pick([null, 0, count10()])),
+    cost: some(0.05, () => pick([0.0012, '0.5'])),
+    input_tokens: some(0.8, () => pick([null, 0, count10(), count10()])),
+    output_tokens: some(0.9, count10),
+    server_tool_use: some(0.1, () => ({ web_search_requests: 1 })),
+  });
+const claudeBlock = (): any =>
+  pick<() => any>([
+    () => ({ text: pick(['', 'Hi']), type: 'text' }),
+    () => ({ text: text(), type: 'text' }),
+    () => ({ id: `toolu_${int(9)}`, input: pick<any>([{}, { a: 1 }, { q: '你' }, undefined]), name: pick(['run', 'search']), type: 'tool_use' }),
+    () => ({ id: 'srvtoolu_1', input: { query: 'x' }, name: 'web_search', type: 'server_tool_use' }),
+    () => ({ signature: pick([undefined, '', 'c2ln']), thinking: pick(['', 'hm', 'hm', undefined]), type: 'thinking' }),
+    () => ({ data: 'ZGF0YQ==', type: 'redacted_thinking' }),
+    () => ({ content: [{ title: 'T', type: 'web_search_result', url: 'https://a.test/1' }], tool_use_id: 'srvtoolu_1', type: 'web_search_tool_result' }),
+    () => ({ type: 'other' }),
+  ])();
+const claudeDelta = (type: string): any => {
+  const own: Record<string, () => any> = {
+    redacted_thinking: () => ({ signature: 'x', type: 'signature_delta' }),
+    server_tool_use: () => ({ partial_json: pick(['', '{"a":', '1}', '"你"']), type: 'input_json_delta' }),
+    text: () => chance(0.15)
+      ? { citation: pick<any>([{ title: 'T', url: 'https://a.test/1' }, { cited_text: 'x' }]), type: 'citations_delta' }
+      : { text: text(), type: 'text_delta' },
+    thinking: () => chance(0.3) ? { signature: pick(['c2ln', '']), type: 'signature_delta' } : { thinking: text(), type: 'thinking_delta' },
+    tool_use: () => ({ partial_json: pick(['', '{"a":', '1}', '"你"']), type: 'input_json_delta' }),
+  };
+  if (chance(0.02)) return pick<any>([{ type: 'other_delta' }, null, {}]);
+  return (own[type] ?? own.text)();
+};
+const claudeStop = () => pick(['end_turn', 'end_turn', 'tool_use', 'max_tokens', 'refusal', 'stop_sequence', 'pause_turn', null]);
+const claudeStream = () => {
+  const items: Frame[] = [];
+  const add = (data: any, event = data?.type) => items.push({ data: JSON.stringify(data), event });
+  if (chance(0.95))
+    add({ message: { content: [], id: 'msg_1', model: 'm', role: 'assistant', stop_reason: null, type: 'message', usage: claudeUsage() }, type: 'message_start' });
+  if (chance(0.2)) add({ type: 'ping' });
+  const blocks = int(5);
+  for (let index = 0; index < blocks; index++) {
+    const block = claudeBlock();
+    if (chance(0.97)) add({ content_block: block, index, type: 'content_block_start' });
+    for (let i = int(5); i > 0; i--) add({ delta: claudeDelta(block.type), index, type: 'content_block_delta' });
+    if (chance(0.95)) add({ index, type: 'content_block_stop' });
+  }
+  if (chance(0.03)) add({ error: pick<any>([{ message: 'Overloaded', type: 'overloaded_error' }, { type: 'api_error' }, undefined]), type: 'error' }, pick(['error', 'message_delta']));
+  if (chance(0.02)) items.push({ data: pick(['overloaded', 'null', '{"message":"insufficient balance","code":"insufficient_quota"}']), event: 'error' });
+  if (chance(0.02)) add({ choices: [{ delta: { content: 'x' } }], object: 'chat.completion.chunk' }, 'message_delta');
+  if (chance(0.01)) items.push({ data: pick(['null', '1', '[]', '{bad']), event: 'message_delta' });
+  if (chance(0.92)) add({ delta: { stop_reason: claudeStop(), stop_sequence: null }, type: 'message_delta', usage: claudeUsage() });
+  if (chance(0.03)) add({ delta: { stop_reason: claudeStop() }, type: 'message_delta', usage: claudeUsage() });
+  if (chance(0.9)) add({ type: 'message_stop' });
+  if (chance(0.02)) add({ delta: { citation: { title: 'late', url: 'https://a.test/9' }, type: 'citations_delta' }, index: 0, type: 'content_block_delta' });
+  return items;
+};
+const claudeMessage = (): any => ({
+  content: chance(0.04) ? pick<any>([undefined, null, 'text', [null]]) : list(4, claudeBlock),
+  id: 'msg_2', model: 'm', role: 'assistant', stop_reason: claudeStop(), stop_sequence: some(0.3, () => pick([null, 'END'])), type: 'message', usage: claudeUsage(),
+});
+
+// --- Responses ---------------------------------------------------------------
+const responsesUsage = (): any => ({
+  cost: some(0.05, () => 0.002),
+  input_tokens: some(0.95, count10),
+  input_tokens_details: some(0.7, () => ({ cache_write_tokens: some(0.2, count10), cached_tokens: some(0.8, count10) })),
+  output_tokens: some(0.95, count10),
+  output_tokens_details: some(0.7, () => ({ image_tokens: some(0.1, count10), reasoning_tokens: some(0.8, count10) })),
+  total_tokens: some(0.95, count10),
+});
+const responsesItem = (index: number): any =>
+  pick<() => any>([
+    () => ({ content: list(2, () => pick<any>([{ annotations: [], text: text(), type: 'output_text' }, { refusal: 'no', type: 'refusal' }])), id: `msg_${index}`, role: 'assistant', status: 'completed', type: 'message' }),
+    () => ({ content: [{ text: 'Hi', type: 'output_text' }], id: `msg_${index}`, type: 'message' }),
+    () => ({ arguments: pick(['', '{"a":1}']), call_id: `call_${index}`, id: `fc_${index}`, name: 'run', namespace: some(0.2, () => 'ns'), type: 'function_call' }),
+    () => ({ call_id: `call_${index}`, id: `ct_${index}`, input: pick(['', 'raw']), name: 'patch', type: 'custom_tool_call' }),
+    () => ({ encrypted_content: pick([undefined, null, '', 'ZW5j', 'ZW5j']), id: `rs_${index}`, summary: pick<any>([[], [{ text: 'why', type: 'summary_text' }], [{ text: '' }], undefined]), type: 'reasoning' }),
+    () => ({ action: { type: 'search' }, id: `ws_${index}`, status: 'completed', type: 'web_search_call' }),
+  ])();
+const responsesDocument = (items: any[], status: string, usage: any, extra: any = {}) => ({
+  created_at: 1, error: null, id: 'resp_1', incomplete_details: null, model: 'm', object: 'response', output: items, status, ...(usage && { usage }), ...extra,
+});
+const responsesStream = () => {
+  const items: Frame[] = [];
+  const named = chance(0.9);
+  let order = 0;
+  const add = (type: string, data: any) => items.push({ data: JSON.stringify({ type, sequence_number: order++, ...data }), ...(named && { event: type }) });
+  if (chance(0.97)) add('response.created', { response: responsesDocument([], 'in_progress', undefined) });
+  if (chance(0.5)) add('response.in_progress', { response: responsesDocument([], 'in_progress', undefined) });
+  const output = list(4, responsesItem);
+  output.forEach((item, output_index) => {
+    const at = { item_id: item.id, output_index };
+    if (chance(0.97)) add('response.output_item.added', { item, output_index: chance(0.95) ? output_index : undefined });
+    for (let i = int(4); i > 0; i--) {
+      if (item.type === 'reasoning')
+        pick([
+          () => add('response.reasoning_summary_part.added', { ...at, part: { text: '', type: 'summary_text' }, summary_index: 0 }),
+          () => add('response.reasoning_summary_text.delta', { ...at, delta: text() }),
+          () => add('response.reasoning_text.delta', { ...at, delta: text() }),
+        ])();
+      else if (item.type === 'function_call') add('response.function_call_arguments.delta', { ...at, delta: pick(['{"a":', '1}', '']), ...(chance(0.05) && { output_index: 9 }) });
+      else if (item.type === 'custom_tool_call') add('response.custom_tool_call_input.delta', { ...at, delta: pick(['ra', 'w', '']) });
+      else if (chance(0.15)) add('response.output_text.annotation.added', { ...at, annotation: pick<any>([{ title: 'T', type: 'url_citation', url: 'https://a.test/1' }, {}, chance(0.2) ? undefined : { url: 'https://a.test/2' }]) });
+      else add('response.output_text.delta', { ...at, delta: text() });
+    }
+    if (chance(0.95)) add('response.output_item.done', { item, output_index });
+  });
+  if (chance(0.03)) add('error', { code: pick([null, 'server_error']), message: pick(['', 'broke', undefined]), param: null });
+  if (chance(0.01)) items.push({ data: pick(['null', '1', '[]', '"x"', '{bad', '{"error":{"message":"insufficient balance"}}', '{"type":"response.completed"}', '{"type":"response.failed"}', '{"type":"response.output_item.added"}', '{"type":"response.output_item.done","item":{"type":"reasoning","summary":[null]}}']) });
+  if (chance(0.02)) items.push({ data: '{"error":null,"a":1}', event: 'thread.created' });
+  const usage = some(0.9, responsesUsage);
+  const end = random();
+  if (end < 0.82) add('response.completed', { response: responsesDocument(output, 'completed', usage) });
+  else if (end < 0.88) add('response.failed', { response: responsesDocument(output, 'failed', some(0.4, responsesUsage), { error: pick<any>([null, { code: 'server_error', message: 'broke' }, { code: 'rate_limit_exceeded' }]) }) });
+  else if (end < 0.95) add('response.incomplete', { response: responsesDocument(output, 'incomplete', some(0.7, responsesUsage), { incomplete_details: pick<any>([null, { reason: 'max_output_tokens' }, { reason: 'content_filter' }]) }) });
+  if (chance(0.05)) items.push({ data: '[DONE]' });
+  return items;
+};
+const responsesMessage = (): any =>
+  responsesDocument(chance(0.03) ? pick<any>([undefined, null, [null]]) : list(4, responsesItem), pick(['completed', 'completed', 'incomplete']), some(0.9, responsesUsage), {
+    ...(chance(0.2) && { object: undefined }),
+  });
+
+// --- sets ------------------------------------------------------------------
+interface Set {
+  apiTypes: Record<string, string[]>;
+  env?: Record<string, string | null>;
+  message?: () => any;
+  options?: Record<string, any[]>;
+  payload?: () => any;
+  stream: () => Frame[];
+}
+const ENV = { ANTHROPIC_BETA_HEADERS: null, ANTHROPIC_ENABLE_INLINE_TOOLS: null, ANTHROPIC_MAX_USES: null, OPENAI_SERVICE_TIER_FLEX: null };
+const SETS: Record<string, Set> = {
+  chat: {
+    apiTypes: {
+      azureopenai: ['gpt-4o'], deepseek: ['deepseek-chat', 'deepseek-v4-pro'], minimax: ['MiniMax-M2.5'],
+      moonshot: ['kimi-k2-0905-preview'], openai: ['gpt-4o', 'gemini-3-pro-preview', 'unknown'], qwen: ['qwen3-max', 'qwen-flash'],
+      volcengine: ['doubao-seed-2'], xiaomimimo: ['mimo-v2-pro'], zhipu: ['glm-5', 'glm-4.7'],
+    },
+    message: chatMessage,
+    stream: chatStream,
+  },
+  messages: {
+    apiTypes: {
+      anthropic: ['claude-sonnet-4-5', 'claude-opus-4-8', 'claude-3-haiku-20240307', 'unknown'],
+      deepseek: ['deepseek-chat', 'deepseek-v4-pro'], minimax: ['MiniMax-M2.5'], moonshot: ['kimi-k2-0905-preview'],
+    },
+    message: claudeMessage,
+    options: Object.fromEntries(['deepseek', 'minimax', 'moonshot'].map((name) => [name, [{ sdkType: 'anthropic' }]])),
+    payload: () => ({ enabledContextCaching: pick([true, false, undefined]), messages: [{ content: 'be kind', role: 'system' }, { content: 'hi', role: 'user' }] }),
+    stream: claudeStream,
+  },
+  responses: {
+    apiTypes: { azureopenai: ['gpt-5.2-pro'], openai: ['gpt-5.2-pro', 'gpt-5.2', 'o3'], xai: ['grok-4'] },
+    message: responsesMessage,
+    payload: () => ({ apiMode: 'responses' }),
+    stream: responsesStream,
+  },
+};
+
+const set = SETS[api];
+if (!set) throw new Error(`unknown reply set ${api}`);
+for (let i = 0; i < Number(count); i++) {
+  const apiType = pick(Object.keys(set.apiTypes));
+  const options = structuredClone(pick(set.options?.[apiType] ?? [{}]));
+  if (apiType === 'azureopenai') options.baseURL = 'https://r.openai.azure.com';
+  else if (chance(0.3) && !options.baseURL) options.baseURL = 'https://relay.example.com/v1';
+  const stream = !set.message ? true : pick([true, true, true, true, true, true, true, false, undefined]);
+  let answer: any;
+  if (chance(0.01)) answer = { body: '', end: 'refused' };
+  else if (chance(0.12)) answer = reply('', failure());
+  else if (!stream && chance(0.9))
+    answer = reply(damage(JSON.stringify(set.message!())), {
+      headers: { 'content-type': pick(['application/json', 'application/json', 'application/json', 'text/plain']) },
+    });
+  else answer = reply(damage(frames(set.stream())), { headers: { 'content-type': 'text/event-stream' } });
+  process.stdout.write(
+    JSON.stringify({
+      v: 1, version: '2.3.11', op: `op_${i}`, seq: 0, step: 0, call: 1, name: `${api}-${seed}-${i}`,
+      payload: { messages: [{ content: 'hi', role: 'user' }], model: pick(set.apiTypes[apiType]), ...set.payload?.(), ...(stream !== undefined && { stream }) },
+      route: { apiType, options, provider: chance(0.85) ? apiType : 'custom' },
+      env: { ...ENV, ...set.env },
+      reply: answer,
+    }) + '\n',
+  );
+}

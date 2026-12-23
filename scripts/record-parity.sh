@@ -15,6 +15,7 @@ tsx scripts/export-model-catalog.mts "$root" > internal/provider/catalog.json
 vectors=internal/provider/testdata
 if [ "$#" -ge 4 ]; then vectors=$out; fi
 mkdir -p "$vectors"
+tsx scripts/export-error-patterns.mts "$root" > internal/provider/error_patterns.json
 tsx scripts/record-vectors.mts "$root" "$seed" "$((count * 5))" > "$vectors/vectors.jsonl"
 record() {
   tsx scripts/generate-calls.mts "$1" "$seed" "$count" "$blobs" > "$out/$1.calls.jsonl"
@@ -28,3 +29,10 @@ for api in ${PARITY_APIS:-anthropic openai openai-flex azureopenai deepseek moon
   if [ "$running" -eq 4 ]; then wait; running=0; fi
 done
 wait
+# How responses are read: the committed samples again, or new random ones.
+for api in ${REPLY_SETS:-chat messages responses}; do
+  if [ "$out" != internal/offline/testdata ]; then
+    tsx scripts/generate-replies.mts "$api" "$seed" "$((count * 10))" > "$out/$api.replies.jsonl"
+  fi
+  tsx scripts/record-replies.mts "$root" "$out/$api.replies.jsonl" > "$out/$api.events.jsonl"
+done

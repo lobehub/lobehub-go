@@ -17,14 +17,16 @@ type messagesRuntime struct {
 	// lobeClient marks runtimes that use createDefaultAnthropicClient, which adds
 	// LobeHub's user-agent and ANTHROPIC_BETA_HEADERS.
 	lobeClient bool
-	payload    func(*conversion, *js.Object) (*js.Object, error)
+	// anthropicCache marks Anthropic's own prompt cache.
+	anthropicCache bool
+	payload        func(*conversion, *js.Object) (*js.Object, error)
 	// anchorTools decides tool placement when the channel does not.
 	anchorTools func(c *conversion, baseURL string) bool
 }
 
 var anthropicRuntime = messagesRuntime{
 	baseURL:    "https://api.anthropic.com",
-	lobeClient: true,
+	lobeClient: true, anthropicCache: true,
 	payload: func(c *conversion, payload *js.Object) (*js.Object, error) {
 		model := js.AsString(payload.Get("model"))
 		messages, _ := js.AsArray(payload.Get("messages"))
@@ -105,9 +107,19 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	}
 	body.Set("metadata", metadata)
 
+	asked := js.AsString(c.Payload.Get("model"))
+	r := &reading{
+		provider: c.Route.Provider, model: asked, pricing: c.catalog().pricing(c.Route.Provider, asked),
+		cacheTTL: requestedCacheTTL(payload, body, runtime.anthropicCache), streaming: js.Truthy(stream),
+		endpoint: base, address: base, unreachable: unreachableMessages, open: (*modelStream).openMessages,
+	}
+	if base != anthropicRuntime.baseURL {
+		r.endpoint = desensitizeURL(base)
+	}
+	r.refuse = r.messagesFailure
 	target := strings.TrimSuffix(base, "/") + "/v1/messages"
 	return &Request{
-		Method: "POST", URL: target, Headers: headers,
+		Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }
