@@ -21,6 +21,7 @@ each process with only its own secrets. Never expose them in client config.
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `LOOP_SERVICE_TOKEN` | Host, adapter, worker | Authorization for internal Connect calls |
+| `LOOP_SERVICE_TOKEN_PREVIOUS` | Worker | Comma-separated service tokens replaced by a rotation. They only verify running and parked turns saved earlier. Keep them for at least the 24 hours a turn can wait for approval |
 | `LOOP_GATEWAY_SERVICE_TOKEN` | Worker, gateway | Publish to this gateway only |
 | `LOOP_GATEWAY_JWT_SECRET` | Host, gateway | Short-lived browser tickets |
 | `LOOP_HOST_URL` | Worker, local device gateway | Host base URL, e.g. `http://127.0.0.1:3010` |

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,8 +44,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var previous []string
+	if raw := os.Getenv("LOOP_SERVICE_TOKEN_PREVIOUS"); raw != "" {
+		previous = strings.Split(raw, ",")
+	}
 	svc, err := worker.New(worker.Config{
-		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"),
+		PreviousServiceTokens: previous,
+		MetricsToken:          os.Getenv("LOOP_WORKER_METRICS_TOKEN"),
 		TraceS3: worker.TraceS3Config{
 			Endpoint:        os.Getenv("LOOP_TRACE_S3_ENDPOINT"),
 			Region:          os.Getenv("LOOP_TRACE_S3_REGION"),

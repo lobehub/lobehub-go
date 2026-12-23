@@ -26,6 +26,8 @@ type sharedJournal struct {
 	db                 *redis.Client
 	deployment, prefix string
 	signingKey         []byte
+	// Keys of rotated service tokens. They verify older state and never sign.
+	previousKeys [][]byte
 }
 
 func openShared(cfg Config) (*sharedJournal, error) {
@@ -33,9 +35,16 @@ func openShared(cfg Config) (*sharedJournal, error) {
 	if err != nil {
 		return nil, err
 	}
-	mac := hmac.New(sha256.New, []byte(cfg.ServiceToken))
-	mac.Write([]byte("lobehub.loop.checkpoint.v1\x00" + cfg.DeploymentID))
-	return &sharedJournal{db: db, drafts: make(chan draftUpdate, 128), deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: mac.Sum(nil)}, nil
+	key := func(token string) []byte {
+		mac := hmac.New(sha256.New, []byte(token))
+		mac.Write([]byte("lobehub.loop.checkpoint.v1\x00" + cfg.DeploymentID))
+		return mac.Sum(nil)
+	}
+	var previous [][]byte
+	for _, token := range cfg.PreviousServiceTokens {
+		previous = append(previous, key(token))
+	}
+	return &sharedJournal{previousKeys: previous, db: db, drafts: make(chan draftUpdate, 128), deployment: cfg.DeploymentID, prefix: "loop:cp:v1:" + fingerprint([]byte(cfg.DeploymentID)) + ":", signingKey: key(cfg.ServiceToken)}, nil
 }
 func (s *Service) capabilities() []string {
 	flags := features()
@@ -50,22 +59,26 @@ func (s *Service) storeID() string {
 	}
 	return s.shared.deployment
 }
-func (s *sharedJournal) mac(domain string, payload []byte) []byte {
-	tag := hmac.New(sha256.New, s.signingKey)
+func signature(key []byte, domain string, payload []byte) []byte {
+	tag := hmac.New(sha256.New, key)
 	tag.Write([]byte(domain))
 	tag.Write([]byte{0})
 	tag.Write(payload)
 	return tag.Sum(nil)
 }
 func (s *sharedJournal) signed(domain string, payload []byte) []byte {
-	return append(s.mac(domain, payload), payload...)
+	return append(signature(s.signingKey, domain, payload), payload...)
 }
 func (s *sharedJournal) verify(domain string, raw []byte) ([]byte, bool) {
 	if len(raw) <= sha256.Size {
 		return nil, false
 	}
-	body := raw[sha256.Size:]
-	return body, hmac.Equal(raw[:sha256.Size], s.mac(domain, body))
+	tag, body := raw[:sha256.Size], raw[sha256.Size:]
+	valid := hmac.Equal(tag, signature(s.signingKey, domain, body))
+	for _, key := range s.previousKeys {
+		valid = valid || hmac.Equal(tag, signature(key, domain, body))
+	}
+	return body, valid
 }
 func staleLease() error {
 	return connect.NewError(connect.CodeFailedPrecondition, errors.New("checkpoint lease superseded"))

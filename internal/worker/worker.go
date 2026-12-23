@@ -22,6 +22,7 @@ type Config struct {
 	CheckpointRedisURL, DeploymentID string
 	HostURL, AdapterURL, GatewayURL  string
 	ServiceToken, GatewayToken       string
+	PreviousServiceTokens            []string // still trusted for state written before a rotation
 	MetricsToken                     string
 	Concurrency                      int
 	QueueLimit                       int
@@ -63,6 +64,11 @@ func New(cfg Config) (*Service, error) {
 	if len(cfg.ServiceToken) < 32 || len(cfg.GatewayToken) < 32 || cfg.ServiceToken == cfg.GatewayToken ||
 		strings.TrimSpace(cfg.ServiceToken) != cfg.ServiceToken || strings.TrimSpace(cfg.GatewayToken) != cfg.GatewayToken {
 		return nil, errors.New("distinct service and gateway tokens of at least 32 bytes required")
+	}
+	for _, token := range cfg.PreviousServiceTokens {
+		if len(token) < 32 || strings.TrimSpace(token) != token || token == cfg.GatewayToken {
+			return nil, errors.New("invalid previous service token")
+		}
 	}
 	if token := cfg.MetricsToken; token != "" && (len(token) < 32 || strings.TrimSpace(token) != token || token == cfg.ServiceToken || token == cfg.GatewayToken) {
 		return nil, errors.New("metrics requires a separate read-only token of at least 32 bytes")
