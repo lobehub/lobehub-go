@@ -189,12 +189,10 @@ func (r *record) Pending(last ...engine.Part) *ledger.Trace {
 	r.queue(more...)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// The end of a step must be saved with what follows from it. The rest can go
-	// with a later save.
-	if len(last) > 0 || slices.ContainsFunc(r.items, func(one *item) bool { return one.part.Last }) {
-		for r.busy {
-			r.idle.Wait()
-		}
+	// What happened must be saved with the state that follows from it. Requests
+	// can go with a later save: a worker that takes over makes them again.
+	for r.busy && slices.ContainsFunc(r.items[r.ready:], func(one *item) bool { return one.llmCall == "" && one.part.Assembly == nil }) {
+		r.idle.Wait()
 	}
 	out := &ledger.Trace{About: r.about, Gap: r.gap}
 	r.taken = r.ready
