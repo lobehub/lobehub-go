@@ -1,0 +1,76 @@
+package rules
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+)
+
+func stringsOf(value any) []string {
+	items, ok := js.AsArray(value)
+	if !ok {
+		return nil
+	}
+	out := []string{}
+	for _, item := range items {
+		out = append(out, js.AsString(item))
+	}
+	return out
+}
+
+func policyOf(in *js.Object) *Policy {
+	policy := &Policy{
+		Intervention:     js.AsObject(in.Get("userConfig")),
+		Blacklist:        array(in.Get("securityBlacklist")),
+		EnabledTools:     stringsOf(in.Get("enabledToolIds")),
+		WorkingDirectory: js.AsString(in.Get("workingDirectory")),
+		HoldEmail:        in.Get("holdEmail") == true,
+		Widgets:          map[DryRun]*js.Object{},
+		WidgetGrants:     array(in.Get("grants")),
+	}
+	if widget := js.AsObject(in.Get("widget")); widget != nil {
+		policy.Widgets[DryRun{"w1", "v1"}] = widget
+	}
+	return policy
+}
+
+func TestApproval(t *testing.T) {
+	compare(t, "approval", map[string]answer{
+		"blacklist": func(*js.Object) (any, error) { return DefaultBlacklist(), nil },
+		"regexp": func(in *js.Object) (any, error) {
+			re, err := compileRegexp(js.AsString(in.Get("pattern")))
+			if err != nil {
+				return nil, err
+			}
+			return re.test(js.AsString(in.Get("value"))), nil
+		},
+		"match": func(in *js.Object) (any, error) {
+			return matches(js.AsObject(in.Get("match")), in.Get("arguments"))
+		},
+		"scopePath": func(in *js.Object) (any, error) { return scopePath(js.AsString(in.Get("path"))), nil },
+		"approval": func(in *js.Object) (any, error) {
+			approval, err := CheckApproval(js.AsObject(in.Get("call")), js.AsObject(in.Get("manifests")), policyOf(in))
+			return []string{"run", "ask", "reject"}[approval.Verdict], err
+		},
+	})
+}
+
+func TestUnknownAuditAsks(t *testing.T) {
+	call := js.Obj("identifier", "shell", "apiName", "run", "arguments", "{}")
+	manifests := js.Obj("shell", js.Obj("humanIntervention", js.Obj("dynamic", js.Obj("type", "newAudit", "default", "never"))))
+	for mode, want := range map[string]Verdict{"manual": Ask, "allow-list": Ask, "auto-run": Ask, "headless": Reject} {
+		got, err := CheckApproval(call, manifests, &Policy{Intervention: js.Obj("approvalMode", mode)})
+		if err != nil || got != (Approval{want, "newAudit"}) {
+			t.Errorf("%s: %+v, %v", mode, got, err)
+		}
+	}
+}
+
+func TestRegexpRefusesWhatItCannotMatch(t *testing.T) {
+	for _, pattern := range []string{`(a)\1`, `(?i:a)`, `(?<n>a)\k<n>`, `(((a{99}){99}){99}){99}`, `(){2147483647}`, `((?=a{9999})){9999}`} {
+		if _, err := compileRegexp(pattern); !errors.Is(err, errRegexpUnsupported) {
+			t.Errorf("%s: %v", pattern, err)
+		}
+	}
+}

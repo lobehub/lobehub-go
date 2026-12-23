@@ -69,7 +69,14 @@ func isObjectLike(value any) bool {
 
 func isBlank(s string) bool { return js.Trim(s) == "" }
 
-func isEmptyString(value any) bool { return value == "" }
+// list turns a slice into a JavaScript array.
+func list[T any](items []T) []any {
+	out := make([]any, len(items))
+	for i, item := range items {
+		out[i] = item
+	}
+	return out
+}
 
 // clone is structuredClone for JSON values.
 func clone(value any) any {

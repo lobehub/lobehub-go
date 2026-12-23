@@ -65,12 +65,3 @@ func compare(t *testing.T, area string, answers map[string]answer) {
 	}
 	t.Log(counts, "failures", failures)
 }
-
-// list turns a slice into a JavaScript array; nil becomes an empty one.
-func list[T any](items []T) []any {
-	out := make([]any, len(items))
-	for i, item := range items {
-		out[i] = item
-	}
-	return out
-}

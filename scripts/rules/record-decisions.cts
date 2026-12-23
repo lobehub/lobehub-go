@@ -1,0 +1,100 @@
+/** Tool names and what the agent decides after a reply, a tool or an abort. */
+const { chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+
+const { ToolNameResolver, setToolNameMaxLength } = load('packages/context-engine/src/engine/tools/ToolNameResolver.ts');
+const { parseToolNameMaxLength } = load('packages/const/src/plugin.ts');
+const { GeneralChatAgent } = load('packages/agent-runtime/src/agents/GeneralChatAgent.ts');
+const names = new ToolNameResolver();
+
+const LONG = 'a-tool-with-a-very-long-identifier-indeed';
+const IDENTIFIERS = ['files', 'web', 'lobe-remote-device', 'lobe-activator', '中文 工具', 'dotted.name', LONG, 'Files'];
+const APIS = ['read', 'write', 'read', 'search_everything_there_is_to_find', 'api.v1/get', '读取', 'activateTools', 'listOnlineDevices', 'delete'];
+const TYPES = [undefined, 'builtin', 'default', 'mcp', 'my type', '', null];
+const schema = () => pick([undefined, { type: 'object', required: [] }, { type: 'object', required: ['a'] }]);
+const api = () => ({ name: pick(APIS), ...maybe({ parameters: schema }, 0.6), ...maybe({ humanIntervention: () => pick(['never', 'required', 'always']) }, 0.4) });
+const manifest = () => ({ api: some(4, api), ...maybe({ type: () => pick(TYPES) }, 0.6) });
+const manifests = () => Object.fromEntries(some(6, () => [pick(IDENTIFIERS), manifest()]));
+const listed = (map: any): string[] => Object.entries(map).flatMap(([id, m]: any) => m.api.map((a: any) => names.generate(id, a.name, m.type)));
+const garble = (name: string) =>
+  pick([
+    () => name, () => name, () => name, () => name.replace('____', pick(['~~__', '__', '.', '', '____x____', ' ____'])), () => name.toUpperCase(), () => name.split('____').at(-1)!, () => `${name}____mcp`, () => name.replace('f', 'İ').replace('k', 'K'),
+    () => `gone____${name.split('____')[1]}`, () => `${name.split('____')[0]}____gone`, () => `${name.split('____')[0]}____`, () => `____${name.split('____')[1]}`, () => 'oops', () => '', () => '____', () => 'MD5HASH_000000000000____read', () => `lobe-remote-device____${pick(APIS)}`, () => '中文', () => '-_-',
+  ])();
+const ARGS = ['{}', '{"a":1}', '', ' ', undefined, '{"a":', '{"command":"rm -rf /"}'];
+const sent = (map: any) => ({ id: pick(['c1', 'c2', 'c3', 'c4']), type: 'function', function: { name: garble(pick([...listed(map), 'files____read'])), ...maybe({ arguments: () => pick(ARGS) }, 0.95) }, ...maybe({ thoughtSignature: () => 'sig' }, 0.2) });
+const offered = (map: any) => pick([() => undefined, () => listed(map), () => listed(map).filter(() => chance(0.6)), () => [...listed(map).filter(() => chance(0.5)), 'extra____tool', 'lobe-activator____activateTools'], () => []])();
+
+const at = (maxLength: number | undefined, run: () => unknown) => {
+  setToolNameMaxLength(maxLength);
+  return run();
+};
+const decide = async (input: any) => {
+  const { config, context, state, maxLength } = input;
+  setToolNameMaxLength(maxLength);
+  return new GeneralChatAgent({ agentConfig: {}, operationId: 'op', ...config }).runner(context, state);
+};
+const execution = () => pick([undefined, { kind: 'device', deviceId: 'd1' }, { kind: 'device-wakeable', deviceId: 'd2' }, { kind: 'device-unrouted', reason: 'bound-device-offline' }, { kind: 'device-unrouted', reason: 'other' }, { kind: 'sandbox' }]);
+
+// Rows that wait for an approval, flat or folded.
+const status = () => pick(['pending', 'pending', 'approved', undefined]);
+const intervention = (batch: string) => ({ status: status(), ...(batch && { batchId: chance(0.95) ? batch : pick(['b2', '', 5]), operationId: chance(0.95) ? 'op' : pick(['op2', '']) }) });
+const history = () => {
+  const messages: any[] = [{ id: 'u', role: 'user' }];
+  for (let turn = 0; turn < 1 + int(3); turn++) {
+    const [id, batch] = [`a${turn}`, pick(['', 'b1'])];
+    const calls = some(3, () => ({ id: `t${int(20)}`, identifier: 'files', apiName: pick(APIS), arguments: '{}' }));
+    if (chance(0.5)) {
+      const fields = pick([{ tools: calls }, { tool_calls: calls }, {}]);
+      messages.push({ id, role: 'assistant', ...fields });
+      for (const call of calls) messages.push({ ...maybe({ id: () => `m${call.id}`, plugin: () => call, tool_call_id: () => call.id }, 0.95), parentId: chance(0.93) ? id : pick(['other', undefined, '']), pluginIntervention: intervention(batch), role: 'tool' });
+    } else {
+      const tools = calls.map((call) => ({ ...call, intervention: intervention(batch), result: { content: 'x' }, ...maybe({ result_msg_id: () => `m${call.id}` }, 0.95) }));
+      messages.push({ id, role: pick(['assistantGroup', 'supervisor']), children: [{ id: 'c' }, { id: 'd', tools }, { tools: [] }] });
+    }
+    if (chance(0.2)) messages.push({ role: 'assistant', id: 'end', content: 'done' });
+  }
+  return messages;
+};
+
+(async () => {
+  for (const raw of ['', undefined, '0', '64', ' 20', '-1', '+7', '12abc', 'abc', '1.9', '\u00a030', '- 5']) await record('nameLength', { raw }, (input: any) => parseToolNameMaxLength(input.raw) ?? 64);
+  for (const identifier of IDENTIFIERS)
+    for (const maxLength of [0, 30, 64]) {
+      const [apiName, type] = [pick(APIS), pick(TYPES)];
+      await record('generate', { identifier, apiName, type, maxLength }, (input: any) => at(maxLength, () => names.generate(input.identifier, input.apiName, input.type)));
+    }
+  for (const total of [29, 30, 31]) await record('generate', { identifier: 'i'.repeat(10), apiName: 'n'.repeat(total - 14), maxLength: 30 }, (input: any) => at(30, () => names.generate(input.identifier, input.apiName)));
+  for (let i = 0; i < rounds * 5; i++) {
+    const map = manifests();
+    const maxLength = pick([64, 64, 64, 30, 0]);
+    setToolNameMaxLength(maxLength);
+    const list = offered(map);
+    const calls = [sent(map), ...some(4, () => sent(map))];
+    await record('resolve', { calls, manifests: map, offered: list, maxLength }, (input: any) => at(maxLength, () => names.resolve(input.calls, input.manifests, input.offered)));
+
+    // The agent sees the calls as the executor resolved them.
+    const resolved = chance(0.55) ? names.resolve(calls, map, list) : [];
+    const [first] = resolved;
+    const state = {
+      messages: [], ...maybe({ forceFinish: () => true, forceFinishReason: () => pick(['time_limit', 'step_limit']) }, 0.12), ...maybe({ unresolvedToolFeedbackRounds: () => int(4) }, 0.5),
+      ...maybe({ activatedStepTools: () => some(2, () => ({ id: pick(IDENTIFIERS) })) }, 0.4), plan: { execution: execution() }, principal: { policy: maybe({ userIntervention: () => ({ approvalMode: pick(['manual', 'auto-run', 'headless']), ...maybe({ unattended: () => true }, 0.2) }) }, 0.8) },
+      operationToolSet: { enabledToolIds: [], manifestMap: map, tools: (list ?? []).map((name: string) => ({ function: { name } })) },
+    };
+    const payload = { hasToolsCalling: resolved.length > 0, parentMessageId: 'p', result: { content: '', tool_calls: chance(0.1) ? [] : calls }, toolsCalling: resolved, ...(first && maybe({ overBudgetToolCalls: () => [{ id: first.id, limit: pick([3, 20.5]), ...maybe({ kind: () => 'stale' }, 0.4) }] }, 0.3)) };
+    const allowedToolNames = pick([undefined, undefined, listed(map).filter(() => chance(0.5)), []]);
+    await record('reply', { config: { allowedToolNames }, context: { phase: 'llm_result', payload }, state, maxLength }, decide);
+
+    const messages = history();
+    await record('repark', { messages }, async (input: any) => {
+      const next: any = await decide({ config: {}, context: { phase: pick(['tool_result', 'tools_batch_result']), payload: {} }, state: input });
+      return next.type === 'request_human_approve' ? next : null;
+    });
+    await record('abort', { messages }, async (input: any) => {
+      const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });
+      if (next.type === 'finish') return null;
+      const { existingToolMessageIds: rows, toolsCalling } = next.payload;
+      return { rows: toolsCalling.map((call: any) => rows[call.id] ?? null), toolsCalling };
+    });
+  }
+  process.exit(0);
+})();
