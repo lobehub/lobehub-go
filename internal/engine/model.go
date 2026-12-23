@@ -579,6 +579,7 @@ func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Com
 	t.countCall(out.Usage, t.Failed)
 	t.keepAnswer(message, nil)
 	t.stepped()
+	t.reportReply(out)
 	refused := []refusal{}
 	for _, call := range limits.Refused {
 		refused = append(refused, refusal{ID: call.ID, Stale: call.Stale, Limit: call.Limit})

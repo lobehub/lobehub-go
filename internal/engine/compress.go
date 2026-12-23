@@ -237,6 +237,7 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 
 // compressed goes on with the request.
 func (t *turn) compressed(ctx context.Context, parent string) error {
+	t.reportStep(modelStep, "running", true, t.Step-1, js.Obj())
 	t.Next, t.Compress, t.Summary, t.Summarized, t.Begun, t.Parent = asking, nil, nil, true, false, parent
 	return t.save(ctx, false)
 }

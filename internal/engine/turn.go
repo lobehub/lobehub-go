@@ -411,6 +411,7 @@ func (t *turn) count() bool {
 	t.Begun = true
 	t.Step++
 	t.Steps++
+	t.StepAt = t.millis()
 	limits := t.plan.start.GetLimits()
 	switch most := int(limits.GetMaxSteps()); {
 	case t.Forced != "":

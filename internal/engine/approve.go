@@ -124,7 +124,6 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		t.end(end{Status: "interrupted", Reason: "interrupted", Interruption: js.Obj("canResume", false, "interruptedAt", t.nowText(), "reason", "human_rejected")})
 		return true, nil
 	}
-	t.begin()
 	var more []step
 	if len(run.Calls) > 0 {
 		run.Usage, run.Cost = t.Usage, t.Cost
@@ -132,6 +131,10 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	}
 	if len(ask.Calls) > 0 {
 		more = append(more, ask)
+	}
+	if len(more) > 0 {
+		// Otherwise the model goes on, and that is the first step.
+		t.begin()
 	}
 	t.Round.Steps = slices.Insert(t.Round.Steps, at+1, more...)
 	return true, nil
@@ -152,6 +155,7 @@ func newRunOf(p place) *run { return &run{place: p, Attempt: 1} }
 // started an operation of its own.
 func (t *turn) newRun() {
 	t.Step, t.Begun, t.Guard, t.Forced, t.Unresolved, t.Summarized, t.Before = 0, false, nil, "", 0, false, t.Progress.Cost
+	t.Track = tracking{Reported: t.Track.Reported}
 }
 
 func (t *turn) decisionMark(d *loopv1.Decision, status string) object {

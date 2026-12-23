@@ -28,6 +28,8 @@ const (
 	// deliverTime is how long the host may take for one event.
 	deliverTime = time.Minute
 	mostDelay   = time.Minute
+	// stepTries is how often a report about a step is sent again.
+	stepTries = 5
 )
 
 // worker is the part of an Engine that changes while it runs.
@@ -337,7 +339,11 @@ func (e *Engine) deliver(ctx context.Context) bool {
 		e.Log.Log(ctx, level, "an event was not delivered", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
 		wait := min(time.Second<<min(event.Tries-1, 6), mostDelay)
 		delay := event.Delay
-		if message.GetApprovalRequested() != nil || message.GetToolCancelled() != nil {
+		if message.GetStepCompleted() != nil && event.Tries > stepTries {
+			// It says how far a run is, which is old by now.
+			return event.Confirm(context.WithoutCancel(ctx)) == nil
+		}
+		if message.GetApprovalRequested() != nil || message.GetToolCancelled() != nil || message.GetStepCompleted() != nil {
 			// The others keep their order without these.
 			delay = event.Later
 		}

@@ -53,6 +53,7 @@ func (t *turn) wait(ctx context.Context, status string) error {
 	}
 	if t.Waiting == nil {
 		t.Waiting = &waiting{ID: t.NewID(), Status: status, Since: t.millis()}
+		t.reportEnd(status)
 	}
 	if t.Answer != "" {
 		// The next reply follows what the turn waits for.
