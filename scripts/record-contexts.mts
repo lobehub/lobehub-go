@@ -4,10 +4,10 @@
  * line is one request; the snapshot of a step is part of the next one's input.
  * Lines with a "helper" are calls of the functions around the engine.
  *
- *   TZ=UTC tsx scripts/record-contexts.mts <lobehub checkout> <seed> <conversations> [full] > contexts.jsonl
+ *   TZ=UTC tsx scripts/record-contexts.mts <lobehub checkout> <seed> <conversations> [full] [long] [flood] > contexts.jsonl
  *
  * With "full" every stage's messages are written instead of their digest, and
- * the result.
+ * the result. "long" and "flood" record only histories that need trimming.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,7 +18,8 @@ import { legacy } from './legacy-modules.mts';
 
 type Any = any;
 
-const [root, seed, count, full] = process.argv.slice(2);
+const [root, seed, count, ...modes] = process.argv.slice(2);
+const full = modes.includes('full');
 const load = legacy(root);
 
 let now = 0;
@@ -41,29 +42,47 @@ const { ContextEngine } = load('packages/context-engine/src/pipeline.ts');
 const { contextReplayMessageIds, getSlicedMessages, skillChangesByMessage, skillsFromSnapshot, withContextReplays } = load('packages/context-engine/src/index.ts');
 const { stripAssistantReasoningForReplay } = load('packages/agent-runtime/src/utils/replay.ts');
 const { createToolActivationResolver } = load('apps/server/src/modules/AgentRuntime/adapters/serverToolActivationContext.ts');
+const { createFrozenModelParamsProviders, resolveModelParams } = load('packages/mecha/src/modelParams/index.ts');
 // Not exported, so it is taken from the source.
 const builder = readFileSync(`${root}/apps/server/src/modules/AgentRuntime/adapters/serverCallLlmContextBuilder.ts`, 'utf8');
 const todoSource = builder.slice(builder.indexOf('const TODO_MUTATION_APIS'), builder.indexOf('export interface ServerCallLlmContextBuildResult'));
 const hasTrailingTodoMutation = new Function(`${stripTypeScriptTypes(todoSource)}; return hasTrailingTodoMutation;`)();
 const TODO_REMINDER_INTERVAL = Number(/TODO_REMINDER_INTERVAL = (\d+)/.exec(builder)![1]);
 
-const helper = (name: string, args: Any, run: (...args: Any[]) => unknown) => {
+const helper = async (name: string, args: Any, run: (...args: Any[]) => unknown) => {
   const given = roundTrip(args);
-  process.stdout.write(`${JSON.stringify({ args: given, helper: name, out: run(...roundTrip(given)) ?? null })}\n`);
+  let out: unknown;
+  try {
+    out = (await run(...roundTrip(given))) ?? null;
+  } catch (error) {
+    out = { error: (error as Error).message };
+  }
+  process.stdout.write(`${JSON.stringify({ args: given, helper: name, out })}\n`);
 };
 /** Calls the small functions with the history a conversation ended with. */
-const helpers = (cases: Cases, messages: Any[], snapshots: Any) => {
+const helpers = async (cases: Cases, messages: Any[], snapshots: Any) => {
   const step = cases.int(21);
   const some = messages.slice(-4);
-  helper('stripReasoning', [some], stripAssistantReasoningForReplay);
-  helper('injectTodos', [messages.slice(-2), step], (list, index) => hasTrailingTodoMutation(list) || index % TODO_REMINDER_INTERVAL === 0);
-  helper('messageIds', [some], contextReplayMessageIds);
-  helper('withReplays', [some, Object.fromEntries(Object.entries(snapshots).slice(-1))], withContextReplays);
-  helper('slice', [messages.slice(-8).map(({ children, content, metadata, ...rest }: Any) => rest), cases.chance(0.9), cases.pick([0, -1, 1, 2, 3, 5])], (list, enableHistoryCount, historyCount) => getSlicedMessages(list, { enableHistoryCount, historyCount }));
+  await helper('stripReasoning', [some], stripAssistantReasoningForReplay);
+  await helper('injectTodos', [messages.slice(-2), step], (list, index) => hasTrailingTodoMutation(list) || index % TODO_REMINDER_INTERVAL === 0);
+  await helper('messageIds', [some], contextReplayMessageIds);
+  await helper('withReplays', [some, Object.fromEntries(Object.entries(snapshots).slice(-1))], withContextReplays);
+  await helper('slice', [messages.slice(-8).map(({ children, content, metadata, ...rest }: Any) => rest), cases.chance(0.9), cases.pick([0, -1, 1, 2, 3, 5])], (list, enableHistoryCount, historyCount) => getSlicedMessages(list, { enableHistoryCount, historyCount }));
   const skills = cases.some(4, cases.skill);
   const snapshot = { notes: cases.some(3, () => ({ changes: cases.skillChange(), messageId: cases.pick(['msg_2', 'msg_1', '7', '3']) })), rows: cases.some(4, () => ({ identifier: cases.pick(['skl_a', 'skl_b', 'skl_c']), name: cases.words(1) })), takenAt: 'x' };
-  helper('skillsFromSnapshot', [skills, snapshot], skillsFromSnapshot);
-  helper('skillChanges', [snapshot], skillChangesByMessage);
+  await helper('skillsFromSnapshot', [skills, snapshot], skillsFromSnapshot);
+  await helper('skillChanges', [snapshot], skillChangesByMessage);
+  for (let i = 0; i < 5; i++) {
+    const [request, facts] = cases.modelRequest();
+    await helper('modelParams', [request, facts], async (given, facts) => {
+      const { capabilities, enableAgentMode, historyCount, modelDisplayName, modelKnowledgeCutoff, preserveThinkingForPayload, resolvedExtendParams, shouldReplayAssistantReasoning, stream } =
+        await resolveModelParams(given, createFrozenModelParamsProviders(facts));
+      return {
+        capabilities: Object.fromEntries(Object.entries(capabilities).map(([key, can]: Any) => [key, can(given.model, given.provider)])),
+        enableAgentMode, historyCount, modelDisplayName, modelKnowledgeCutoff, preserveThinkingForPayload, resolvedExtendParams, shouldReplayAssistantReasoning, stream,
+      };
+    });
+  }
 };
 /** What a request says about the tools activated since the run started. */
 const activationContext = async (input: Any, messages: Any[], steps: Any[], initial: unknown) => {
@@ -150,21 +169,30 @@ const withDates = (value: Any, key = ''): Any => {
 };
 
 const conversation = async (cases: Cases, name: string) => {
-  const long = cases.chance(0.12);
+  const long = modes.includes('long') || cases.chance(0.12);
   const replay = cases.chance(0.6);
   cases.webby = cases.chance(0.3);
+  cases.files = cases.chance(0.4);
+  if (modes.includes('flood')) cases.flood = 1;
+  cases.linked = cases.chance(0.08);
+  cases.reading = cases.chance(0.08);
   const parts = cases.parts();
   const rich = cases.pick([0.03, 0.15, 0.15, 0.4]);
   let input = cases.input(rich);
+  if (cases.linked) input = { ...input, enableHistoryCount: true, historyCount: 1 + cases.int(4) };
+  if (cases.reading) input = { ...input, revokedDocumentReads: cases.pick([[{ agentId: 'agt_three', documentIds: ['doc_1'] }], [{ documentIds: [] }], cases.revokedReads()]) };
   const group = !!input.agentGroup;
   const size = long ? cases.pick([3000, 20_000]) : 0;
   let messages = cases.history(long ? 45 + cases.int(40) : cases.int(9), group, size);
+  // What the size of the results needs to matter.
+  if (messages.length > 500) input = { ...input, enableAgentMode: undefined, enableHistoryCount: undefined, enableStaleToolResultTrim: undefined };
   const snapshots: Record<string, Any> = {};
   const revoked = new Set<string>();
   let resetHistory = false;
   const steps = 1 + cases.int(replay ? 7 : 3);
   const tools = cases.chance(0.3) ? cases.activatable() : undefined;
-  if (tools) input = { ...input, provider: cases.pick(['openai', 'deepseek', 'anthropic']), systemRole: 'Hi', toolsConfig: tools.config() };
+  if (tools) input = { ...input, provider: cases.pick(['openai', 'deepseek', 'anthropic']), systemRole: cases.pick(['Hi', undefined]), toolsConfig: tools.config() };
+  if (tools && cases.chance(0.3)) input = { ...input, agentAccountContext: parts.agentAccountContext() };
   const initial = tools?.config().tools;
   const activated: Any[] = [];
   for (let step = 0; step < steps; step++) {
@@ -237,9 +265,12 @@ const conversation = async (cases: Cases, name: string) => {
     }
     if (cases.chance(0.06)) input = { ...input, ...cases.pick([{ model: 'other-model', provider: 'openai' }, { provider: 'anthropic' }, { forceFinish: true }]) };
     if (cases.chance(0.1)) revoked.add(cases.pick(['doc_1', 'doc_2'].flatMap((id) => [`document:${id}`, `document-read:${id}`]).concat(['file:file_1', 'file:file_2', 'knowledgeBase:kb_1', 'memory:contexts:mem_2', 'topic:tpc_1', 'project:p1', 'task:t1', 'goal:goal_1', 'document-read:file_1', 'tool:lobe-message'])));
+    const sources = out.asked?.flat() ?? [];
+    if (cases.chance(0.05) && sources.length > 0) revoked.add(cases.pick(sources));
+    if (cases.reading && cases.chance(0.3)) revoked.add(cases.pick(sources.filter((source: string) => source.startsWith('document-read:')).concat('document-read:doc_2')));
     if (cases.chance(0.02)) resetHistory = true;
   }
-  if (cases.chance(0.5)) helpers(cases, messages, snapshots);
+  if (cases.chance(0.5)) await helpers(cases, messages, snapshots);
 };
 
 const dateDifferences: string[] = [];

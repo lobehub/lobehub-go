@@ -766,7 +766,17 @@ func (r *replayer) capture(own stage) stage {
 				parts = append(parts, wireMessage(message))
 				continue
 			}
-			initial, updated := joinedText(original.Get("content")), joinedText(message.Get("content"))
+			was, is := original.Get("content"), message.Get("content")
+			if js.Nullish(was) || js.Nullish(is) {
+				if was == nil && is == nil || js.IsUndefined(was) && js.IsUndefined(is) {
+					continue
+				}
+				if !js.Nullish(was) {
+					was = is
+				}
+				return nil, fmt.Errorf("Cannot read properties of %s (reading 'filter')", js.String(was))
+			}
+			initial, updated := joinedText(was), joinedText(is)
 			if initial == updated {
 				continue
 			}

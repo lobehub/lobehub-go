@@ -7,11 +7,11 @@ const WORDS = [
   '{{timezone}}', '{{username}}', '{{language}}', '{{nested}}', '{{', '}}', '$&', '$1', '\ud83d', '\ude00', '\u2028', '\u00a0', 'tab\there', 'line\nbreak', '\r\n', '\\_escaped\\_', '`code`', '**bold**', '<tag attr="1">', '</tag>', '&amp;',
   'install skill', '安装', 'summarize', 'revenue 2026', 'Current date: 2020-01-02', '[link](https://example.com/a)', '...', '，。', 'é', 'e\u0301', '\u0000', '\u200b', 'NaN', 'null', '0',
 ];
-const RARE_WORDS = ['iso', 'timestamp', 'provider', 'shellSyntaxGuidance', 'sandbox_session_files', 'sandbox_workspace', 'constructor', 'toString', 'isPrototypeOf', 'hasOwnProperty', 'session_date', 'weekday', 'hour', 'homePath', 'odd'].map((name) => `{{${name}}}`);
+const RARE_WORDS = ['iso', 'timestamp', 'provider', 'shellSyntaxGuidance', 'sandbox_session_files', 'sandbox_workspace', 'constructor', 'toString', 'isPrototypeOf', 'hasOwnProperty', 'session_date', 'weekday', 'hour', 'homePath', 'odd', 'hostname', 'workingDirectory', 'platform', 'arch', 'defaultShell', 'desktopPath', 'documentsPath', 'downloadsPath', 'musicPath', 'picturesPath', 'userDataPath', 'videosPath', 'datetime', 'day', 'month', 'year', 'minute', 'second'].map((name) => `{{${name}}}`);
 const URLS = [
   'https://lobehub.com/skills/pdf-tools', 'https://market.lobehub.com/api/v1/skills/a.b-c/download', 'https://lobehub.com/zh-cn/skills/skill.md', 'https://example.com/SKILL.md?x=1', 'https://github.com/acme/skills/tree/main/x',
   'https://github.com/acme/tool', 'https://skills.example.com:8080/a/../b.zip#top', 'http://user@skillful.dev:80/x', 'https://example.com/archive.zip', 'https://github.com/acme/skill-pack.', 'https://lobehub.com/blog/skills-intro', 'http://127.0.0.1:3210/skill/a.png',
-  'https://example.com/%2e%2e/skill', 'https://EXAMPLE.com/Skill', 'http://[::1]/skill', 'https://a:b@h:99999/skill', 'https://example.com/a/./skill', 'https://ex[ample.com/skill', 'https://h:8x/skill', 'https://h:/skill', 'https://h:80/skill', 'http://h:443/skill', 'https://example.com?skill', 'https://example.com/../skill/..',
+  'https://example.com/%2e%2e/skill', 'https://EXAMPLE.com/Skill', 'http://[::1]/skill', 'https://a:b@h:99999/skill', 'https://example.com/a/./skill', 'https://lobehub.com/./skills/pdf-tools', 'https://github.com/acme/./skills/tree/main/x', 'https://ex[ample.com/skill', 'https://h:8x/skill', 'https://h:/skill', 'https://h:80/skill', 'http://h:443/skill', 'https://example.com?skill', 'https://example.com/../skill/..',
 ];
 const AGENTS = ['agt_main', 'agt_two', 'agt_three'];
 const TOOLS: [string, string[]][] = [
@@ -39,7 +39,7 @@ const MODELS: [string, string][] = [
   ['openai', 'gpt-5.5'], ['anthropic', 'claude-opus-4-8'], ['deepseek', 'deepseek-v4-pro'], ['google', 'gemini-3.5-flash'], ['lobehub', 'gpt-5.4-nano'], ['bedrock', 'claude-sonnet-4-6'],
   ['my-provider', 'gemini-3.8-flash'], ['openrouter', ' spaced model '], ['chatgpt', 'gpt-5.5-codex'], ['moonshot', 'kimi-k2'],
 ];
-const ZONES = ['Asia/Shanghai', 'America/New_York', 'UTC', 'Asia/Kolkata', 'Europe/London', '+05:30', '-0330', 'Pacific/Chatham'];
+const ZONES = ['Asia/Shanghai', 'America/New_York', 'UTC', 'Asia/Kolkata', 'Europe/London', '+05:30', '-0330', 'Local', 'Pacific/Chatham'];
 const MESSAGE_FIELDS = ['parentId', 'threadId', 'groupId', 'topicId'];
 
 export class Cases {
@@ -47,6 +47,12 @@ export class Cases {
   private serial = 0;
   /** Makes most long results web pages. */
   webby = false;
+  /** Reads documents often. */
+  reading = false;
+  /** Makes most calls work on files. */
+  files = false;
+  /** How likely a history has hundreds of small web results. */
+  flood = 0.003;
   clock = Date.UTC(2026, 11, 20, 3, 4, 5, 678);
 
   constructor(seed: number) {
@@ -89,7 +95,7 @@ export class Cases {
   // --- messages ---
 
   attachments = () => {
-    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
+    const url = () => this.pick(['https://cdn.example.com/f/a.png', 'http://127.0.0.1:3210/a.png', 'data:image/png;base64,AAAA', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:;base64,AA', 'data:image/tiff;base64,', 'HTTPS://x.dev/y', 'relative/a.png', 'https://127.0.0.1/x']);
     return this.opt(0.3, {
       imageList: () => this.some(3, () => ({ alt: this.words(2), id: this.pick(FILE_IDS), url: url(), ...this.opt(0.3, { mimeType: () => this.pick(['image/png', 'image/svg+xml', 'IMAGE/SVG+XML; charset=utf-8', '']) }) })),
       videoList: () => this.some(2, () => ({ alt: 'clip', id: this.pick(FILE_IDS), url: 'https://cdn.example.com/v.mp4' })),
@@ -102,15 +108,15 @@ export class Cases {
   };
   /** Around the limits where a file or a line is cut. */
   longText = () => {
-    const line = this.pick([80, 3990, 4100, 9990, 12_000]);
+    const line = this.pick([80, 3990, 4000, 4100, 9990, 12_000]);
     const total = this.pick([3000, 5000, 100_000, 100_010]);
-    const lines: string[] = [];
+    const lines: string[] = this.chance(0.3) ? ['x'] : [];
     for (let size = 0; size < total; size += line + 1) lines.push(this.pick(['a', 'ab ', '中', '😀']).repeat(line).slice(0, Math.min(line, total - size)));
     return lines.join('\n');
   };
 
   content = (parts = 0.12): unknown => {
-    if (this.chance(0.01)) return this.some(9, () => this.pick(URLS), 5).join(' ');
+    if (this.chance(0.01)) return this.some(9, () => (this.chance(0.5) ? this.pick(URLS) : this.address()), 5).join(' ');
     if (!this.chance(parts)) return this.pick([this.words(6), this.words(6), this.words(8), this.words(3), '']);
     return this.some(4, () =>
       this.pick<unknown>([
@@ -118,12 +124,20 @@ export class Cases {
       ]), 1);
   };
 
+  /** Addresses at the edges of what the URL class accepts. */
+  address = (): string => {
+    const host = this.pick(['a.dev', 'Skills.DEV', '1.2.3', '1.2.3.4', '1.2.3.400', '1.2.3.4.5', '0x7f.1', '0x', '08.1', '010.1', '1.', '1..', '.1', 'v1.2', '99999999999', '4294967295', 'a b', 'a_b', '-a-', 'a..b', 'a%41', 'a\u007f', 'a\u0001', '1.0xg', '0x1g', '1.+2', 'lobehub.com', 'x.lobehub.com.', '', '..', '*.a']);
+    const port = this.pick(['', '', '', '', ':', ':80', ':443', ':0443', ':65536', ':8a', ':-1', ':1:2']);
+    const path = this.some(4, () => this.pick(['skill', 'a', '..', '.', '%2E', '.%2e', '%2e.', '', '...', 'x.zip', 'skill.md', '..\u0000', '\u0001', '%00', '\\skill', '😀', '\ud83d', ';p=1', '?skill', '#skill'])).join('/');
+    return `${this.pick(['http', 'https'])}://${this.pick(['', '', '', '/', '\\', 'u@', 'u:p@', 'skill@', '@'])}${host}${port}${this.pick(['/', '/', '\\', ''])}${path}`;
+  };
+
   references = () => [
     ...this.some(2, () => `${this.pick(['<', '\\<'])}refer_topic ${this.pick(['', 'name="T" '])}id="${this.pick(TOPICS)}"${this.pick(['>', '/>', ' />'])}`),
     ...this.some(2, () => `<refer_document name="${this.pick(['', 'Plan'])}" id="${this.pick(DOCS)}" />`),
   ].join(this.pick([' ', '\n']));
 
-  selected = () => `<!-- SYSTEM CONTEXT (NOT PART OF USER QUERY) -->\n<context.instruction>following part contains context information injected by the system. Please follow these instructions:\n\n1. Always prioritize handling user-visible content.\n2. the context is only required when user's queries rely on it.\n</context.instruction>\n<selected_${this.pick(['skill', 'tool'])}_context>\n${this.pick([`identifier="skl_a"\n${SKILL_TEXT}`, '{{date}} body'])}\n</selected_${this.pick(['skill', 'skill', 'tool'])}_context>\n<!-- END SYSTEM CONTEXT -->`;
+  selected = () => `<!-- SYSTEM CONTEXT (NOT PART OF USER QUERY) -->\n<context.instruction>following part contains context information injected by the system. Please follow these instructions:\n\n1. Always prioritize handling user-visible content.\n2. the context is only required when user's queries rely on it.\n</context.instruction>\n<selected_${this.pick(['skill', 'skill', 'tool'])}_context>\n${this.pick([`identifier="skl_a"\n${SKILL_TEXT}`, 'identifier="skl_b"\nBeta body', '{{date}} body'])}\n</selected_${this.pick(['skill', 'skill', 'tool'])}_context>\n<!-- END SYSTEM CONTEXT -->`;
 
   userMetadata = (): Any =>
     this.opt(0.13, {
@@ -153,7 +167,8 @@ export class Cases {
   user = (group: boolean): Any => {
     const metadata = this.userMetadata();
     const text = this.content();
-    const extra = [this.chance(0.15) ? this.references() : '', this.chance(0.08) ? this.selected() : ''].filter(Boolean).join('\n');
+    const editor = this.opt(0.1, { editorData: () => ({ root: { children: [{ children: [{ actionCategory: this.pick(['skill', 'tool', 'credential', 'command']), type: 'action-tag' }], type: 'paragraph' }], type: 'root' } }) });
+    const extra = [this.chance(0.15) ? this.references() : '', this.chance(editor.editorData ? 0.6 : 0.07) ? this.selected() : ''].filter(Boolean).join('\n');
     this.tick();
     return {
       content: typeof text === 'string' && extra ? `${text}\n${extra}` : text,
@@ -162,7 +177,7 @@ export class Cases {
       role: 'user',
       updatedAt: this.stamp(),
       ...this.attachments(),
-      ...this.opt(0.1, { editorData: () => ({ root: { children: [{ children: [{ actionCategory: this.pick(['skill', 'tool', 'credential', 'command']), type: 'action-tag' }], type: 'paragraph' }], type: 'root' } }) }),
+      ...editor,
       ...this.opt(0.05, { meta: () => ({ avatar: 'x' }), name: () => 'someone', targetId: () => 'agt_two' }),
       ...(Object.keys(metadata).length > 0 && { metadata }),
       ...(group && this.opt(0.3, { agentId: () => this.pick(AGENTS), groupId: () => 'grp_1' })),
@@ -171,17 +186,17 @@ export class Cases {
 
   /** One tool call with the result it got. `size` makes results that trimming acts on. */
   call = (size: number, activate?: string[]): { result: Any; tool: Any } => {
-    const [identifier, apis] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(TOOLS.slice(0, 5)) : this.pick(TOOLS);
+    const [identifier, apis] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
     const apiName = this.pick(apis);
-    const path = this.pick(['/w/a.ts', '/w/b.md', 'c.txt']);
+    const path = this.pick(size > 0 ? ['/w/a.ts', '/w/b.md'] : ['/w/a.ts', '/w/b.md', 'c.txt']);
     const big = () => (size > 0 && this.chance(0.75) ? this.filler(200 + this.int(size)) : this.words(6));
     let args: Any = {};
     let state: Any;
     let content: unknown = big();
     switch (apiName) {
       case 'readFile': {
-        args = this.pick([{ path }, { file_path: path }, { path, loc: [this.int(3) * 50, 50 + this.int(4) * 50] }, { path, fullContent: true }, { path, loc: ['0', '99'] }]);
-        state = this.pick([undefined, { path, loc: [0, 100 + this.int(3) * 100] }, { path, startLine: 1 + this.int(40), endLine: 40 + this.int(200), totalLines: 180 }, { endLine: 100 }, { totalLines: 300, truncated: true }, { path, truncated: this.chance(0.5) }]);
+        args = this.pick([{ path }, { file_path: path }, {}, { path, loc: [this.int(3) * 50, 50 + this.int(4) * 50] }, { path, fullContent: true }, { path, loc: ['0', '99'] }, { path, loc: this.pick([['1', '50'], [null, true], ['x', 'y'], [false, 60]]) }]);
+        state = this.pick([undefined, { path, loc: [0, 100 + this.int(3) * 100] }, { path, startLine: 1 + this.int(40), endLine: 40 + this.int(200), totalLines: 180 }, { endLine: 100 }, { endLine: 30 + this.int(90), totalLines: 100 }, { totalLines: 300, truncated: true }, { path, truncated: this.chance(0.5) }]);
         break;
       }
       case 'writeFile': {
@@ -203,13 +218,15 @@ export class Cases {
       case 'crawlMultiPages': {
         args = { query: this.words(3) };
         const root = apiName === 'search' ? 'searchResults' : 'crawlResults';
+        const many = this.webby && this.chance(0.3) ? 150 : 5;
         const element = (): string => this.pick([
           () => `<${apiName === 'search' ? 'item' : 'page'} title="${this.words(1)}" url="https://e.com/${this.int(99)}">${big()} &lt;x&gt;</${apiName === 'search' ? 'item' : 'page'}>`,
           () => `<item url="https://e.com/${this.int(99)}" />`,
           () => `<error errorType="${'T'.repeat(this.pick([3, 300]))}" errorMessage="failed &amp; ${this.words(2)}" url="https://e.com" />`,
           () => `<guidance>${big()}</guidance>`,
+          () => `<item url="https://e.com/?q=${'q'.repeat(this.pick([200, 300]))}">${this.words(3)}</item>`,
         ])();
-        content = this.chance(0.7) ? `<${root}>\n${this.some(5, element).join('\n')}\n</${root}>` : big();
+        content = this.chance(0.7) ? `<${root}>\n${this.some(many, element).join('\n')}\n</${root}>` : big();
         break;
       }
       case 'activateTools': {
@@ -221,8 +238,8 @@ export class Cases {
           ...(skills && { activatedSkills: skills }),
           ...this.opt(0.25, { alreadyActive: () => ['lobe-agent'], notFound: () => ['ghost', 'other'], notAvailable: () => [{ identifier: 'ghost', reason: 'offline' }, { identifier: 'x' }] }),
         };
-        content = [`Activated: ${ids.join(', ')}`, ...(skills ?? []).map((s: Any) => (s.name?.toLowerCase() === 'alpha' ? SKILL_TEXT : 'Beta body')), this.words(2),
-          this.pick(['', '\nAlready active: x']), this.pick(['', '\nNot available: ghost. It is offline.\nNot found: other'])].join('\n');
+        content = [`Activated: ${ids.join(', ')}`, ...(skills ?? []).map((s: Any) => (s.name?.toLowerCase() === 'alpha' ? SKILL_TEXT : 'Beta body')), this.chance(0.8) && this.words(2),
+          this.pick(['', 'Already active: x', '\nAlready active: x']), this.pick(['', '\nNot available: ghost. It is offline.\nNot found: other'])].filter((line) => line !== false).join('\n');
         break;
       }
       case 'activateSkill': {
@@ -256,7 +273,7 @@ export class Cases {
     const json = JSON.stringify(args);
     const id = this.chance(0.95) ? this.id('call') : 'call_same';
     const tool = {
-      apiName, arguments: this.pick([json, json, json, json, json, json, json, json.slice(0, -1), '', 'nonsense']), id, identifier, type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
+      apiName, arguments: this.pick<unknown>([json, json, json, json, json, json, json, json, json.slice(0, -1), '', 'nonsense', this.chance(0.3) ? args : json]), id, identifier, type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
       ...this.opt(0.1, { thoughtSignature: () => 'sig' }),
     };
     const result = {
@@ -268,7 +285,7 @@ export class Cases {
   };
 
   answer = (): Any => ({
-    content: this.pick<() => unknown>([() => this.words(6), () => this.words(6), () => this.words(6), () => '', () => null, () => '...', () => JSON.stringify([{ text: this.words(3), type: 'text', thoughtSignature: 's' }, { image: 'https://i.example/x.png', type: 'image' }, { type: 'other' }]), () => (this.chance(0.2) ? '[null]' : '[]')])(),
+    content: this.pick<() => unknown>([() => this.words(6), () => this.words(6), () => this.words(6), () => '', () => null, () => '...', () => JSON.stringify([{ text: this.words(3), type: 'text', thoughtSignature: 's' }, { image: 'https://i.example/x.png', type: 'image' }, { type: 'other' }]), () => (this.chance(0.4) ? '[null]' : '[]')])(),
     ...this.opt(0.12, {
       reasoning: () => this.pick<Any>([{ content: this.words(4) }, { content: this.words(2), signature: 'sig_1' }, { signature: 'sig_2' }, { content: JSON.stringify([{ text: 'think', type: 'text' }, { image: 'data:x', type: 'image' }, { type: 'z' }]), isMultimodal: true }, { responseItems: [{ id: 'rs_1' }] }, {}, null]),
       imageList: () => [{ alt: 'gen', id: 'img_1', url: this.pick(['https://cdn.example.com/g.png', 'http://127.0.0.1/g.png']) }],
@@ -279,24 +296,27 @@ export class Cases {
   toolRow = (tool: Any, result: Any, parentId: unknown): Any => {
     this.tick();
     return {
-      content: result.content, createdAt: this.stamp(), id: this.chance(0.06) ? tool.id : this.id('msg'), parentId, plugin: { apiName: tool.apiName, arguments: tool.arguments, identifier: tool.identifier, type: tool.type },
+      content: result.content, createdAt: this.stamp(), id: this.chance(this.linked ? 0.9 : 0.06) ? tool.id : this.id('msg'), parentId, plugin: { apiName: tool.apiName, arguments: tool.arguments, identifier: tool.identifier, type: tool.type },
       ...(result.error !== undefined && { pluginError: result.error }), ...(result.state !== undefined && { pluginState: result.state }), role: 'tool', tool_call_id: tool.id,
       ...this.opt(0.04, { metadata: () => ({ agentCouncil: true }), toolsAdded: () => this.pick([[], ['x']]) }),
     };
   };
 
   /** An assistant message with its tool results, now and then with a broken pair. */
+  /** Set for conversations made to test the history limit. */
+  linked = false;
   turn = (group: boolean, size: number, id = this.id('msg'), parentId?: unknown, activate?: string[]): Any[] => {
     const agent = group ? this.pick(AGENTS) : undefined;
     const calls = this.chance(size > 0 ? 0.95 : 0.55) ? this.some(3, () => this.call(size), 1) : [];
     if (activate) calls.push(this.call(size, activate));
     this.tick();
-    const metadata = this.opt(0.1, { isMultimodal: () => true, reactions: () => this.some(2, () => this.pick([{ emoji: '👍' }, { emoji: '' }])), compare: () => true });
+    const metadata = this.opt(0.1, { isMultimodal: () => true, ...(this.chance(0.1) && { compare: () => true }), reactions: () => this.some(2, () => this.pick([{ emoji: '👍' }, { emoji: '' }])), compare: () => true });
     const assistant = {
       ...this.answer(), createdAt: this.stamp(), id, role: 'assistant', updatedAt: this.stamp(), ...(parentId ? { parentId } : {}),
       ...(calls.length > 0 && { tools: calls.map((call) => call.tool) }),
       ...(Object.keys(metadata).length > 0 && { metadata }),
       ...(agent && { agentId: agent }), ...this.opt(0.3, { model: () => 'gpt-5.5', provider: () => 'openai' }), ...this.opt(0.03, { tool_calls: () => [] }),
+      ...this.opt(0.02, { plugin: () => ({ apiName: 'readDocument', arguments: '{"id":"doc_1"}', identifier: 'lobe-agent-documents' }) }),
     };
     let rows = calls.map(({ result, tool }) => ({ ...this.toolRow(tool, result, id), ...(agent && this.chance(0.7) && { agentId: agent }) }));
     if (this.chance(0.06)) rows = rows.slice(1);
@@ -304,7 +324,7 @@ export class Cases {
     if (this.chance(0.04) && rows[0]) rows.push({ ...rows[0], id: this.id('msg') });
     if (this.chance(0.03)) rows.unshift({ content: 'orphan {{date}}', id: this.id('msg'), role: 'tool', tool_call_id: 'call_gone', name: this.pick(['lobe-activator____activateTools', 'odd', undefined]) });
     if (this.chance(0.02)) return [...rows, assistant];
-    if (this.chance(0.03) && calls.length > 0) {
+    if (this.chance(size > 0 ? 0.08 : 0.03) && calls.length > 0) {
       const { tools, ...rest } = assistant as Any;
       return [{ ...rest, tool_calls: tools.map((tool: Any) => ({ function: { arguments: tool.arguments, name: `${tool.identifier}${this.pick(['____', '.'])}${tool.apiName}` }, id: tool.id, type: 'function' })) }, ...rows.map(({ plugin, ...row }: Any) => row)];
     }
@@ -318,18 +338,19 @@ export class Cases {
     const child = (): Any => {
       const calls = this.chance(0.5) ? this.some(2, () => this.call(0), 1) : [];
       return {
-        ...this.answer(), id: this.id('msg'), ...this.opt(0.3, { createdAt: () => this.stamp(), metadata: () => this.pick([{ isMultimodal: true }, { reactions: [{ emoji: '🎉' }] }]) }),
+        ...this.answer(), id: this.id('msg'), ...this.opt(0.3, { createdAt: () => this.stamp(), metadata: () => this.pick([{ isMultimodal: true }, { isMultimodal: true }, { reactions: [{ emoji: '🎉' }] }]) }),
         ...(calls.length > 0 && { tools: calls.map(({ result, tool }) => ({ ...tool, ...(this.chance(0.85) && { result: { ...result, id: this.id('msg'), ...this.opt(0.3, { createdAt: () => this.stamp() }) } }) })) }),
       };
     };
-    const task = (): Any => ({ ...this.opt(0.5, Object.fromEntries(MESSAGE_FIELDS.map((key) => [key, () => `${key}_2`]))), content: this.pick([this.words(4), '', null]), id: this.id('msg'), role: 'task',
+    const task = (): Any => ({ ...(this.linked && { parentId: 'msg_task' }), ...this.opt(0.5, Object.fromEntries(MESSAGE_FIELDS.map((key) => [key, () => `${key}_2`]))), content: this.pick([this.words(4), '', null]), id: this.id('msg'), role: 'task',
       ...this.opt(0.6, { agentName: () => this.words(2), metadata: () => ({ instruction: this.pick(['do $& {{content}} it', '']) }), meta: () => ({ avatar: '🤖' }) }) });
     return this.pick<() => Any>([
+      () => ({ ...base, ...this.answer(), role: this.pick(['assistant', 'assistant', 'odd']), children: this.some(2, child, 1), tools: child().tools }),
       () => ({ ...base, children: this.some(3, child), role: this.pick(['assistantGroup', 'assistantGroup', 'supervisor']) }),
       () => ({ ...base, children: this.some(3, child, 1), role: 'assistantGroup' }),
       () => ({ ...base, members: this.some(3, () => (this.chance(0.3) ? { ...child(), children: this.some(2, child, 1), role: 'assistantGroup' } : { ...child(), role: 'assistant', ...this.opt(0.5, { agentId: () => this.pick(AGENTS), model: () => 'm', provider: () => 'p' }) })), role: 'agentCouncil', ...this.opt(0.5, { extra: () => ({ parentMessageId: 'msg_parent' }) }) }),
       () => ({ ...base, role: this.pick(['tasks', 'groupTasks']), tasks: this.some(3, task) }),
-      () => ({ ...base, ...task() }),
+      () => ({ ...base, ...task() }), ...(this.linked ? [task, task, task] : []),
       () => ({ ...base, content: this.pick([this.words(6), this.words(6), '']), role: 'compressedGroup', ...this.opt(0.6, {
         metadata: () => ({ ...this.opt(0.6, { resources: () => this.opt(0.6, { readFiles: () => ['/a', '/b'], modifiedFiles: () => ['/c'], urls: () => ['https://u'], skills: () => ['alpha'] }), withheldDocumentReads: () => this.some(2, () => this.pick(DOCS)) }) }),
         compressedMessages: () => [this.user(group), ...this.turn(group, 0)], pinnedMessages: () => [this.user(group)],
@@ -348,9 +369,29 @@ export class Cases {
     while (messages.length < length) {
       const roll = this.random();
       if (messages.length === 0 || roll < (size > 0 ? 0.2 : 0.4)) messages.push(this.user(group));
-      else if (roll < (size > 0 ? 0.23 : 0.52)) messages.push(this.special(group));
+      else if (roll < (this.linked ? 0.8 : size > 0 ? 0.23 : 0.52)) messages.push(this.special(group));
       else messages.push(...this.turn(group, size, undefined, this.chance(0.7) ? last : undefined));
       last = messages.at(-1).id;
+    }
+    if (this.chance(this.linked ? 0.1 : 0.003)) {
+      // Two answers that each claim to follow the other.
+      const [one, two] = [0, 1].map(() => this.turn(group, 0, undefined, undefined, ['b'])) as Any[][];
+      for (const [turn, other] of [[one, two], [two, one]]) {
+        const row = other.find((message) => message.role === 'tool');
+        const own = turn.find((message) => message.role === 'assistant');
+        if (row && own) Object.assign(own, { parentId: row.tool_call_id });
+      }
+      for (const message of [...one, ...two]) if (message.role === 'tool') message.id = message.tool_call_id;
+      messages.push(...one, ...two);
+    }
+    if (this.chance(this.flood)) {
+      const results = this.pick([700, 2300]);
+      for (let i = 0; i < results; i++) {
+        const id = this.id('call');
+        messages.push({ content: '', id: this.id('msg'), role: 'assistant', tools: [{ apiName: 'search', arguments: '{}', id, identifier: 'lobe-web-browsing', type: 'builtin' }] },
+          { content: `<searchResults>\n<item url="https://e.com/${i}">${'word '.repeat(80)}</item>\n</searchResults>`, id: this.id('msg'), plugin: { apiName: 'search', arguments: '{}', identifier: 'lobe-web-browsing' }, role: 'tool', tool_call_id: id });
+      }
+      messages.push(this.user(group));
     }
     return messages;
   };
@@ -392,15 +433,15 @@ export class Cases {
 
   document = (): Any => {
     const rule = (): Any => this.pick<Any>([
-      { rule: 'always' }, { keywords: this.some(3, () => this.pick(['report', 'HELLO', '中文', 'zzz', ''])), keywordMatchMode: this.pick(['any', 'all', undefined]), rule: 'by-keywords' }, { regexp: this.pick(['repo.t', '^hello', '(a+)+', '[', '安装|install', '\\d{4}', 'é$', 'a{2,}', 'l{1,2}o', '(?<g>r)e', '(?:he|x){2}', '(?=h)h', 'x{,3}', '(a)\\1', 'a{99999999999}', '[\\]h]+e', '(?<=h)e', '(?<g', 'a{2', 'a{3,1}', '(a|b)*', 'a+?b', ')', '\\k<g>', '(h|r)e', 'a{b}', 'a{1,b}', '(?i:H)']), rule: 'by-regexp' },
+      { rule: 'always' }, { keywords: this.some(3, () => this.pick(['report', 'HELLO', '中文', 'zzz', ''])), keywordMatchMode: this.pick(['any', 'all', undefined]), rule: 'by-keywords' }, { regexp: this.pick(['repo.t', '^hello', '(a+)+', '[', '安装|install', '\\d{4}', 'é$', 'a{2,}', 'l{1,2}o', '(?<g>r)e', '(?:he|x){2}', '(?=h)h', 'x{,3}', '(a)\\1', '(a)\\9', 'a{99999999999}', '[\\]h]+e', '(?<=h)e', '(?<g', 'a{2', 'a{3,1}', '(a|b)*', 'a+?b', ')', '\\k<g>', '(h|r)e', 'a{b}', 'a{1,b}', '(?i:H)', 'a*', 'he?', '(h', 'x{1,b}', 'x{9']), rule: 'by-regexp' },
       { rule: 'by-time-range', timeRange: this.pick([{ from: '2026-01-01' }, { to: '2026-01-01' }, { from: '2026-01-01T00:00:00Z', to: '2027-01-01' }, {}, undefined, { from: 'garbage' }]) }, { maxTokens: this.pick([3, 0, 1000]), priority: this.int(3) }, { priority: 5 },
     ]);
     const parent = this.chance(0.35) ? this.pick([['fld_1', 'Folder'], ['fld_2', 'F'.repeat(70)], ['fld_3', '']]) : undefined;
     return {
       filename: this.pick(['notes.md', 'plan.md', 'SOUL.md']),
       ...this.opt(0.7, {
-        content: () => this.words(8), contentCharCount: () => this.pick([0, 12, 999, 1000, 1050, 9999, 10_500, 999_999, 2_500_000]), createdAt: () => this.date(100_000 - this.int(200_000)), id: () => this.pick(DOCS),
-        policyLoad: () => this.pick(['always', 'always', 'progressive', 'disabled']), title: () => this.pick([this.words(2), 'T'.repeat(61), '']), updatedAt: () => this.date(this.int(9e9)),
+        content: () => this.words(8), contentCharCount: () => this.pick([0, 12, 999, 1000, 1050, 9999, 10_500, 999_999, 1_000_000, 2_500_000]), createdAt: () => this.date(100_000 - this.int(200_000)), id: () => this.pick(DOCS),
+        policyLoad: () => this.pick(['always', 'always', 'progressive', 'progressive', 'disabled', 'disabled']), title: () => this.pick([this.words(2), 'T'.repeat(61), '']), updatedAt: () => this.date(this.int(9e9)),
       }),
       ...this.opt(0.4, { loadPosition: () => this.pick(['before-first-user', 'before-first-user', 'before-system', 'system-append', 'system-replace', 'after-first-user', 'context-end']), loadRules: rule, policyLoadFormat: () => this.pick(['file', 'raw']), sourceType: () => this.pick(['web', 'agent', 'file']), description: () => 'd' }),
       ...(parent && { parentId: parent[0], folderTitle: parent[1], ...this.opt(0.5, { parentKind: () => this.pick(['document', 'folder']) }) }),
@@ -413,7 +454,7 @@ export class Cases {
   ]);
   manySkills = (): Any[] => {
     const length = this.pick([200, 900, 3000]);
-    return Array.from({ length: this.pick([60, 400, 1000]) }, (_, i) => ({ description: `skill ${i}  does ${'things\n '.repeat(this.int(length) / 8)}`, identifier: `skl_${i}`, name: `name-${i}`, ...(i % 7 === 0 && { location: `/w/${i}/SKILL.md`, source: 'project' }) }));
+    return Array.from({ length: this.pick([60, 400, 1000, 1700]) }, (_, i) => ({ description: `skill ${i}  does ${'things\n '.repeat(this.int(length) / 8)}`, identifier: `skl_${i}`, name: `name-${i}`, ...(i % 7 === 0 && { location: `/w/${i}/SKILL.md`, source: 'project' }) }));
   };
 
   official = () => this.some(4, () => ({ identifier: this.pick(['a-tool', 'b']), name: this.words(2), type: this.pick(['builtin', 'composio', 'lobehub-skill', 'odd']), ...this.opt(0.5, { description: () => this.words(3), enabled: () => this.chance(0.5), installed: () => this.chance(0.5) }) }));
@@ -444,7 +485,7 @@ export class Cases {
       return { format, tag: 'part', value: format === 'text' ? this.words(3) : this.pick<unknown>([{ a: [1, '<b>', null], c: {} }, [], 1.5e21, '<x>', true]) };
     }), type: 'sections' },
     placement: this.pick(['stable_prefix', 'virtual_tail', 'virtual_tail']), ...this.opt(0.4, { presentation: () => this.pick(['message', 'tool_result']) }),
-    wrapper: { tag: this.pick(['api_context', 'graph node/中', 't'.repeat(70)]), ...this.opt(0.4, { attributes: () => ({ source: 'a "b" <c>', n: '1' }) }) },
+    wrapper: { tag: this.pick(['', 'api_context', 'graph node/中', 't'.repeat(70)]), ...this.opt(0.4, { attributes: () => ({ source: 'a "b" <c>', n: '1' }) }) },
   });
 
   page = (): Any => ({ metadata: { title: this.words(2), ...this.opt(0.5, { charCount: () => 5, lineCount: () => 2 }) }, ...this.opt(0.7, { markdown: () => this.words(5), xml: () => '<root id="r"/>' }) });
@@ -477,7 +518,7 @@ export class Cases {
 
   builder = (): Any =>
     this.opt(0.7, {
-      config: () => this.opt(0.5, { chatConfig: () => this.opt(0.6, { enableHistoryCount: () => true, historyCount: () => 5, enableReasoning: () => false, other: () => 1, enableStreaming: () => null }), model: () => 'm', provider: () => 'p', openingMessage: () => this.words(2), openingQuestions: () => this.some(2, () => this.words(2)), params: () => ({ temperature: 0.7, stop: ['a'], none: null, x: { y: 1 } }), plugins: () => ['a', 'b'],
+      config: () => this.opt(0.5, { chatConfig: () => this.opt(0.6, { enableHistoryCount: () => true, enableCompressHistory: () => true, historyCount: () => 5, enableReasoning: () => false, other: () => 1, enableStreaming: () => null }), model: () => 'm', provider: () => 'p', openingMessage: () => this.words(2), openingQuestions: () => this.some(2, () => this.words(2)), params: () => ({ temperature: 0.7, stop: ['a'], none: null, x: { y: 1 } }), plugins: () => ['a', 'b'],
         systemRole: () => (this.chance(0.2) ? 'é'.repeat(10_001) : this.words(4)) }),
       meta: () => this.opt(0.6, { avatar: () => '😀', backgroundColor: () => '#fff', description: () => this.words(2), name: () => this.blankish(), tags: () => this.some(2, () => this.words(1)), title: () => this.blankish() }),
       officialTools: this.official,
@@ -497,7 +538,7 @@ export class Cases {
     }),
   });
 
-  revokedReads = (): Any[] => this.some(3, (i) => ({ ...(i > 0 && { agentId: AGENTS[i - 1] }), documentIds: this.some(2, () => this.pick([...DOCS, ...FILE_IDS])), ...this.opt(0.4, { agentDocumentReadIds: () => [this.pick(DOCS)], unverifiedIds: () => [this.pick([...DOCS, ...FILE_IDS])] }) }));
+  revokedReads = (): Any[] => this.some(3, (i) => ({ ...((i > 0 || this.chance(0.4)) && { agentId: this.pick(AGENTS) }), documentIds: this.some(2, () => this.pick([...DOCS, ...FILE_IDS])), ...this.opt(0.4, { agentDocumentReadIds: () => [this.pick(DOCS)], unverifiedIds: () => [this.pick([...DOCS, ...FILE_IDS])] }) }));
 
   changesFor = (messages: Any[], make: () => unknown) => {
     const users = messages.filter((message) => message.role === 'user' && message.id);
@@ -506,10 +547,32 @@ export class Cases {
   skillChange = () => this.some(4, () => { const { activated, content, description, ...skill } = this.skill(); return { ...skill, ...(this.chance(0.8) && { description }), kind: this.pick(['added', 'removed', 'updated']) }; });
   documentChange = () => this.some(3, () => ({ id: this.pick(DOCS), kind: this.pick(['created', 'deleted', 'edited']), title: this.words(2), ...this.opt(0.6, { contentCharCount: () => this.int(20_000), folderTitle: () => 'Folder', updatedAt: () => this.date() }) }));
 
+  /** What a run knows about its model, and the agent's settings for it. */
+  modelRequest = (): [Any, Any] => {
+    const model = this.pick(['gpt-5.5', 'claude-opus-4-8', 'deepseek-v4-pro', 'deepseek/deepseek-flash', 'DeepSeek-Reasoner', 'kimi-k2.7-code', 'kimi-k2-code', 'moonshotai/kimi-k3', 'kimi-k2.6-code-x', 'gemini-3.5-flash']);
+    const provider = this.pick(['openai', 'lobehub', 'moonshot', 'deepseek', 'meta', 'anthropic', 'my-provider']);
+    const params = ['enableReasoning', 'reasoningBudgetToken', 'reasoningBudgetToken32k', 'reasoningBudgetToken80k', 'enableAdaptiveThinking', 'disableContextCaching', 'preserveThinking', 'textVerbosity', 'thinking', 'thinkingBudget', 'reasoningMode', 'urlContext', 'imageAspectRatio', 'imageAspectRatio2', 'imageResolution', 'imageResolution2'];
+    const extend = () => this.pick<unknown>([[], null, params.filter(() => this.chance(0.3)), params.filter(() => this.chance(0.15)), ['preserveThinking']]);
+    const effort = () => this.pick<unknown>([null, { levels: ['low', 'medium', 'high'] }, { controlsThinking: true, levels: ['none', 'low', 'high', 'max'], ...this.opt(0.5, { default: () => this.pick(['none', 'high', 'xhigh']) }) }, { controlsThinking: true, default: 'high', levels: ['high', 'max'] }, { levels: [] }]);
+    const abilities = () => this.pick<unknown>([{}, null, this.opt(0.5, { audio: () => this.chance(0.5), functionCall: () => this.chance(0.5), video: () => this.chance(0.5), vision: () => this.chance(0.7) })]);
+    const card = (): Any => ({ id: this.pick([model, model, 'other']), providerId: this.pick([provider, provider, 'openai', 'azure']), ...this.opt(0.5, { abilities, deploymentName: () => this.pick([model, null]), displayName: () => this.pick(['Name', null]), extendParams: extend, imageResolutions: () => this.pick([[], ['1K', '8K'], null]), knowledgeCutoff: () => this.pick(['2026-01', null]), reasoningEffort: effort }) });
+    const picks = () => this.opt(0.4, { preserveThinking: () => this.chance(0.5), reasoningEffort: () => this.pick(['none', 'low', 'high', 'max', 'xhigh', null]), reasoningMode: () => this.pick(['pro', 'standard']) });
+    const chatConfig = () => this.opt(0.5, {
+      disableContextCaching: () => this.chance(0.5), enableAdaptiveThinking: () => this.pick([true, false, null]), enableAgentMode: () => this.chance(0.5), enableReasoning: () => this.pick([true, true, false, null]), enableStreaming: () => this.chance(0.5), historyCount: () => this.pick([0, 5, null]),
+      imageAspectRatio: () => '16:9', imageAspectRatio2: () => '4:1', imageResolution: () => this.pick(['1K', '4K', '8K']), imageResolution2: () => '512px', reasoningBudgetToken: () => this.pick([0, 2048]), reasoningBudgetToken32k: () => 4096, reasoningBudgetToken80k: () => this.pick([0, 8192]),
+      textVerbosity: () => 'low', thinking: () => this.pick(['enabled', 'disabled', 'auto']), thinkingBudget: () => this.pick([0, 512, null]), toolMode: () => this.pick(['chat', 'agent', 'custom']), urlContext: () => this.chance(0.7), ...Object.fromEntries(Object.entries(picks()).map(([key, value]) => [key, () => value])),
+    });
+    const media = this.chance(0.4) ? abilities() : undefined;
+    return [
+      { agent: this.opt(0.7, { chatConfig: () => this.pick([chatConfig(), chatConfig(), null]), preserveThinkingOverride: () => this.pick([true, false, null, undefined]), subAgentChatConfigOverride: () => this.pick([picks(), null, null]) }), model, provider, ...this.opt(0.4, { searchDecision: () => this.opt(0.8, { enabledSearch: () => this.chance(0.7), useModelSearch: () => this.chance(0.7) }) }), ...(media ? { mediaCapabilities: media } : {}) },
+      { cards: this.some(3, card), model, provider, ...this.opt(0.6, { reasoningConfig: picks, userModelRow: () => this.opt(0.4, { abilities, displayName: () => this.pick(['Mine', null, '']), extendParams: extend, reasoningEffort: effort }) }) },
+    ];
+  };
+
   /** The optional parts of the input, each made anew when a step changes it. */
   parts = (): Record<string, () => unknown> => ({
     additionalContexts: () => this.some(4, this.fragment),
-    agentAccountContext: () => ({ accounts: this.some(2, () => ({ capabilities: this.opt(0.5, { login: () => true, receive: () => true, send: () => true, sign: () => false }), identifier: 'a@example.com', kind: 'email', provider: 'mail', ...this.opt(0.5, { displayName: () => this.words(1) }) })), inbox: { unreadCount: this.int(3) }, toolAvailable: this.chance(0.5) }),
+    agentAccountContext: () => ({ accounts: this.some(2, () => ({ capabilities: this.opt(0.5, { login: () => true, receive: () => true, send: () => true, sign: () => false }), identifier: 'a@example.com', kind: 'email', provider: 'mail', ...this.opt(0.5, { displayName: () => this.words(1) }) })), inbox: { unreadCount: this.pick([0, 0, 2]) }, toolAvailable: this.chance(0.5) }),
     agentBuilderContext: this.builder,
     agentDocuments: () => (this.chance(0.3) ? this.some(14, () => { const { loadPosition, loadRules, policyLoad, ...rest } = this.document(); return { ...rest, ...(this.chance(0.7) && { parentId: this.pick(['fld_1', 'fld_2', 'fld_4']), folderTitle: this.pick(['Runs', 'W'.repeat(80)]), parentKind: this.pick(['document', 'folder', undefined]) }) }; }, 4) : this.some(6, this.document)),
     agentGroup: this.group,

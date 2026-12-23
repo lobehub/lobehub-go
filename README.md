@@ -254,8 +254,10 @@ the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`,
   for the file succeeds. Such an asset needs `head`: `{"mimeType": "image/png",
   "bytes": 123}` with the response headers, or `null` when the request failed.
 
-After a change of the OSS revision, record the reference requests again:
+After a change of the OSS revision, record the reference requests and contexts
+again:
 
 ```sh
 scripts/record-parity.sh <LobeHub checkout at scripts/oss-revision>
+scripts/record-contexts.sh <LobeHub checkout at scripts/oss-revision>
 ```

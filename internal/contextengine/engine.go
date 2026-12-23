@@ -45,8 +45,8 @@ type Output struct {
 	Metadata *js.Object
 	// Snapshot records the context this request added. Nil without replay.
 	Snapshot *js.Object
-	// SourceMessageIDs has the id of the stored message behind each message
-	// after the last system prompt, undefined for added ones.
+	// SourceMessageIDs has the id behind each of Messages, which do not carry
+	// one. An added message has an id of its own or undefined.
 	SourceMessageIDs []any
 	// Reset is set when earlier messages had to be left out.
 	Reset *HistoryReset

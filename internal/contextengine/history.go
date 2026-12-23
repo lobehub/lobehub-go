@@ -2,6 +2,7 @@ package contextengine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -10,7 +11,7 @@ import (
 // Limiting the history counts a turn with its tool calls, an agent council, a
 // comparison and parallel tasks as one item each.
 
-var errCircularHistory = errors.New("Processing failed: Maximum call stack size exceeded")
+var errCircularHistory = errors.New("Maximum call stack size exceeded")
 
 type historyIndex struct {
 	byID     map[string]object
@@ -156,7 +157,7 @@ func SliceMessages(messages []any, enabled bool, count any) ([]any, error) {
 func (e *engine) truncateHistory(s *state) (*state, error) {
 	messages, err := SliceMessages(s.messages, js.Truthy(e.params.enableHistoryCount), e.params.historyCount)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("[HistoryTruncateProcessor] Processing failed: %w", err)
 	}
 	before := len(s.messages)
 	s = s.clone()

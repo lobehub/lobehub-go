@@ -47,11 +47,7 @@ type StageError struct {
 }
 
 func (e *StageError) Error() string {
-	message := e.Err.Error()
-	if js.Units(message) > 300 {
-		message = js.Head(message, 300) + "…"
-	}
-	return fmt.Sprintf("Processor [%s] execution failed: %s", e.Stage, message)
+	return fmt.Sprintf("Processor [%s] execution failed: %s", e.Stage, e.Err)
 }
 
 func (e *StageError) Unwrap() error { return e.Err }
@@ -172,27 +168,6 @@ func marks(pairs ...any) func(*state) *state {
 	}
 }
 
-// virtualLastUser is BaseVirtualLastUserContentProvider: it extends the last
-// message when that is the user's, otherwise adds a user message at the end.
-func (e *engine) virtualLastUser(name string, build func(*state) string, meta ...any) stage {
-	return plain(name, func(s *state) *state {
-		content := build(s)
-		if content == "" {
-			return s
-		}
-		s = s.clone()
-		if n := len(s.messages); n > 0 && role(obj(s.messages[n-1])) == "user" {
-			s.messages[n-1] = e.appendText(obj(s.messages[n-1]), content)
-			return s
-		}
-		if meta == nil {
-			meta = []any{"injectType", name, "virtualLastUser", true}
-		}
-		s.messages = append(s.messages, e.injected(content, "virtual-last-user-"+name+"-", "user", meta...))
-		return s
-	})
-}
-
 func hasContextWrapper(text string) bool {
 	return strings.Contains(text, systemContextStart) && strings.Contains(text, systemContextEnd)
 }
@@ -240,16 +215,16 @@ type userContent struct {
 
 // everyUser is BaseEveryUserContentProvider: each user message can get its own
 // context block and a prefix.
-func everyUser(name string, build func(message object, isLast bool) *userContent) stage {
+func everyUser(name string, build func(message object) *userContent) stage {
 	return plain(name, func(s *state) *state {
 		s = s.clone()
-		last, count := lastIndexOfRole(s.messages, "user"), 0
+		count := 0
 		for i, item := range s.messages {
 			message := obj(item)
 			if role(message) != "user" {
 				continue
 			}
-			result := build(message, i == last)
+			result := build(message)
 			if result == nil {
 				continue
 			}

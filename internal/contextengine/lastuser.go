@@ -2,9 +2,12 @@ package contextengine
 
 import (
 	"fmt"
+	neturl "net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 )
@@ -21,19 +24,19 @@ func (e *engine) perMessageStages() []stage {
 	}
 	return []stage{
 		plain("AgentDocumentMessageInjector", e.documentsInMessages),
-		everyUser("AgentDocumentChangesInjector", func(message object, _ bool) *userContent {
+		everyUser("AgentDocumentChangesInjector", func(message object) *userContent {
 			if items := list(changes(p.documentChanges, message)); e.isAgentMode && len(items) > 0 {
 				return &userContent{content: documentChanges(items), kind: "agent_documents_changes"}
 			}
 			return nil
 		}),
-		everyUser("SkillChangesInjector", func(message object, _ bool) *userContent {
+		everyUser("SkillChangesInjector", func(message object) *userContent {
 			if items := list(changes(p.skillChanges, message)); e.isAgentMode && len(items) > 0 {
 				return &userContent{content: skillChanges(items, e.canActivateSkill), kind: "skills_changes"}
 			}
 			return nil
 		}),
-		everyUser("SandboxChangesInjector", func(message object, _ bool) *userContent {
+		everyUser("SandboxChangesInjector", func(message object) *userContent {
 			if note := js.AsString(changes(p.sandboxChanges, message)); note != "" {
 				return &userContent{content: note, kind: "sandbox_changes"}
 			}
@@ -47,7 +50,7 @@ func (e *engine) perMessageStages() []stage {
 		plain("SelectedSkillInjector", func(s *state) *state { return s }),
 		plain("SelectedToolInjector", func(s *state) *state { return s }),
 		everyUser("ContextSelectionsInjector", e.contextSelections),
-		everyUser("SentAtInjector", func(message object, _ bool) *userContent {
+		everyUser("SentAtInjector", func(message object) *userContent {
 			if tag := sentAt(obj(obj(message.Get("metadata")).Get("sentAt"))); p.runtimePrompt && tag != "" {
 				return &userContent{content: tag, kind: "user_sent_at"}
 			}
@@ -213,7 +216,8 @@ func classifySkillURL(url string, wantsInstall bool) *skillRoute {
 // splitURL returns the host with its port and the path of an http address as
 // the URL class does, as far as finding a word in them needs.
 func splitURL(url string) (host, path string, ok bool) {
-	_, rest, _ := strings.Cut(url, "://")
+	isControl := func(c rune) bool { return c <= ' ' }
+	_, rest, _ := strings.Cut(strings.TrimRightFunc(url, isControl), "://")
 	rest = strings.TrimLeft(rest, `/\`)
 	end := strings.IndexAny(rest, `/\?#`)
 	if end < 0 {
@@ -222,7 +226,15 @@ func splitURL(url string) (host, path string, ok bool) {
 	host, path = rest[:end], rest[end:]
 	host = js.ToLower(host[strings.LastIndexByte(host, '@')+1:])
 	name, port, hasPort := strings.Cut(host, ":")
-	if name == "" || strings.ContainsAny(name, "[]^|%") || strings.Contains(port, ":") {
+	if strings.Contains(name, "%") {
+		decoded, err := neturl.PathUnescape(name)
+		if err != nil || strings.ContainsAny(decoded, "/:?#@") {
+			return "", "", false
+		}
+		name = js.ToLower(decoded)
+		host = name + host[strings.IndexByte(host+":", ':'):]
+	}
+	if name == "" || !utf8.ValidString(name) || strings.ContainsAny(name, "[]^|%\\<>\x7f") || strings.ContainsFunc(name, isControl) || strings.Contains(port, ":") || !validIPv4(name) {
 		return "", "", false
 	}
 	if hasPort {
@@ -255,6 +267,45 @@ func splitURL(url string) (host, path string, ok bool) {
 		}
 	}
 	return host, strings.Join(parts, "/"), true
+}
+
+// validIPv4 is false for a host that ends in a number and is no IPv4 address,
+// which the URL class refuses.
+func validIPv4(host string) bool {
+	parse := func(part string) (uint64, bool) {
+		base := 10
+		if hex, ok := strings.CutPrefix(part, "0x"); ok {
+			if part, base = hex, 16; part == "" {
+				return 0, true
+			}
+		} else if len(part) > 1 && part[0] == '0' {
+			base = 8
+		}
+		n, err := strconv.ParseUint(part, base, 64)
+		return n, err == nil && !strings.ContainsAny(part, "+-_")
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	last := parts[len(parts)-1]
+	isDecimal := last != "" && strings.Trim(last, "0123456789") == ""
+	if _, isNumber := parse(last); !isDecimal && !isNumber {
+		return true
+	}
+	if len(parts) > 4 {
+		return false
+	}
+	for i, part := range parts {
+		limit := uint64(1) << 8
+		if i == len(parts)-1 {
+			limit = 1 << (8 * (5 - len(parts)))
+		}
+		if n, ok := parse(part); !ok || n >= limit {
+			return false
+		}
+	}
+	return true
 }
 
 func skillRoutes(message string) []*skillRoute {
@@ -363,7 +414,7 @@ skill is or does, read it instead of installing it.`)
 	return strings.Join(lines, "\n")
 }
 
-func (e *engine) contextSelections(message object, _ bool) *userContent {
+func (e *engine) contextSelections(message object) *userContent {
 	metadata := obj(message.Get("metadata"))
 	selections := list(metadata.Get("contextSelections"))
 	if js.Nullish(metadata.Get("contextSelections")) {
@@ -480,7 +531,7 @@ func digits(s string, n *int) bool {
 	return true
 }
 
-func sourceDevice(message object, _ bool) *userContent {
+func sourceDevice(message object) *userContent {
 	device := obj(obj(message.Get("metadata")).Get("sourceDevice"))
 	if !js.Truthy(device.Get("id")) {
 		return nil

@@ -54,59 +54,59 @@ var timeLayouts = map[string]string{
 	"year":         "2006",
 }
 
-// get returns the value, whether the name is known, and whether computing it
-// throws, which stops the replacement of the whole text.
-func (v *variables) get(name string) (value any, known, throws bool) {
+// get returns the value of a name, undefined for an unknown one, and whether
+// computing it throws, which stops the replacement of the whole text.
+func (v *variables) get(name string) (value any, throws bool) {
 	if v.values.Has(name) {
-		return v.values.Get(name), true, false
+		return v.values.Get(name), false
 	}
 	if layout, ok := timeLayouts[name]; ok {
 		if !v.valid {
 			// The toLocale functions print this, the formatters throw.
 			whole := name == "date" || name == "datetime" || name == "time" || name == "weekday"
-			return "Invalid Date", true, !whole
+			return "Invalid Date", !whole
 		}
 		zone, ok := location(v.timezone)
 		if !ok {
-			return nil, true, true
+			return nil, true
 		}
-		return v.now.In(zone).Format(layout), true, false
+		return v.now.In(zone).Format(layout), false
 	}
 	if fixed, ok := fixedVariables[name]; ok {
-		return fixed, true, false
+		return fixed, false
 	}
 	switch name {
 	case "iso":
-		return js.ISOString(float64(v.now.UnixMilli())), true, !v.valid
+		return js.ISOString(float64(v.now.UnixMilli())), !v.valid
 	case "timestamp":
 		if !v.valid {
-			return "NaN", true, false
+			return "NaN", false
 		}
-		return strconv.FormatInt(v.now.UnixMilli(), 10), true, false
+		return strconv.FormatInt(v.now.UnixMilli(), 10), false
 	case "timezone":
-		return v.timezone, true, false
+		return v.timezone, false
 	case "model":
-		return v.model, true, false
+		return v.model, false
 	case "provider":
-		return v.provider, true, false
+		return v.provider, false
 	case "shellSyntaxGuidance":
-		return texts.ShellSyntax, true, false
+		return texts.ShellSyntax, false
 	case "sandbox_session_files":
-		return texts.SandboxSessionFiles, true, false
+		return texts.SandboxSessionFiles, false
 	case "sandbox_workspace":
-		return texts.SandboxWorkspace, true, false
+		return texts.SandboxWorkspace, false
 	// The lookup also finds what every JavaScript object inherits.
 	case "constructor":
-		return js.Obj(), false, false
+		return js.Obj(), false
 	case "toString":
-		return "[object Undefined]", false, false
+		return "[object Undefined]", false
 	case "isPrototypeOf":
-		return false, false, false
+		return false, false
 	case "hasOwnProperty", "propertyIsEnumerable", "valueOf", "toLocaleString", "__proto__",
 		"__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":
-		return nil, false, true
+		return nil, true
 	}
-	return js.Undefined, false, false
+	return js.Undefined, false
 }
 
 var zoneOffset = regexp.MustCompile(`^([+-])([01]\d|2[0-3])(?::?([0-5]\d))?$`)
@@ -163,7 +163,7 @@ func (v *variables) fill(s string) string {
 		}
 		values := map[string]string{}
 		for _, token := range tokens {
-			value, _, throws := v.get(token.key)
+			value, throws := v.get(token.key)
 			if throws {
 				return s
 			}

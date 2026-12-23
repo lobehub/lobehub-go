@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -177,6 +179,82 @@ func compareBuild(t *testing.T, record object) {
 	}
 }
 
+// The vectors of internal/js have the decision of LobeHub's load rules.
+func TestLoadRulesMatchLobeHub(t *testing.T) {
+	path := "../js/testdata/js.jsonl"
+	if other := os.Getenv("LOOP_JS_VECTORS"); other != "" {
+		path = other
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched, count := 0, 0
+	for line := range strings.Lines(string(data)) {
+		value, err := js.Parse(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vector := obj(value)
+		if vector.Get("kind") != "regexp" {
+			continue
+		}
+		args := list(vector.Get("input"))
+		got, want := loadRuleMatches(text(args[0]), text(args[1])), obj(vector.Get("output")).Get("estimate") == true
+		if count++; got {
+			matched++
+		}
+		if got != want {
+			t.Errorf("%q against %q is %v", args[0], args[1], got)
+		}
+	}
+	if matched == 0 || matched == count {
+		t.Errorf("%d of %d match", matched, count)
+	}
+}
+
+// Requests of one turn share their input, and a worker runs many turns.
+func TestBuildRunsConcurrently(t *testing.T) {
+	var wait sync.WaitGroup
+	count := 0
+	records(t, "contexts", "")(func(record object) {
+		if count++; count > 40 || !record.Has("input") || record.Has("error") {
+			return
+		}
+		var results [4]string
+		for i := range results {
+			wait.Go(func() {
+				var asked []any
+				out, err := Build(context.Background(), obj(record.Get("input")), recordedEnv(record, &asked))
+				if err != nil {
+					t.Error(err)
+				}
+				results[i] = string(js.Stringify(out.Messages))
+			})
+		}
+		wait.Wait()
+		if results[0] != results[1] || results[0] != results[2] || results[0] != results[3] {
+			t.Errorf("%s has different results", text(record.Get("name")))
+		}
+	})
+}
+
+func TestBuildReportsFailures(t *testing.T) {
+	env := Env{Now: time.UnixMilli(0), LiteralMark: func() string { return strings.Repeat("0", 24) }}
+	message := js.Obj("id", "msg_1", "role", "user", "content", "hi")
+	broken := errors.New("no database")
+	env.ValidateSources = func(context.Context, []string) ([]string, error) { return nil, broken }
+	replayed := js.Obj("model", "m", "provider", "openai", "messages", []any{message},
+		"initialContext", js.Obj("projectContext", js.Obj("contextPrompt", "x")),
+		"contextReplay", js.Obj("invocationId", "inv_1", "actorId", "agt_1", "sourceIdsByProvider", js.Obj("ProjectContextInjector", []any{"project:p1"})))
+	if _, err := Build(context.Background(), replayed, env); !errors.Is(err, broken) {
+		t.Errorf("a failed source check returned %v", err)
+	}
+	if _, err := Build(context.Background(), js.Obj("messages", []any{nil}), Env{}); err == nil {
+		t.Error("an input without what the engine needs was accepted")
+	}
+}
+
 func TestHelpersMatchLobeHub(t *testing.T) {
 	counts, failed := map[string]int{}, 0
 	records(t, "contexts", "LOOP_CONTEXTS")(func(record object) {
@@ -199,16 +277,17 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			got = WithReplays(list(args[0]), obj(args[1]))
 		case "slice":
 			sliced, err := SliceMessages(list(args[0]), args[1] == true, args[2])
-			if err != nil {
-				t.Fatal(err)
+			if got = sliced; err != nil {
+				got = js.Obj("error", err.Error())
 			}
-			got = sliced
 		case "skillsFromSnapshot":
 			got = SkillsFromSnapshot(list(args[0]), obj(args[1]))
 		case "skillChanges":
 			if changes := SkillChangesByMessage(obj(args[0])); changes != nil {
 				got = changes
 			}
+		case "modelParams":
+			got = ModelParams(obj(args[0]), obj(args[1]))
 		default:
 			t.Fatalf("unknown helper %s", name)
 		}
@@ -220,7 +299,7 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			t.Errorf("%s changed its arguments", name)
 		}
 	})
-	if len(counts) < 7 {
+	if len(counts) < 8 {
 		t.Errorf("only %v", counts)
 	}
 	t.Log(counts)
