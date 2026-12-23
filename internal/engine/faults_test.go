@@ -244,3 +244,40 @@ func TestApprovalAgainstStop(t *testing.T) {
 		})
 	}
 }
+
+// The model reads that a tool does not exist and goes on.
+func TestAToolThatDoesNotExist(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("let me see", `fetch {}`), says("done")}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.calls), 0)
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant: let me see +1\ntool: Tool call rejected: no available tool is named files____fetch____builtin. Copy a name exactly as declared in the tools schema and call it again.")
+}
+
+// The third reply in a row that names none ends the turn and says so.
+func TestToolsThatKeepNotExisting(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("let me see", `fetch {}`)}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "tool_name_unresolved")
+	w.equal(len(w.requests), 3)
+	w.is(`["let me see","let me see","let me see\n\nStopped after 3 consecutive replies called tools that do not exist."]`,
+		`SELECT jsonb_agg(content ORDER BY created_at, id) FROM messages WHERE role = 'assistant'`)
+}
+
+// A call without an argument its tool requires is made all the same.
+func TestArgumentsThatAreMissing(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("done")}
+	w.tools["read"] = gives("needs a path")
+	r := w.request()
+	r.Toolset.Tools[0].ManifestJson = strings.Replace(r.Toolset.Tools[0].ManifestJson, `"parameters":{"type":"object"`, `"parameters":{"required":["path"],"type":"object"`, 1)
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.calls), 1)
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: needs a path")
+}
