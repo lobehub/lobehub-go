@@ -63,13 +63,30 @@ const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId:
 const tool = { id: 'c1', identifier: 'web', apiName: 'search', arguments: '{}' };
 const replay = async (input: any) => (await resolveToolReplay({ existingToolMessageId: 'm', host: host({ getToolMessage: async () => input.row }), parentMessageId: 'p', tool })).execution?.result ?? null;
 
+const streaksOf = async (input: any) => {
+  const streaks: Record<string, number> = {};
+  const run = async (tool: any, context: any) => {
+    if (selectors.isTodoMutationCall(tool.identifier, tool.apiName)) streaks[tool.id] = context.todoCallStreak;
+    return { attempts: 1, result: { content: 'x', success: true } };
+  };
+  const state = { messages: input.messages, stepCount: 1, origin: {}, status: 'running' };
+  await callToolsBatch(host({ createToolMessage: async () => ({ id: 'row' }), findToolMessageIdByToolCallId: async () => undefined, query: async () => [] }, { run }))({ type: 'call_tools_batch', payload: { parentMessageId: 'p', toolsCalling: input.calls } }, state);
+  return input.calls.map((c: any) => streaks[c.id] ?? null);
+};
+const activationsOf = (input: any) => ({ skills: selectors.extractActivatedSkillsFromMessages(input.messages) ?? [], tools: selectors.extractToolActivationsFromMessages(input.messages) ?? [] });
+
 (async () => {
+  const todo = (id: string) => ({ id: `m${id}`, role: 'tool', tool_call_id: id, plugin: { id, identifier: 'lobe-agent', apiName: 'updateTodos' } });
+  const own = [{ id: 'c1', identifier: 'lobe-agent', apiName: 'updateTodos', arguments: '{}', type: 'builtin' }];
+  for (const between of [[], [{ role: 'user' }], [{ role: 'assistant' }], [todo('c1')], [{ role: 'user' }, todo('c1')]]) await record('streaks', { calls: own, messages: [todo('a'), todo('b'), ...between, todo('c')] }, streaksOf);
+  const activation = (name: string, id?: string) => ({ role: 'tool', tool_call_id: 't', plugin: { identifier: 'lobe-skills', apiName: 'activateSkill' }, pluginState: { name, id } });
+  for (const order of ['abc', 'abca', 'abcb', 'abcc', 'abcab']) for (const withID of [true, false]) await record('activations', { messages: [...order].map((name) => activation(name, withID ? `id-${name}` : undefined)) }, activationsOf);
   for (const content of ['', 'x', '...']) for (const pluginError of ['', 'x', null, undefined]) for (const toolExecutionTimeMs of [5, undefined]) await record('replay', { row: { role: 'tool', tool_call_id: 'c1', content, pluginError, metadata: { toolExecutionTimeMs } } }, replay);
   for (let i = 0; i < rounds * 10; i++) {
     const messages = history();
     await record('todos', { messages }, (input: any) => selectors.extractTodosFromMessages(input.messages) ?? null);
     await record('normalizeTodos', { value: todos() }, (input: any) => selectors.normalizeTodosState(input.value, now) ?? null);
-    await record('activations', { messages: [...messages, ...some(3, () => flat())] }, (input: any) => ({ skills: selectors.extractActivatedSkillsFromMessages(input.messages) ?? [], tools: selectors.extractToolActivationsFromMessages(input.messages) ?? [] }));
+    await record('activations', { messages: [...messages, ...some(3, () => flat())] }, activationsOf);
     await record('hasHistory', { messages, identifier: pick(['web', 'lobe-agent']), apis: pick([undefined, ['createTodos'], ['search', 'x'], []]) }, (input: any) => selectors.hasHistoricalToolInvocation(input.messages, input.identifier, input.apis && new Set(input.apis)));
     const calls = IDS.slice(0, 1 + int(4)).map((id) => {
       const [identifier, apiName] = pick(CALLS.slice(0, 6));
@@ -77,16 +94,7 @@ const replay = async (input: any) => (await resolveToolReplay({ existingToolMess
     });
     const change = (id: string) => ({ id, identifier: 'lobe-agent', apiName: 'updateTodos' });
     const tail = some(3, () => pick([flat(), { role: 'assistantGroup', children: [{ tools: some(4, () => (chance(0.85) ? change(pick([...IDS, 'old', ''])) : { id: 'x', identifier: 'web', apiName: 'y' })) }] }, { role: 'assistant' }, { role: 'tool', plugin: { identifier: 'lobe-agent', apiName: 'updateTodos' }, tool_call_id: pick([...IDS, 'old', 'older']) }]));
-    await record('streaks', { calls, messages: [...messages.slice(0, 2), ...tail] }, async (input: any) => {
-      const streaks: Record<string, number> = {};
-      const run = async (tool: any, context: any) => {
-        if (selectors.isTodoMutationCall(tool.identifier, tool.apiName)) streaks[tool.id] = context.todoCallStreak;
-        return { attempts: 1, result: { content: 'x', success: true } };
-      };
-      const state = { messages: input.messages, stepCount: 1, origin: {}, status: 'running' };
-      await callToolsBatch(host({ createToolMessage: async () => ({ id: 'row' }), findToolMessageIdByToolCallId: async () => undefined, query: async () => [] }, { run }))({ type: 'call_tools_batch', payload: { parentMessageId: 'p', toolsCalling: input.calls } }, state);
-      return input.calls.map((c: any) => streaks[c.id] ?? null);
-    });
+    await record('streaks', { calls, messages: [...messages.slice(0, 2), ...tail] }, streaksOf);
 
     if (i % 2 === 0) await record('discovery', { results: [discovering(), ...some(2, discovering)], blocked: chance(0.1), skillsTool: chance(0.5) }, (input: any) => {
       const seen = files.createAgentFileBatchSeen();

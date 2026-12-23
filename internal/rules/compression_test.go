@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,10 @@ func TestCompression(t *testing.T) {
 			plan := &SummaryPlan{}
 			if in.Get("kept") == true {
 				plan.User = js.Obj()
+				withRow := &SummaryPlan{Kept: []any{js.Obj()}}
+				if !slices.Equal(js.Stringify(plan.Request(nil, "")), js.Stringify(withRow.Request(nil, ""))) {
+					return nil, errors.New("a kept row is not mentioned like a kept user message")
+				}
 			}
 			return plan.Request(messagesOf(in), js.AsString(in.Get("existing")))[1], nil
 		},
