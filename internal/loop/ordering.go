@@ -49,8 +49,16 @@ func inOrder(a *v1.Action, def *v1.ToolDefinition, earlier []*v1.Action, defs ma
 			return false, ErrCalls
 		}
 		prior := defs[other.Call.Name]
-		if prior == nil || prior.Version != other.DefinitionVersion {
-			return false, ErrCalls
+		if !Current(prior, prev) {
+			// A replaced tool cannot start any more. Only a call that was
+			// already handed out can still take effect and keeps its place.
+			switch prev.Status {
+			case "unknown":
+				return false, ErrDependency
+			case "claimed":
+				return false, nil
+			}
+			continue
 		}
 		blocked := def.Ordered && prior.Ordered
 		if !blocked && def.SerializeBy != "" && prior.SerializeBy != "" && def.Namespace == prior.Namespace && p.Target == other.Target {

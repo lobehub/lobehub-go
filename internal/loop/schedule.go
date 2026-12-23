@@ -14,6 +14,13 @@ import (
 // Match the Host's TOOL_CALL_BURST_LIMIT before any approval or grant.
 const ToolCallBurstLimit = 50
 
+// The legacy runtime stops at the 20th identical round. A lower number would cut
+// off a model that polls a job with fixed arguments.
+const toolCallRepeatLimit = 20
+
+// Rounds in which every call was refused get two corrections before the stop.
+const toolCallFeedbackLimit = 2
+
 var ErrCalls = errors.New("invalid tool group")
 var ErrDependency = errors.New("dependency did not complete")
 
@@ -66,85 +73,89 @@ func value(d *json.Decoder, depth int) (any, error) {
 	}
 }
 
-// ActionKey is used only for matching pending proposals in this cause and
-// authority. It cannot grant permission or reuse a completed side effect.
-func ActionKey(call *v1.ToolCall, def *v1.ToolDefinition) (string, error) {
-	if def == nil || call == nil || call.Name != def.Name {
-		return "", ErrCalls
-	}
-	return callKey(call, def.Target, def.Executor, def.Version, def.Scopes)
-}
-
-func callKey(call *v1.ToolCall, target, executor string, version uint64, binding any) (string, error) {
-	if call.GetName() == "" || call.Id == "" || len(call.Id) > 512 || len(call.ArgumentsJson) > 1<<20 {
-		return "", ErrCalls
+// Arguments checks that a call carries one JSON object without duplicate keys.
+// Different runtimes otherwise disagree on which value wins. Absent arguments
+// mean an empty object.
+func Arguments(call *v1.ToolCall) (map[string]any, error) {
+	if strings.TrimSpace(call.GetArgumentsJson()) == "" {
+		return map[string]any{}, nil
 	}
 	decoder := json.NewDecoder(strings.NewReader(call.ArgumentsJson))
 	decoder.UseNumber()
-	args, err := value(decoder, 0)
+	decoded, err := value(decoder, 0)
 	if err != nil {
-		return "", ErrCalls
+		return nil, ErrCalls
 	}
-	if _, ok := args.(map[string]any); !ok {
-		return "", ErrCalls
+	args, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, ErrCalls
 	}
 	if _, err = decoder.Token(); err != io.EOF {
-		return "", ErrCalls
+		return nil, ErrCalls
 	}
-	raw, err := json.Marshal([]any{call.Name, target, executor, version, binding, args})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return args, nil
 }
 
 // ProgressKeys never authorize execution. A receipt may arrive after the
 // host has removed or replaced the declaration. Compare the actual registered
 // proposals and their frozen versions, independent of today's tool catalog.
+// Unusable arguments are compared as written.
 func ProgressKeys(actions []*v1.Action) ([]string, error) {
 	keys := make([]string, len(actions))
 	for i, action := range actions {
 		p := action.GetProposal()
-		if p == nil {
+		if p.GetCall() == nil {
 			return nil, ErrCalls
 		}
-		key, err := callKey(p.Call, p.Target, action.Executor, p.DefinitionVersion, p.DeviceOwnerId)
+		var args any = strings.TrimSpace(p.Call.ArgumentsJson)
+		if parsed, err := Arguments(p.Call); err == nil {
+			args = parsed
+		}
+		raw, err := json.Marshal([]any{p.Call.Name, p.Target, action.Executor, p.DefinitionVersion, p.DeviceOwnerId, args})
 		if err != nil {
 			return nil, err
 		}
-		keys[i] = key
+		sum := sha256.Sum256(raw)
+		keys[i] = hex.EncodeToString(sum[:])
 	}
 	return keys, nil
 }
 
-// Dependencies are provider call IDs in the same attempt. Only earlier
-// calls are valid, giving a deterministic DAG and no ambiguous cycles.
-func Validate(calls []*v1.ToolCall, defs map[string]*v1.ToolDefinition) ([]string, error) {
+// Validate checks the structure the whole group shares. An unknown tool or
+// unusable arguments concern one call only: the host answers it and the other
+// calls proceed. Dependencies are provider call IDs in the same attempt. Only
+// earlier calls are valid, giving a deterministic DAG and no ambiguous cycles.
+func Validate(calls []*v1.ToolCall) error {
 	if len(calls) == 0 || len(calls) > ToolCallBurstLimit {
-		return nil, ErrCalls
+		return ErrCalls
 	}
 	seen := map[string]bool{}
-	keys := make([]string, 0, len(calls))
 	for _, call := range calls {
-		if seen[call.GetId()] {
-			return nil, ErrCalls
-		}
-		key, err := ActionKey(call, defs[call.GetName()])
-		if err != nil {
-			return nil, err
+		if call.GetId() == "" || len(call.Id) > 512 || seen[call.Id] {
+			return ErrCalls
 		}
 		parents := map[string]bool{}
 		for _, id := range call.DependsOn {
 			if !seen[id] || parents[id] {
-				return nil, ErrCalls
+				return ErrCalls
 			}
 			parents[id] = true
 		}
 		seen[call.Id] = true
-		keys = append(keys, key)
 	}
-	return keys, nil
+	return nil
+}
+
+// Unresolved reports a call to a tool that did not exist when the model asked.
+func Unresolved(a *v1.Action) bool {
+	return a.Status == "rejected" && a.GetProposal().GetDefinitionVersion() == 0
+}
+
+// Current reports whether an action can still run under this definition. The
+// tool can be replaced while a person decides.
+func Current(def *v1.ToolDefinition, a *v1.Action) bool {
+	p := a.GetProposal()
+	return def != nil && def.Target == p.Target && def.Version == p.DefinitionVersion && def.Executor == a.Executor
 }
 
 func pair(a *v1.Action, id string) [2]string { return [2]string{a.Proposal.AttemptId, id} }
@@ -202,8 +213,11 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 			continue
 		}
 		def := defs[p.Call.Name]
-		if def == nil || def.Target != p.Target || def.Version != p.DefinitionVersion || def.Executor != a.Executor {
-			return nil, ErrCalls
+		if !Current(def, a) {
+			// Nothing can run, so there is no order or slot to respect. The
+			// caller closes this one and tells the model.
+			batch = append(batch, a)
+			continue
 		}
 		ready, err := inOrder(a, def, unresolved[response(a)], defs)
 		if err != nil {
@@ -250,17 +264,18 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 // user instruction or an action receipt breaks an otherwise repeating cycle.
 func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, inputs []*v1.ModelMessage) bool {
 	h := sha256.New()
-	// Rephrasing an already exhausted tool is not progress. Give the
-	// model two chances to answer with existing evidence or switch tools.
-	allLimited := len(calls) > 0
+	// Rephrasing an already exhausted tool, or inventing another name, is not
+	// progress. Give the model two chances to answer with existing evidence or
+	// switch tools.
+	limited, unresolved := len(calls) > 0, len(calls) > 0
 	for _, a := range calls {
-		if a.Status != "limited" {
-			allLimited = false
-			break
-		}
+		limited = limited && a.Status == "limited"
+		unresolved = unresolved && Unresolved(a)
 	}
-	if allLimited {
+	if limited {
 		h.Write([]byte("tool_call_budget_exceeded"))
+	} else if unresolved {
+		h.Write([]byte("tool_name_unresolved"))
 	} else {
 		for _, key := range keys {
 			h.Write([]byte(key))
@@ -286,5 +301,8 @@ func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, 
 		state.LastProgress = current
 		state.Stalled = 0
 	}
-	return state.Stalled >= 2
+	if limited || unresolved {
+		return state.Stalled >= toolCallFeedbackLimit
+	}
+	return state.Stalled+1 >= toolCallRepeatLimit
 }

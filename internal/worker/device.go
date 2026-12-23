@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -98,7 +99,11 @@ func boundDeviceArgs(def *v1.ToolDefinition, call *v1.ToolCall, grant *v1.ClaimR
 		return args, true
 	}
 	if def.Namespace != "lobe-local-system" || isDeviceMCP(def) {
-		return json.RawMessage(call.ArgumentsJson), grant.DeviceArgumentsJson == nil
+		args := json.RawMessage(call.ArgumentsJson)
+		if strings.TrimSpace(call.ArgumentsJson) == "" {
+			args = json.RawMessage("{}")
+		}
+		return args, grant.DeviceArgumentsJson == nil
 	}
 	if !directoryAware || def.Executor != "device" || !slices.Equal(def.Scopes, []string{"builtin", "builtin"}) || grant.DeviceArgumentsJson == nil {
 		return nil, false

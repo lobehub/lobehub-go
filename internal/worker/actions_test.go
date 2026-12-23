@@ -146,8 +146,11 @@ func TestToolGroups(t *testing.T) {
 			h, _, wake := newPlanHost(t, scenario, func(ph *planHost) testEndpoints {
 				group.planHost = ph
 				ph.plan.Budget.MaxParallel = 4
-				if scenario == "limited" {
+				switch scenario {
+				case "limited":
 					ph.plan.Budget.MaxRuns = 1
+				case "stalled":
+					ph.plan.Budget.MaxRuns = 40
 				}
 				ph.plan.Tools[0].ApprovalRequired = scenario == "pending" || scenario == "midstream"
 				write := proto.CloneOf(ph.plan.Tools[0])
@@ -264,9 +267,55 @@ func TestToolGroups(t *testing.T) {
 					t.Fatal("last model call created work outside the budget", h.invoked, len(group.byID), result.FinishReason, result.ErrorMessage)
 				}
 			case "stalled":
-				if h.invoked != 3 || result.FinishReason != "tool_call_repeat_limit" || result.ErrorMessage != "" || len(result.Actions) != 3 || len(result.Runs) != 3 {
+				if h.invoked != 20 || result.FinishReason != "tool_call_repeat_limit" || result.ErrorMessage != "" || len(result.Actions) != 20 || len(result.Runs) != 20 {
 					t.Fatal("runaway tools", h.invoked, result.FinishReason)
 				}
+			}
+		})
+	}
+}
+
+// A call that cannot be claimed must not take down the one already running.
+func TestFailedClaimKeepsRunningTools(t *testing.T) {
+	for name, code := range map[string]connect.Code{"fault": connect.CodeUnavailable, "refused": connect.CodePermissionDenied} {
+		t.Run(name, func(t *testing.T) {
+			h, _, send := newGroupHost(t, func(round int) []*v1.ToolCall {
+				if round > 1 {
+					return nil
+				}
+				return []*v1.ToolCall{toolCall("lookup", "slow", `{}`), toolCall("lookup", "next", `{}`)}
+			})
+			failed, cancelled := false, false
+			h.claim = func(a *v1.Action) error {
+				if a.Proposal.Call.Id == "next" && !failed {
+					failed = true
+					return connect.NewError(code, errors.New("claim failed"))
+				}
+				return nil
+			}
+			h.tool = func(ctx context.Context, call string) {
+				if call != "slow" {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					h.mu.Lock()
+					cancelled = true
+					h.mu.Unlock()
+				case <-time.After(400 * time.Millisecond):
+				}
+			}
+			send(1)
+			result := h.result(t)
+			want := []string{"tool:slow:slow done", "tool:next:next done"}
+			if code == connect.CodePermissionDenied {
+				want[1] = "tool:next:" + changedContent
+			}
+			if !failed || cancelled || result.ErrorMessage != "" || len(result.Runs) != 2 {
+				t.Fatal("a failed claim cancelled the running tool", failed, cancelled, result.FinishReason, len(result.Runs))
+			}
+			if got := contents(result.Runs[1].Inputs); !slices.Equal(got, want) {
+				t.Fatal("wrong results", got)
 			}
 		})
 	}

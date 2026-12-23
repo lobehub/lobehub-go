@@ -137,6 +137,7 @@ func (t *turn) model(ctx context.Context) error {
 			return err
 		}
 		t.inflightInputs, d.Pending = run.Inputs, nil
+		t.shown = out.Plan.Tools
 		t.view.text(j.Attempt, "")
 		run.StartedAtMs = time.Now().UnixMilli()
 		if j.Scope != "visitor" {

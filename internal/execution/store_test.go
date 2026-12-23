@@ -254,3 +254,18 @@ func TestConfirmedFailureRetirementCannotDiscardLiveWorkOrDeletion(t *testing.T)
 		t.Fatal("leaked rejected work")
 	}
 }
+
+func TestUnusedQueuesAreRejected(t *testing.T) {
+	s := fixture(t)
+	for _, queue := range []string{"checkpoint", "archive", "notification"} {
+		if _, err := s.Schedule(t.Context(), connect.NewRequest(&v1.ScheduleRequest{TurnId: "t", Queue: queue, Id: "x"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("schedule %s: %v", queue, err)
+		}
+		if _, err := s.Due(t.Context(), connect.NewRequest(&v1.DueRequest{Queue: queue})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("due %s: %v", queue, err)
+		}
+	}
+	if _, err := s.Due(t.Context(), connect.NewRequest(&v1.DueRequest{Queue: "delivery"})); err != nil {
+		t.Error(err)
+	}
+}

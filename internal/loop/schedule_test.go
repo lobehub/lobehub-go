@@ -42,24 +42,31 @@ func TestRegisteredProgressUsesFrozenBinding(t *testing.T) {
 }
 
 func TestValidateWholeGroup(t *testing.T) {
-	defs := map[string]*v1.ToolDefinition{"read": {Name: "read", Version: 2, Target: "db", ReadOnly: true}}
 	a := &v1.ToolCall{Id: "a", Name: "read", ArgumentsJson: `{"x":1,"y":[{},false]}`}
 	b := &v1.ToolCall{Id: "b", Name: "read", ArgumentsJson: `{ "y":[{}, false], "x":1 }`, DependsOn: []string{"a"}}
-	keys, err := Validate([]*v1.ToolCall{a, b}, defs)
-	if err != nil || keys[0] != keys[1] {
-		t.Fatal(err, keys)
+	if err := Validate([]*v1.ToolCall{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	for _, calls := range [][]*v1.ToolCall{{b, a}, {a, a}, {nil, b}, {{Name: "read"}}, nil} {
+		if err := Validate(calls); !errors.Is(err, ErrCalls) {
+			t.Errorf("accepted invalid group %v", calls)
+		}
+	}
+	// The host answers these two. They must not take the other calls down.
+	if err := Validate([]*v1.ToolCall{a, {Id: "x", Name: "unknown", ArgumentsJson: "{}"}, {Id: "y", Name: "read", ArgumentsJson: `{"x":`}}); err != nil {
+		t.Fatal(err)
 	}
 	for _, bad := range []string{`{"x":{},"x":1}`, `{"y":[{"x":1,"\u0078":2}]}`, `{"x":`, `{} []`, `null`, `[]`} {
-		copy := proto.CloneOf(b)
-		copy.ArgumentsJson = bad
-		if _, err = Validate([]*v1.ToolCall{a, copy}, defs); !errors.Is(err, ErrCalls) {
+		if _, err := Arguments(&v1.ToolCall{ArgumentsJson: bad}); !errors.Is(err, ErrCalls) {
 			t.Errorf("accepted ambiguous arguments %q", bad)
 		}
 	}
-	for _, calls := range [][]*v1.ToolCall{{b, a}, {a, a}, {nil, b}, {a, {Id: "x", Name: "unknown", ArgumentsJson: "{}"}}} {
-		if _, err = Validate(calls, defs); !errors.Is(err, ErrCalls) {
-			t.Errorf("accepted invalid group %v", calls)
-		}
+	if args, err := Arguments(&v1.ToolCall{ArgumentsJson: " "}); err != nil || len(args) != 0 {
+		t.Error("absent arguments", args, err)
+	}
+	same := []*v1.Action{{Proposal: &v1.Proposal{Call: a}}, {Proposal: &v1.Proposal{Call: b}}}
+	if keys, err := ProgressKeys(same); err != nil || keys[0] != keys[1] {
+		t.Error("order of keys changed progress", keys, err)
 	}
 }
 func TestResourceAndDependencyOrder(t *testing.T) {
@@ -109,8 +116,8 @@ func TestNoProgressResetByUserOrNewFacts(t *testing.T) {
 	keys := []string{"same args"}
 	d := new(v1.RecoveryDelta)
 	result := []*v1.Action{{Status: "pending"}}
-	for i := 0; i < 3; i++ {
-		if RecordProgress(d, keys, result, nil) != (i == 2) {
+	for i := 0; i < 20; i++ {
+		if RecordProgress(d, keys, result, nil) != (i == 19) {
 			t.Fatal("wrong guard", i)
 		}
 	}

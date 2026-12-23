@@ -111,6 +111,9 @@ func (t *turn) persistReceipt(ctx context.Context, a *v1.Action) error {
 	return nil
 }
 
+// The text of the legacy runtime, for a host that gives no explanation.
+const expiredContent = "No answer was received in time, so this request expired and the run was stopped."
+
 // Only content and tool images enter model history. Empty successful content
 // is valid. All other fields remain in the durable receipt for the host.
 func actionOutput(a *v1.Action) (string, []*v1.Material) {
@@ -149,6 +152,9 @@ func actionOutput(a *v1.Action) (string, []*v1.Material) {
 	}
 	if a.DecisionContent != "" {
 		return a.DecisionContent, nil
+	}
+	if a.Status == "expired" {
+		return expiredContent, nil
 	}
 	if a.Status == "limited" {
 		return "This tool reached its call limit. Use existing results or choose a different tool.", nil

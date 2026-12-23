@@ -159,7 +159,9 @@ func TestResultAndProgressRetryWithoutSideEffectReplay(t *testing.T) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			result := h.submitted[0].GetResult()
-			if h.acquisitions != 2 || h.grants != 1 || h.invoked != 1 || len(result.Runs) != 2 || result.Runs[1].Inputs[0].Content != "ok" {
+			// A receipt that is refused for a moment can be saved again by the
+			// same owner. A failed registration still has to be acquired again.
+			if h.failReceipt || h.failProgress || failure == "progress" && h.acquisitions != 2 || h.acquisitions > 2 || h.grants != 1 || h.invoked != 1 || len(result.Runs) != 2 || result.Runs[1].Inputs[0].Content != "ok" {
 				t.Fatal("replayed tool instead of persisting its result")
 			}
 			if failure == "progress" && (len(h.progress) != 2 || h.progress[0].RegistrationId != h.progress[1].RegistrationId || !proto.Equal(h.progress[0].Run, h.progress[1].Run)) {

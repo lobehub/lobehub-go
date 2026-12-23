@@ -17,7 +17,7 @@ import (
 )
 
 // Separate due sets prevent a backlog in one consumer from starving the rest.
-var limits = map[string]int{"delivery": 32, "signal": 4, "admission": 32, "cleanup": 32, "tools": 16, "settlement": 16, "checkpoint": 16, "archive": 4, "notification": 32, "recovery": 32}
+var limits = map[string]int{"delivery": 32, "signal": 4, "admission": 32, "cleanup": 32, "tools": 16, "settlement": 16, "recovery": 32}
 
 func (s *Store) eventKeys(turn, queue, id string) []string {
 	prefix := durable.Prefix(s.Deployment, durable.Partition(turn))
