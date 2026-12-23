@@ -228,3 +228,6 @@ func (c *conversion) safeMaxTokens(payload *js.Object, vendor string) (any, erro
 	}
 	return remaining, nil
 }
+
+// TextTokens estimates the tokens of a text the way LobeHub does.
+func TextTokens(text string) int { return textTokens(text) }

@@ -1,15 +1,10 @@
 package provider
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"math"
 	"net/url"
 	"slices"
 	"strings"
-
-	"golang.org/x/text/collate"
-	"golang.org/x/text/language"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 )
@@ -61,42 +56,11 @@ func findTool(tools []any, name string) any {
 
 func sameDefinitions(revisions *js.Object, names []string, tools []any) bool {
 	for _, name := range names {
-		if revisions.Get(name) != stableDigest(findTool(tools, name)) {
+		if revisions.Get(name) != js.StableDigest(findTool(tools, name)) {
 			return false
 		}
 	}
 	return true
-}
-
-// stableDigest is stableJsonDigest. Keys are sorted with localeCompare.
-func stableDigest(value any) string {
-	collator := collate.New(language.English)
-	var canonical func(any) any
-	canonical = func(value any) any {
-		if items, ok := js.AsArray(value); ok {
-			out := make([]any, len(items))
-			for i, item := range items {
-				out[i] = canonical(item)
-			}
-			return out
-		}
-		record := js.AsObject(value)
-		if record == nil {
-			return value
-		}
-		var keys []string
-		for key := range record.All() {
-			keys = append(keys, key)
-		}
-		slices.SortStableFunc(keys, collator.CompareString)
-		out := js.Obj()
-		for _, key := range keys {
-			out.Set(key, canonical(record.Get(key)))
-		}
-		return out
-	}
-	digest := sha256.Sum256(js.Stringify(canonical(value)))
-	return hex.EncodeToString(digest[:])
 }
 
 // pairedOutputs is collectToolCallPairing: the calls a tool message answers.
