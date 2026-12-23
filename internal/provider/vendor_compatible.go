@@ -14,8 +14,8 @@ import (
 // providers/{zhipu,qwen,xai,meta,volcengine,xiaomimimo}.
 
 var (
-	zhipu = openAIRuntime{baseURL: "https://open.bigmodel.cn/api/paas/v4", payload: zhipuPayload}
-	qwen  = openAIRuntime{baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", payload: qwenPayload}
+	zhipu = openAIRuntime{baseURL: "https://open.bigmodel.cn/api/paas/v4", payload: zhipuPayload, chat: zhipuChat}
+	qwen  = openAIRuntime{baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", payload: qwenPayload, chat: qwenChat}
 	xai   = openAIRuntime{
 		baseURL: "https://api.x.ai/v1", useResponses: true, cacheKeyPrefix: "grok-",
 		payload: alwaysResponses, responses: xaiResponsesPayload,

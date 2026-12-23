@@ -17,14 +17,16 @@ type messagesRuntime struct {
 	// lobeClient marks runtimes that use createDefaultAnthropicClient, which adds
 	// LobeHub's user-agent and ANTHROPIC_BETA_HEADERS.
 	lobeClient bool
-	payload    func(*conversion, *js.Object) (*js.Object, error)
+	// anthropicCache marks Anthropic's own prompt cache.
+	anthropicCache bool
+	payload        func(*conversion, *js.Object) (*js.Object, error)
 	// anchorTools decides tool placement when the channel does not.
 	anchorTools func(c *conversion, baseURL string) bool
 }
 
 var anthropicRuntime = messagesRuntime{
 	baseURL:    "https://api.anthropic.com",
-	lobeClient: true,
+	lobeClient: true, anthropicCache: true,
 	payload: func(c *conversion, payload *js.Object) (*js.Object, error) {
 		model := js.AsString(payload.Get("model"))
 		messages, _ := js.AsArray(payload.Get("messages"))
@@ -38,6 +40,9 @@ var anthropicRuntime = messagesRuntime{
 var messagesPath = regexp.MustCompile(`/v1(?:/messages)?/?$`)
 
 func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *js.Object) (*Request, error) {
+	if c.key = js.Trim(c.Route.APIKey); c.key == "" {
+		return nil, errNoKey()
+	}
 	base := messagesPath.ReplaceAllString(js.Trim(js.AsString(c.option("baseURL"))), "")
 	if base == "" {
 		base = runtime.baseURL
@@ -61,7 +66,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	headers.set("accept", "application/json")
 	headers.set("anthropic-version", "2023-06-01")
 	headers.set("content-type", "application/json")
-	headers.set("x-api-key", c.Route.APIKey)
+	headers.set("x-api-key", c.key)
 	if runtime.lobeClient {
 		if c.Version == "" {
 			c.lack("version")
@@ -75,6 +80,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 			headers.set("anthropic-beta", beta)
 		}
 	}
+	headers.setAll(c.requestHeaders)
 	body, beta := c.inlineToolChanges(payload, canonical, base)
 	if beta != "" {
 		headers.set("anthropic-beta", beta)
@@ -105,19 +111,29 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	}
 	body.Set("metadata", metadata)
 
+	asked := js.AsString(c.Payload.Get("model"))
+	r := &reading{
+		provider: c.Route.Provider, model: asked, pricing: c.catalog().pricing(c.Route.Provider, asked),
+		cacheTTL: requestedCacheTTL(payload, body, runtime.anthropicCache), streaming: js.Truthy(stream),
+		endpoint: base, address: base, unreachable: unreachableMessages, open: (*modelStream).openMessages,
+	}
+	if base != anthropicRuntime.baseURL {
+		r.endpoint = desensitizeURL(base)
+	}
+	r.refuse = r.messagesFailure
 	target := strings.TrimSuffix(base, "/") + "/v1/messages"
 	return &Request{
-		Method: "POST", URL: target, Headers: headers,
+		Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }
 
 var smallContextClaude = regexp.MustCompile(`claude-3-opus-20240229|claude-3-haiku-20240307|claude-v2(:1)?$`)
 
-func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model string) any {
+func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model, vendor string) any {
 	limit := payload.Get("max_tokens")
 	if js.Nullish(limit) {
-		limit = c.catalog().maxOutput("anthropic", model)
+		limit = c.catalog().maxOutput(vendor, model)
 	}
 	if js.Truthy(limit) {
 		return limit
@@ -209,7 +225,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 	if value := payload.Get("enabledContextCaching"); !js.IsUndefined(value) {
 		caching = js.Truthy(value)
 	}
-	maxTokens := resolveMessagesMaxTokens(c, payload, model)
+	maxTokens := resolveMessagesMaxTokens(c, payload, model, "anthropic")
 	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model)
 	thinks := thinking != nil && thinking.Get("type") != "disabled"
 
@@ -245,7 +261,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 			conversation = append(conversation, item)
 		}
 	}
-	history, err := c.anthropicHistory(conversation, caching)
+	history, err := c.anthropicHistory(conversation, caching, defaultImageBudget)
 	if err != nil {
 		return nil, err
 	}

@@ -108,16 +108,26 @@ func ParseInput(line, blobs string) (*Input, error) {
 		Payload: payload,
 		Options: provider.Options{
 			User:                  js.AsString(options.Get("user")),
+			TopicID:               js.AsString(js.AsObject(options.Get("metadata")).Get("topicId")),
+			TaskID:                js.AsString(js.AsObject(options.Get("metadata")).Get("taskId")),
+			SessionID:             js.AsString(options.Get("sessionId")),
 			ToolActivationContext: js.AsObject(options.Get("toolActivationContext")),
 		},
 		Route: provider.Route{
 			Provider: js.AsString(route.Get("provider")), APIType: js.AsString(route.Get("apiType")),
 			RouterID: js.AsString(route.Get("routerId")), ChannelID: js.AsString(route.Get("channelId")),
-			Options: routeOptions, APIKey: fakeKey, Rewrites: rewrites,
+			Options: routeOptions, APIKey: fakeKey, AccountToken: "account", Rewrites: rewrites,
 		},
-		Env:     env,
-		Assets:  &assets{files: js.AsObject(root.Get("assets")), blobs: blobs},
-		Version: js.AsString(root.Get("version")),
+		Env:       env,
+		ModelsDev: js.AsObject(root.Get("modelsDev")),
+		Assets:    &assets{files: js.AsObject(root.Get("assets")), blobs: blobs},
+		Version:   js.AsString(root.Get("version")),
+	}
+	if in.Request.Route.APIType == "huggingface" && !js.Truthy(route.Get("foreignKey")) {
+		in.Request.Route.APIKey = "hf_" + fakeKey
+	}
+	if js.Truthy(route.Get("noKey")) {
+		in.Request.Route.APIKey, in.Request.Route.AccountToken = "", ""
 	}
 	return in, nil
 }
