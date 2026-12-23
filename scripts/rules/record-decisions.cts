@@ -47,7 +47,7 @@ const history = () => {
     if (chance(0.5)) {
       const fields = pick([{ tools: calls }, { tool_calls: calls }, {}]);
       messages.push({ id, role: 'assistant', ...fields });
-      for (const call of calls) messages.push({ ...maybe({ id: () => `m${call.id}`, plugin: () => call, tool_call_id: () => call.id }, 0.95), parentId: chance(0.93) ? id : pick(['other', undefined, '']), pluginIntervention: intervention(batch), role: 'tool' });
+      for (const call of calls) messages.push({ ...maybe({ id: () => `m${call.id}`, plugin: () => call, tool_call_id: () => pick([call.id, call.id, call.id, 'moved']) }, 0.95), parentId: chance(0.93) ? id : pick(['other', undefined, '']), pluginIntervention: intervention(batch), role: 'tool' });
     } else {
       const tools = calls.map((call) => ({ ...call, intervention: intervention(batch), result: { content: 'x' }, ...maybe({ result_msg_id: () => `m${call.id}` }, 0.95) }));
       messages.push({ id, role: pick(['assistantGroup', 'supervisor']), children: [{ id: 'c' }, { id: 'd', tools }, { tools: [] }] });
@@ -66,6 +66,7 @@ const history = () => {
     }
   for (const total of [29, 30, 31]) await record('generate', { identifier: 'i'.repeat(10), apiName: 'n'.repeat(total - 14), maxLength: 30 }, (input: any) => at(30, () => names.generate(input.identifier, input.apiName)));
   for (const maxLength of [0, 1, 2]) await record('generate', { identifier: 'web', apiName: 'read', maxLength }, (input: any) => at(input.maxLength, () => names.generate(input.identifier, input.apiName)));
+  for (const [identifier, apiName] of [['i', 'n'], ['ii', 'n'], ['iii', 'n']]) for (let maxLength = 1; maxLength < 60; maxLength += 1) await record('generate', { identifier, apiName: apiName.repeat(30), maxLength }, (input: any) => at(input.maxLength, () => names.generate(input.identifier, input.apiName)));
   // Calls of tools that are not there, one kind at a time and together.
   const reasons = ['web____read', 'web____write', 'lobe-remote-device____listOnlineDevices', 'typo____read'];
   const map = { web: { api: [{ name: 'read' }, { name: 'write' }] }, files: { api: [{ name: 'read' }] } };

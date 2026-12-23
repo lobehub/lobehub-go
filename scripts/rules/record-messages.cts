@@ -60,7 +60,11 @@ const stream = { publishChunk: async () => {}, publishEvent: async () => {} };
 const host = (messages: any, tools?: any) => ({ operation: { operationId: 'op', stepIndex: 1, agentId: 'agent' }, transports: { messages, stream, tools } });
 const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId: _o, ...fields }: any) => fields;
 
+const tool = { id: 'c1', identifier: 'web', apiName: 'search', arguments: '{}' };
+const replay = async (input: any) => (await resolveToolReplay({ existingToolMessageId: 'm', host: host({ getToolMessage: async () => input.row }), parentMessageId: 'p', tool })).execution?.result ?? null;
+
 (async () => {
+  for (const content of ['', 'x', '...']) for (const pluginError of ['', 'x', null, undefined]) for (const toolExecutionTimeMs of [5, undefined]) await record('replay', { row: { role: 'tool', tool_call_id: 'c1', content, pluginError, metadata: { toolExecutionTimeMs } } }, replay);
   for (let i = 0; i < rounds * 14; i++) {
     const messages = history();
     await record('todos', { messages }, (input: any) => selectors.extractTodosFromMessages(input.messages) ?? null);
@@ -96,16 +100,15 @@ const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId:
       return { activated: newState.activatedStepTools ?? [], discovered: newState.discoveredAgentFiles ?? null };
     });
 
-    const tool = { id: 'c1', identifier: 'web', apiName: 'search', arguments: '{}' };
     await record('row', { call: tool, result: RESULTS(), refused: chance(0.2) }, async (input: any) => {
       let created: any;
       await createToolMessage({ host: host({ createToolMessage: async (value: any) => (created = value) }), parentMessageId: 'p', result: input.result, resultBlocked: input.refused, state: {}, tool: input.call });
       return stored(created);
     });
     await record('event', RESULTS(), redactResultForEvents);
-    await record('replay', { row: row() }, async (input: any) => (await resolveToolReplay({ existingToolMessageId: 'm', host: host({ getToolMessage: async () => input.row }), parentMessageId: 'p', tool })).execution?.result ?? null);
+    await record('replay', { row: row() }, replay);
     await record('display', display(2), omitToolWorkRegistration);
-    await record('refused', { call: tool, text: 'text', own: pick([undefined, { c1: 'own' }, { c2: 'other' }]), reply: { ...maybe({ content: () => pick(['said', '', null]), metadata: () => maybe({ isMultimodal: () => true }, 0.4) }, 0.8) }, note: pick([undefined, 'note']) }, async (input: any) => {
+    await record('refused', { call: tool, text: 'text', own: pick([undefined, { c1: 'own' }, { c2: 'other' }]), reply: { ...maybe({ content: () => pick(['said', '', null]), metadata: () => maybe({ isMultimodal: () => pick([true, true, false]) }, 0.4) }, 0.8) }, note: pick([undefined, 'note']) }, async (input: any) => {
       let created: any;
       let update: any;
       const { nextContext } = await resolveBlockedTools(host({ createToolMessage: async (value: any) => (created = value), findById: async () => input.reply, update: async (_: string, value: any) => (update = value) }))({ type: 'resolve_blocked_tools', payload: { blockedContent: input.text, blockedContentByCallId: input.own, blockedReason: 'why', parentMessageId: 'p', parentNote: input.note, toolsCalling: [input.call], unresolvedToolNames: true } }, { messages: [], stepCount: 1 });
