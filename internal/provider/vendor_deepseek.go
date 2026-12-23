@@ -13,6 +13,9 @@ func isDeepSeekV4(model string) bool {
 	return strings.Contains(id, "deepseek-v4") || id[strings.LastIndex(id, "/")+1:] == "deepseek-flash"
 }
 
+// IsDeepSeekV4 reports a model of the V4 family.
+func IsDeepSeekV4(model string) bool { return isDeepSeekV4(model) }
+
 func anchorDeepSeekTools(c *conversion, base string) bool {
 	override, _ := c.env("DEEPSEEK_TOOL_ANCHORING")
 	return officialAnchoring(base, override, "api.deepseek.com")
