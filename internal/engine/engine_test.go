@@ -65,6 +65,8 @@ type world struct {
 
 	denied    string
 	revoked   []string
+	images    []string
+	noFiles   bool
 	snapshots map[string]object
 }
 
@@ -168,6 +170,9 @@ func (w *world) Call(ctx context.Context, r *Request, receive func(provider.Even
 }
 
 func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	if r.GetIdentifier() == InternalTool {
+		return w.internal(r, receive)
+	}
 	w.mu.Lock()
 	w.calls = append(w.calls, r)
 	run := w.tools[r.GetApiName()]
@@ -176,6 +181,30 @@ func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, r
 		return connect.NewError(connect.CodeNotFound, errors.New("no tool "+r.GetApiName()))
 	}
 	return run(ctx, r, receive)
+}
+
+// internal is what the host does for the engine itself.
+func (w *world) internal(r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	arguments, state := must(js.Parse(r.GetArgumentsJson())).(object), object(nil)
+	switch r.GetApiName() {
+	case "check_context_sources":
+		out := []any{}
+		for _, id := range list(arguments.Get("ids")) {
+			if slices.Contains(w.revoked, str(id)) {
+				out = append(out, id)
+			}
+		}
+		state = js.Obj("revoked", out)
+	case "save_generated_image":
+		if w.noFiles {
+			return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: "no storage"}}})
+		}
+		w.images = append(w.images, str(arguments.Get("mimeType"))+" "+str(arguments.Get("data")))
+		state = js.Obj("fileId", "f", "url", "https://files/"+str(arguments.Get("data")))
+	}
+	return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Success: true, StateJson: string(js.Stringify(state))}}})
 }
 
 func (w *world) OnTurnEvent(_ context.Context, event *loopv1.TurnEvent) error {
@@ -197,17 +226,6 @@ func (w *world) Allowed(context.Context, *loopv1.StartRequest) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.denied, nil
-}
-
-func (w *world) Revoked(_ context.Context, _ *loopv1.StartRequest, ids []string) (out []string, _ error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, id := range ids {
-		if slices.Contains(w.revoked, id) {
-			out = append(out, id)
-		}
-	}
-	return out, nil
 }
 
 func (w *world) Load(_ context.Context, _ string, ids []string) (map[string]object, error) {

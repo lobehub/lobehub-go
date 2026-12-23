@@ -313,6 +313,9 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 			Turn: t.id, LLMCall: t.Call.ID, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
 		})
+		if err == nil || errors.Is(err, errStopped) {
+			t.keepImages(ctx, completion)
+		}
 		if err == nil {
 			t.Failed++
 			return completion, nil

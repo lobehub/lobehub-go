@@ -74,8 +74,6 @@ type Tools interface {
 type Access interface {
 	// Allowed reports why the turn may not go on, or is empty.
 	Allowed(ctx context.Context, start *loopv1.StartRequest) (string, error)
-	// Revoked returns the sources of a context the turn may no longer read.
-	Revoked(ctx context.Context, start *loopv1.StartRequest, ids []string) ([]string, error)
 }
 
 // Snapshots keeps what context each request added, by user and answer.
