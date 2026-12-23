@@ -209,6 +209,11 @@ func (t *turn) resume(ctx context.Context) error {
 		return err
 	}
 	if t.claim.Crashes >= ledger.MaxCrashes && t.Next != ending {
+		if t.claim.Parts[ledger.LostPart] != nil {
+			if err := t.salvage(ctx); err != nil {
+				return err
+			}
+		}
 		t.abandon()
 		return nil
 	}

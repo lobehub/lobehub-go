@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -125,12 +124,7 @@ func (s *Service) Start(ctx context.Context, r *connect.Request[loopv1.StartRequ
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	owner, _ := json.Marshal([]string{scope.GetUserId(), scope.GetWorkspaceId(), scope.GetAgentId(), scope.GetTopicId(), scope.GetThreadId(), scope.GetVisitor().GetUserId()})
-	group := scope.GetWorkspaceId()
-	if group == "" {
-		group = scope.GetUserId()
-	}
-	duplicate, err := s.Ledger.Start(ctx, start.GetTurnId(), string(owner), group, body)
+	duplicate, err := s.Ledger.Start(ctx, start.GetTurnId(), engine.Owner(scope), engine.Group(scope), body)
 	switch {
 	case errors.Is(err, ledger.ErrOwner):
 		return nil, refuse(connect.CodeAlreadyExists, "the turn belongs to another conversation")

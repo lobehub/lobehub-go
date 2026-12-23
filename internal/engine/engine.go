@@ -35,6 +35,7 @@ type Store interface {
 	DropGroup(ctx context.Context, t store.Turn, id string) error
 	Park(ctx context.Context, t store.Turn, status string, at time.Time, totals store.Totals) error
 	Finish(ctx context.Context, t store.Turn, end store.End) error
+	Remains(ctx context.Context, id string) (*store.Remains, error)
 }
 
 // Host is LobeHub Server: it runs tools and is told what became of a turn.

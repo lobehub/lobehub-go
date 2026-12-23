@@ -178,11 +178,15 @@ func (e *Engine) load() (free int, groups map[string]int, strained bool) {
 	return e.Slots - len(e.running), groups, strained
 }
 
-func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
-	t := &turn{
+func (e *Engine) newTurn(claim *ledger.Claim) *turn {
+	return &turn{
 		Engine: e, id: claim.Turn, claim: claim, signaled: make(chan struct{}, 1), strained: claim.Crashes >= ledger.Strained,
 		log: e.Log.With("turn", claim.Turn, "epoch", claim.Epoch),
 	}
+}
+
+func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
+	t := e.newTurn(claim)
 	e.mu.Lock()
 	e.running[t.id] = t
 	e.groups[group]++
