@@ -207,9 +207,14 @@ func Batch(actions []*v1.Action, defs map[string]*v1.ToolDefinition, now int64, 
 	return batch, nil
 }
 
-// RecordProgress ignores provider-generated call IDs and timestamps. A new
-// user instruction or an action receipt breaks an otherwise repeating cycle.
-func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, inputs []*v1.ModelMessage) bool {
+const repeatLimit = "tool_call_repeat_limit"
+const nameUnresolved = "tool_name_unresolved"
+
+// RecordProgress returns the reason to stop, or nothing. It ignores
+// provider-generated call IDs and timestamps. A new user instruction or an
+// action receipt breaks an otherwise repeating cycle. Only a call that exists
+// ends a series of invented names.
+func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, inputs []*v1.ModelMessage) string {
 	h := sha256.New()
 	// Rephrasing an already exhausted tool, or inventing another name, is not
 	// progress. Give the model two chances to answer with existing evidence or
@@ -222,7 +227,7 @@ func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, 
 	if limited {
 		h.Write([]byte("tool_call_budget_exceeded"))
 	} else if unresolved {
-		h.Write([]byte("tool_name_unresolved"))
+		h.Write([]byte(nameUnresolved))
 	} else {
 		for _, key := range keys {
 			h.Write([]byte(key))
@@ -235,7 +240,7 @@ func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, 
 		}
 	}
 	for _, in := range inputs {
-		if in.Role == "user" && in.Name == "" {
+		if in.Role == "user" && in.Name == "" && !unresolved {
 			state.LastProgress = ""
 			state.Stalled = 0
 			break
@@ -248,8 +253,11 @@ func RecordProgress(state *v1.RecoveryDelta, keys []string, calls []*v1.Action, 
 		state.LastProgress = current
 		state.Stalled = 0
 	}
-	if limited || unresolved {
-		return state.Stalled >= toolCallFeedbackLimit
+	switch {
+	case unresolved && state.Stalled >= toolCallFeedbackLimit:
+		return nameUnresolved
+	case limited && state.Stalled >= toolCallFeedbackLimit, state.Stalled+1 >= toolCallRepeatLimit:
+		return repeatLimit
 	}
-	return state.Stalled+1 >= toolCallRepeatLimit
+	return ""
 }

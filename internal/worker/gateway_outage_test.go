@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"github.com/lobehub/lobehub-go/internal/device"
 )
 
 type grantHost struct {
@@ -58,7 +59,22 @@ func TestUnreachableDeviceGatewayFailsTheCall(t *testing.T) {
 		t.Fatal("the result is not in the inbox", err)
 	}
 	r := page.Commands[1].Action.GetReceipt()
-	if r.GetStatus() != "failed" || r.DispatchId != "d" || !strings.Contains(r.ResultJson, `"executed":false`) || !strings.Contains(r.ResultJson, "gateway") {
+	if r.GetStatus() != "failed" || r.DispatchId != "d" || !strings.Contains(r.ResultJson, `"executed":false`) || !strings.Contains(r.ResultJson, "gateway") || !strings.Contains(r.ResultJson, `"code":"DEVICE_GATEWAY_UNREACHABLE"`) {
 		t.Fatal("unclear result", r)
+	}
+}
+
+// The host turns this code into the text and the stored error of the previous
+// engine.
+func TestOfflineDeviceIsNamed(t *testing.T) {
+	tr := localJournal(t)
+	input := &v1.InvokeToolRequest{ActionId: "a", DispatchId: "d", Call: &v1.ToolCall{Id: "c", ArgumentsJson: "{}"}}
+	started := time.Now()
+	r := tr.deviceCall(t.Context(), input, &v1.ToolDefinition{Name: "run"}, device.Info{})
+	if r.GetStatus() != "failed" || r.ResultJson != `{"success":false,"content":"Device offline","error":{"code":"DEVICE_OFFLINE"},"executed":false}` {
+		t.Fatal("unclear result", r)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("waited for an offline device")
 	}
 }

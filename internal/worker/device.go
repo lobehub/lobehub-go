@@ -57,10 +57,14 @@ func claimRequest(j *job, p *v1.Proposal, executor string, version uint64) *v1.C
 	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target, DispatchId: p.DispatchId}
 }
 
+// The host replaces the content with an explanation for the model. It stores the
+// code as the error of the call.
+const offlineResult = `{"success":false,"content":"Device offline","error":{"code":"DEVICE_OFFLINE"},"executed":false}`
+
 func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def *v1.ToolDefinition, info device.Info) *v1.Receipt {
 	start := time.Now().UnixMilli()
 	client := device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
-	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
+	status, body := "failed", offlineResult
 	if info.Online {
 		args := json.RawMessage(input.Call.ArgumentsJson)
 		if strings.TrimSpace(input.Call.ArgumentsJson) == "" {
