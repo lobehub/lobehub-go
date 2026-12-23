@@ -39,7 +39,7 @@ console.error = () => {};
 
 const { serverMessagesEngine } = load('apps/server/src/modules/Mecha/ContextEngineering/index.ts');
 const { ContextEngine } = load('packages/context-engine/src/pipeline.ts');
-const { contextReplayMessageIds, getSlicedMessages, skillChangesByMessage, skillsFromSnapshot, withContextReplays } = load('packages/context-engine/src/index.ts');
+const { contextReplayMessageIds, getSlicedMessages, withContextReplays } = load('packages/context-engine/src/index.ts');
 const { stripAssistantReasoningForReplay } = load('packages/agent-runtime/src/utils/replay.ts');
 const { extractSkillImportRoutes } = load('packages/context-engine/src/providers/SkillImportRouteInjector.ts');
 const { createToolActivationResolver } = load('apps/server/src/modules/AgentRuntime/adapters/serverToolActivationContext.ts');
@@ -69,10 +69,6 @@ const helpers = async (cases: Cases, messages: Any[], snapshots: Any) => {
   await helper('messageIds', [some], contextReplayMessageIds);
   await helper('withReplays', [some, Object.fromEntries(Object.entries(snapshots).slice(-1))], withContextReplays);
   await helper('slice', [messages.slice(-8).map(({ children, content, metadata, ...rest }: Any) => rest), cases.chance(0.9), cases.pick([0, -1, 1, 2, 3, 5])], (list, enableHistoryCount, historyCount) => getSlicedMessages(list, { enableHistoryCount, historyCount }));
-  const skills = cases.some(4, cases.skill);
-  const snapshot = { notes: cases.some(3, () => ({ changes: cases.skillChange(), messageId: cases.pick(['msg_2', 'msg_1', '7', '3']) })), rows: cases.some(4, () => ({ identifier: cases.pick(['skl_a', 'skl_b', 'skl_c']), name: cases.words(1) })), takenAt: 'x' };
-  await helper('skillsFromSnapshot', [skills, snapshot], skillsFromSnapshot);
-  await helper('skillChanges', [snapshot], skillChangesByMessage);
   for (let i = 0; i < 6; i++)
     await helper('skillRoutes', [`${cases.some(5, cases.address, 1).join(' ')} ${cases.pick(['', '', 'install'])}`], (given) => extractSkillImportRoutes(given).map((route: Any) => [route.method, route.url, route.identifier ?? route.type ?? '']));
   for (let i = 0; i < 5; i++) {

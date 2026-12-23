@@ -26,7 +26,7 @@ type quotaWindow struct {
 }
 
 type storedErrorTables struct {
-	agents, visitorTypes []any
+	agents []any
 	// kinds are the ways the CLI of an agent fails, guides the codes that name one.
 	kinds, guides                          *js.Object
 	credit, remedy, reset, throttle, spent []*js.Regexp
@@ -48,8 +48,8 @@ var loadStoredErrors = sync.OnceValue(func() storedErrorTables {
 		return all
 	}
 	t := storedErrorTables{
-		agents: array(get(table, "agents")), visitorTypes: array(get(table, "visitorTypes")),
-		kinds: js.AsObject(get(table, "kinds")), guides: js.AsObject(get(table, "guides")),
+		agents: array(get(table, "agents")),
+		kinds:  js.AsObject(get(table, "kinds")), guides: js.AsObject(get(table, "guides")),
 		credit: patterns("credit"), remedy: patterns("remedy"), reset: patterns("reset"),
 		throttle: patterns("throttle"), spent: patterns("user"),
 	}
@@ -354,18 +354,6 @@ func errorString(err any) string {
 // ErrorText is the message of an error, or else the error as text.
 func ErrorText(err any) string {
 	return js.String(or(js.AsString(get(fieldsOf(err), "message")), errorString(err)))
-}
-
-// VisitorError is what a visitor of a shared agent may know about a stored
-// error. The rest could tell about the owner's provider and account.
-func VisitorError(stored *js.Object) *js.Object {
-	switch {
-	case stored == nil:
-		return nil
-	case include(loadStoredErrors().visitorTypes, stored.Get("type")):
-		return js.Obj("message", stored.Get("message"), "type", stored.Get("type"))
-	}
-	return js.Obj("type", unnamedError)
 }
 
 // ThreadError is the error the metadata of a thread keeps, or nil for none.

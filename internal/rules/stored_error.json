@@ -316,16 +316,5 @@
         "source": "\\b5[\\s-]?hour\\b|\\bfive[\\s-]?hour\\b|\\bsession limit\\b|5\\s*小时"
       }
     ]
-  },
-  "visitorTypes": [
-    "ShareMessageLimitExceeded",
-    "ShareSpendLimitExceeded",
-    "ShareFundingExhausted",
-    "SharePromptTooLong",
-    "ShareAttachmentTooLarge",
-    "ShareFileStorageExceeded",
-    "ShareHeterogeneousAgentUnsupported",
-    "ShareHeteroDeviceUnavailable",
-    "AgentShareProviderNotSupported"
-  ]
+  }
 }

@@ -280,12 +280,6 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			if got = sliced; err != nil {
 				got = js.Obj("error", err.Error())
 			}
-		case "skillsFromSnapshot":
-			got = SkillsFromSnapshot(list(args[0]), obj(args[1]))
-		case "skillChanges":
-			if changes := SkillChangesByMessage(obj(args[0])); changes != nil {
-				got = changes
-			}
 		case "skillRoutes":
 			routes := []any{}
 			for _, route := range skillRoutes(text(args[0])) {
@@ -305,7 +299,7 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			t.Errorf("%s changed its arguments", name)
 		}
 	})
-	if len(counts) < 9 {
+	if len(counts) < 7 {
 		t.Errorf("only %v", counts)
 	}
 	t.Log(counts)

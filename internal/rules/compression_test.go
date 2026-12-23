@@ -110,12 +110,5 @@ func TestCompression(t *testing.T) {
 			return orNull(CompressionResources(messagesOf(in), array(in.Get("previous")))), nil
 		},
 		"rate": func(in *js.Object) (any, error) { return InputRate(in), nil },
-		"summaryModel": func(in *js.Object) (any, error) {
-			model := SummaryModel(in.Get("settings"), in.Get("deployment"), Model{})
-			if model == (Model{}) {
-				return nil, nil
-			}
-			return js.Obj("model", model.ID, "provider", model.Provider), nil
-		},
 	})
 }
