@@ -16,6 +16,11 @@ elseif result == "finished" then
   redis.call("ZREM", due, id)
   redis.call("HDEL", index, id)
   redis.call("UNLINK", parts, inbox, steers)
+  -- Its trace waited for the commit.
+  if redis.call("EXISTS", trace) == 1 then
+    redis.call("ZADD", upload, "LT", now, id)
+    redis.call("ZADD", final, "XX", now, id)
+  end
   for i = 8, #ARGV do announce(ARGV[i]) end
 else
   -- A draining owner names its release. For a while the turn prefers another.

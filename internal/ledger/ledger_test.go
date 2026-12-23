@@ -663,7 +663,7 @@ func TestRepeatedChangesHappenOnce(t *testing.T) {
 	l := f.worker("w", "")
 	f.start(l, "t")
 	c := f.claimed(l)
-	save := []any{c.token, c.Epoch, "nonce", 0, 0, false, "", "", 0, false, 2, "k", "v", 0, 0, 0, 1, "event"}
+	save := []any{c.token, c.Epoch, "nonce", 0, 0, false, "", "", 0, false, 2, "k", "v", 0, 0, 0, 1, "event", 6, "about", false, "", 0, true, "step"}
 	for range 2 {
 		status, r, err := l.run(f.ctx, saveScript, "t", save...)
 		if f.ok(err); status != "ok" || number(r[0]) != 1 {
@@ -672,6 +672,9 @@ func TestRepeatedChangesHappenOnce(t *testing.T) {
 	}
 	if n := f.db.LLen(f.ctx, l.key("t", "events")).Val(); n != 1 {
 		t.Fatalf("%d events", n)
+	}
+	if got := f.db.LRange(f.ctx, TraceKeys(f.dep, "t")[1], 0, -1).Val(); !slices.Equal(got, []string{"e0:step"}) {
+		t.Fatalf("trace %q", got)
 	}
 	c.rev = 1
 	f.ok(c.Seal(f.ctx, Change{}))

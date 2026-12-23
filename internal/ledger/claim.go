@@ -41,6 +41,8 @@ type Claim struct {
 	// Read is the last signal handed out by Signals, Seen the last one that the
 	// saved state covers.
 	Read, Seen uint64
+	// Untraced is set when there was no room for the trace of the last Save.
+	Untraced bool
 	// Queued is when the turn became due.
 	Queued time.Time
 
@@ -233,6 +235,8 @@ type Change struct {
 	Current bool
 	// Progress is set when a step completed: an answer or a tool result.
 	Progress bool
+	// Trace is what people read later about how this came about, or nil.
+	Trace *Trace
 
 	phase    Phase
 	park     string
@@ -266,11 +270,12 @@ func (c *Claim) Save(ctx context.Context, change Change) error {
 	for _, e := range change.Events {
 		args = append(args, e)
 	}
+	args = append(args, change.Trace.args()...)
 	r, err := c.retry(ctx, saveScript, args...)
 	if err != nil {
 		return err
 	}
-	c.rev, c.Seen = uint64(number(r[0])), c.Read
+	c.rev, c.Seen, c.Untraced = uint64(number(r[0])), c.Read, number(r[1]) == 1
 	if change.phase != "" {
 		c.Phase, c.Park = change.phase, change.park
 	}

@@ -2,6 +2,7 @@
 -- indexes that lead to it together. Nothing a running turn needs expires.
 local head, parts, inbox, steers, events = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
 local due, index, outbox, workers = KEYS[6], KEYS[7], KEYS[8], KEYS[9]
+local trace, items, traces, upload, ongoing, ended, final = KEYS[10], KEYS[11], KEYS[12], KEYS[13], KEYS[15], KEYS[16], KEYS[17]
 local id = ARGV[1]
 local t = redis.call("TIME")
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
