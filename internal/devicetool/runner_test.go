@@ -147,7 +147,7 @@ func (w *world) connect() *laptop {
 		ws.SetReadLimit(16 << 20)
 		w.t.Cleanup(func() { ws.CloseNow() })
 		l := &laptop{w, ws}
-		l.send(map[string]any{"type": "auth", "tokenType": "jwt", "token": token})
+		l.send(map[string]any{"type": "auth", "tokenType": "jwt", "token": token, "capabilities": map[string]bool{"loopMcpV1": true}})
 		var f frame
 		if err = wsjson.Read(w.t.Context(), ws, &f); err == nil && f.Type == "auth_success" {
 			return l
