@@ -82,17 +82,14 @@ func ReparkPending(messages []any) (*Repark, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	repark := &Repark{}
+	repark := &Repark{Parent: js.AsString(get(rows[0], "parentId"))}
+	if repark.Parent == "" {
+		return nil, errors.New("Cannot re-park interventions without one authoritative assistant owner")
+	}
 	ids := []any{}
 	batch, operation := get(rows[0], "pluginIntervention", "batchId"), get(rows[0], "pluginIntervention", "operationId")
 	hasBatch, whole := false, js.AsString(batch) != "" && js.AsString(operation) != ""
 	for _, row := range rows {
-		if parent := js.AsString(get(row, "parentId")); parent != "" {
-			if repark.Parent != "" && repark.Parent != parent {
-				return nil, errors.New("Cannot re-park interventions without one authoritative assistant owner")
-			}
-			repark.Parent = parent
-		}
 		if plugin := get(row, "plugin"); js.Truthy(plugin) {
 			repark.Calls = append(repark.Calls, plugin)
 		}
@@ -101,9 +98,6 @@ func ReparkPending(messages []any) (*Repark, error) {
 		hasBatch = hasBatch || js.Truthy(rowBatch) || js.Truthy(rowOperation)
 		whole = whole && rowBatch == batch && rowOperation == operation && js.AsString(id) != ""
 		ids = append(ids, id)
-	}
-	if repark.Parent == "" {
-		return nil, errors.New("Cannot re-park interventions without one authoritative assistant owner")
 	}
 	if hasBatch {
 		if !whole {
