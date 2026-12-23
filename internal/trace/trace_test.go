@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -290,6 +292,10 @@ func (f *fixture) snapshot(turn string) *snapshot {
 	body := f.r2.Body(pathOf(turn))
 	if body == nil {
 		f.t.Fatalf("no snapshot, only %q\n%s", f.r2.Keys(""), f.log)
+	}
+	// The CLI of LobeHub can read what is kept here.
+	if dir := os.Getenv("TRACE_TEST_KEEP"); dir != "" {
+		f.ok(os.WriteFile(filepath.Join(dir, strings.ReplaceAll(f.t.Name(), "/", "_")+"."+turn+".json.zst"), body, 0o600))
 	}
 	return unpack(f.t, body)
 }

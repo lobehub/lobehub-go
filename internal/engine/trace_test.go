@@ -1,0 +1,400 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/redis/go-redis/v9"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/provider"
+)
+
+// Tracing starts the real recorder with stores of its own. It returns the
+// finished trace, or nil.
+var Tracing func(t *testing.T, db *redis.Client, deployment string) (Recorder, func() []byte)
+
+// record keeps the trace of the turn. The result waits for it.
+func (w *world) record() func() object {
+	var stored func() []byte
+	w.recorder, stored = Tracing(w.t, w.redis, w.dep)
+	return func() object {
+		w.t.Helper()
+		var body []byte
+		w.until("trace", func() bool { body = stored(); return body != nil })
+		reader, err := zstd.NewReader(nil)
+		w.ok(err)
+		defer reader.Close()
+		raw, err := reader.DecodeAll(body, nil)
+		w.ok(err)
+		// The CLI of LobeHub can read what is kept here.
+		if dir := os.Getenv("TRACE_TEST_KEEP"); dir != "" {
+			w.ok(os.WriteFile(filepath.Join(dir, strings.ReplaceAll(w.t.Name(), "/", "_")+".json.zst"), body, 0o600))
+		}
+		w.is(`"agent-traces/agt/tpc/op.json.zst"`, `SELECT trace_s3_key FROM agent_operations WHERE id = 'op'`)
+		return obj(must(js.Parse(string(raw))))
+	}
+}
+
+func at(value any, path ...any) any {
+	for _, one := range path {
+		switch key := one.(type) {
+		case int:
+			items := list(value)
+			if key < 0 {
+				key += len(items)
+			}
+			if key < 0 || key >= len(items) {
+				return js.Undefined
+			}
+			value = items[key]
+		case string:
+			value = obj(value).Get(key)
+		}
+	}
+	return value
+}
+
+// poolOf has the values that steps refer to, by their names.
+func poolOf(trace object) map[string]any {
+	pool := map[string]any{}
+	for _, step := range list(trace.Get("steps")) {
+		for _, one := range []any{at(step, "contextEngine", "pool"), at(step, "loop", "pool")} {
+			for ref, value := range obj(one).All() {
+				pool[ref] = value
+			}
+		}
+	}
+	return pool
+}
+
+func listOf(pool map[string]any, ref any) (values []any, ok bool) {
+	for ref := js.AsString(ref); ref != ""; ref = js.AsString(at(pool[ref], "base")) {
+		var some []any
+		for _, one := range list(at(pool[ref], "refs")) {
+			some = append(some, pool[js.AsString(one)])
+		}
+		if len(some) == 0 {
+			return nil, false
+		}
+		values = append(some, values...)
+	}
+	return values, true
+}
+
+func sentBy(trace object, step int) string {
+	values, _ := listOf(poolOf(trace), at(trace, "steps", step, "contextEngine", "outputRef"))
+	return string(js.Stringify(values))
+}
+
+func bodyOf(trace object, step int, llmCall string) string {
+	pool, body := poolOf(trace), js.Obj()
+	for _, field := range list(at(trace, "steps", step, "loop", "requests", llmCall, "fields")) {
+		if at(field, 2) == "list" {
+			values, _ := listOf(pool, at(field, 1))
+			body.Set(str(at(field, 0)), values)
+		} else {
+			body.Set(str(at(field, 0)), pool[str(at(field, 1))])
+		}
+	}
+	return string(js.Stringify(body))
+}
+
+// outline shows the steps of a trace without what differs between two runs. It
+// puts the conversation together from the changes of each step, as readers do.
+func outline(trace object) string {
+	var out strings.Builder
+	pool := poolOf(trace)
+	var said []any
+	for i, step := range list(trace.Get("steps")) {
+		if base, ok := at(step, "messagesBaseline").([]any); ok {
+			said = slices.Clone(base)
+		}
+		said = append(said, list(at(step, "messagesDelta"))...)
+		for _, row := range list(at(step, "loop", "messagesChanged")) {
+			if j := slices.IndexFunc(said, func(m any) bool { return at(m, "id") == at(row, "id") }); j >= 0 {
+				said[j] = row
+			}
+		}
+		fmt.Fprintf(&out, "%d", i)
+		if at(step, "stepIndex") != float64(i) {
+			fmt.Fprintf(&out, "!=%v", at(step, "stepIndex"))
+		}
+		fmt.Fprintf(&out, " %v %v", at(step, "stepType"), at(step, "context", "phase"))
+		for _, event := range list(at(step, "events")) {
+			fmt.Fprintf(&out, " %v", at(event, "type"))
+		}
+		if results := list(at(step, "toolsResult")); len(results) > 0 {
+			fmt.Fprintf(&out, " results=%d", len(results))
+		}
+		if ref, ok := at(step, "contextEngine", "outputRef").(string); ok {
+			sent, ok := listOf(pool, ref)
+			if !ok || slices.Contains(sent, nil) {
+				out.WriteString(" LOST")
+			}
+			fmt.Fprintf(&out, " sent=%d", len(sent))
+		}
+		out.WriteString(" said=")
+		for _, m := range said {
+			out.WriteString(str(at(m, "role"))[:1])
+		}
+		out.WriteString("\n")
+	}
+	loop := obj(trace.Get("loop"))
+	fmt.Fprintf(&out, "%v %v %v %v", trace.Get("completionReason"), trace.Get("totalSteps"), trace.Get("totalCost"), loop.Get("state"))
+	return out.String()
+}
+
+func busy(context.Context, *Request) (*provider.Completion, error) {
+	return nil, &provider.Failure{Type: "ProviderBizError", Message: "busy", Status: 529, Detail: js.Obj("errorType", "ProviderBizError", "error", js.Obj("message", "overloaded", "status", 529.0), "provider", "p")}
+}
+
+func (w *world) approve(kind string) {
+	w.t.Helper()
+	asked := event(w, (*loopv1.TurnEvent).GetApprovalRequested)
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{Kind: kind, ToolMessageId: asked.GetToolMessageIds()[0], ResolutionId: "r1"}}})
+}
+
+func TestTheTraceOfATurn(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{busy, says("reading", `read {"path":"a"}`, `write {"path":"b"}`), says("may I?", `read {"path":"c"}`, `remove {"path":"a"}`), says("done")}
+	w.tools["read"], w.tools["write"], w.tools["remove"] = gives("text"), gives("written"), gives("removed")
+	w.start(w.request())
+	w.engine()
+	w.approve("approve")
+	w.finished("done", "done")
+	got := trace()
+	w.equal(outline(got), strings.Join([]string{
+		"0 call_llm user_input stream_retry llm_result sent=4 said=ua",
+		"1 call_tool llm_result tool_result tool_result results=2 said=uatt",
+		"2 call_llm tools_batch_result llm_result sent=7 said=uatta",
+		"3 call_llm llm_result tool_result human_approve_required tool_pending said=uattatt",
+		"4 call_tool human_approved_tool tool_result results=1 said=ua",
+		"5 call_llm tool_result llm_result sent=10 said=uaa",
+		"6 call_llm llm_result done said=uaa",
+		"done 7 0.75 ready",
+	}, "\n"))
+	first := at(got, "steps", 0)
+	w.equal(at(first, "content"), "reading")
+	w.equal(at(first, "inputTokens"), 10.0)
+	w.equal(at(first, "totalCost"), 0.25)
+	w.equal(at(first, "context", "payload", "parentMessageId"), "q")
+	w.equal(len(list(at(first, "toolsCalling"))), 2)
+	w.equal(js.Truthy(at(first, "toolsetBaseline", "sourceMap", "files")), true)
+	calls := list(at(first, "loop", "llmCalls"))
+	w.equal(len(calls), 2)
+	w.equal(at(calls, 0, "status"), "failed")
+	w.equal(at(calls, 1, "status"), "completed")
+	w.equal(at(first, "loop", "llmCallId"), at(calls, 1, "llmCallId"))
+	w.equal(js.Truthy(at(calls, 0, "error")), true)
+	for _, one := range calls {
+		w.equal(js.Truthy(at(one, "timing", "providerSentAtMs")) && js.Truthy(at(one, "completedAtMs")), true)
+		w.equal(js.Truthy(at(first, "loop", "requests", str(at(one, "llmCallId")), "fields")), true)
+	}
+	for _, one := range list(at(got, "steps", 1, "toolsResult")) {
+		// They are in the order in which the calls ended.
+		said := map[any]string{"read": "text", "write": "written"}[at(one, "apiName")]
+		w.equal(strings.Contains(str(at(one, "output")), `"content":"`+said+`"`), true)
+	}
+	// After the answer the conversation starts over, with every call under the
+	// reply that made it.
+	w.equal(strings.Contains(string(js.Stringify(at(got, "steps", 4, "messagesBaseline"))), `"content":"removed"`), true)
+	// Every request can be read as it left, also those that were not answered.
+	w.equal(len(w.requests), 4)
+	for i, step := range []int{0, 0, 2, 5} {
+		w.equal(bodyOf(got, step, w.requests[i].LLMCall), string(js.Stringify(w.requests[i].Payload)))
+		w.equal(sentBy(got, step), string(js.Stringify(w.requests[i].Payload.Get("messages"))))
+	}
+	w.equal(at(got, "steps", 6, "events", 0, "finalState", "status"), "done")
+	w.equal(at(got, "userId"), "u")
+	w.equal(at(got, "error"), js.Undefined)
+}
+
+func TestTheTraceOfACompression(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprint(fails), func(t *testing.T) {
+			w := newWorld(t)
+			trace := w.record()
+			w.start(w.long(func(ctx context.Context, r *Request) (*provider.Completion, error) {
+				if r.Summary && fails {
+					return nil, &provider.Failure{Type: "ProviderBizError", Message: "no", Detail: js.Obj("errorType", "ProviderBizError")}
+				}
+				if r.Summary {
+					return says("they talked")(ctx, r)
+				}
+				return says("done")(ctx, r)
+			}))
+			w.engine()
+			w.finished("done", "done")
+			got := trace()
+			event := map[bool]string{false: "compression_complete", true: "compression_error"}[fails]
+			lines := strings.Split(outline(got), "\n")
+			var steps []string
+			for _, line := range lines[:len(lines)-1] {
+				step, _, _ := strings.Cut(line, " sent=")
+				step, _, _ = strings.Cut(step, " said=")
+				steps = append(steps, step)
+			}
+			w.equal(strings.Join(steps, "\n"), strings.Join([]string{
+				"0 call_llm user_input", "1 call_llm compression_required " + event, "2 call_llm compression_result llm_result", "3 call_llm llm_result done"}, "\n"))
+			w.equal(at(got, "steps", 1, "isCompressionReset"), map[bool]any{false: true, true: js.Undefined}[fails])
+			w.equal(strings.Contains(string(js.Stringify(at(got, "steps", 1, "messagesDelta"))), "a1"), false)
+			calls := list(at(got, "steps", 1, "loop", "llmCalls"))
+			w.equal(len(calls) > 0 && at(calls, 0, "model") == "small", true)
+			if !fails {
+				w.equal(at(got, "steps", 1, "events", 0, "model"), "small")
+			}
+		})
+	}
+}
+
+func TestTheTraceAfterAWorkerDied(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	started := make(chan struct{}, 2)
+	w.replies = []reply{says("", `write {}`), func(ctx context.Context, _ *Request) (*provider.Completion, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, says("done")}
+	w.tools["write"] = gives("written")
+	w.start(w.request())
+	_, kill := w.engine()
+	<-started
+	kill()
+	w.engine()
+	w.finished("done", "done")
+	got := trace()
+	w.equal(outline(got), strings.Join([]string{
+		"0 call_llm user_input llm_result sent=4 said=ua",
+		"1 call_tool llm_result tool_result results=1 said=uat",
+		"2 call_llm tool_result llm_result sent=6 said=uata",
+		"3 call_llm llm_result done said=uata",
+		"done 4 0.5 ready",
+	}, "\n"))
+	calls := list(at(got, "steps", 2, "loop", "llmCalls"))
+	w.equal(len(calls), 2)
+	w.equal(fmt.Sprint(at(calls, 0, "status"), at(calls, 1, "status")), "unknowncompleted")
+	w.equal(at(calls, 0, "epoch") != at(calls, 1, "epoch") && at(calls, 0, "llmCallId") != at(calls, 1, "llmCallId"), true)
+}
+
+func TestTheTraceOfAStop(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{Reason: "user"}}})
+		<-ctx.Done()
+		return &provider.Completion{Content: "half an ans"}, ctx.Err()
+	}}
+	w.start(w.request())
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	got := trace()
+	w.equal(outline(got), "0 call_llm user_input llm_result interrupted sent=4 said=ua\ninterrupted 1 0 ready")
+	w.equal(at(got, "steps", 0, "loop", "llmCalls", 0, "stopped"), true)
+}
+
+func TestTheTraceOfAnError(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{func(context.Context, *Request) (*provider.Completion, error) {
+		return nil, &provider.Failure{Type: "InvalidProviderAPIKey", Message: "no key", Detail: js.Obj("errorType", "InvalidProviderAPIKey", "error", js.Obj("message", "no key"), "provider", "p")}
+	}}
+	w.start(w.request())
+	w.engine()
+	w.finished("error", "error")
+	got := trace()
+	w.equal(outline(got), "0 call_llm user_input error sent=4 said=ua\nerror 1 0 ready")
+	w.equal(at(got, "error", "type"), "InvalidProviderAPIKey")
+	w.equal(at(got, "steps", 0, "events", 0, "error", "type"), "InvalidProviderAPIKey")
+}
+
+func TestTheTraceOfATurnThatIsGivenUp(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{says("never")}
+	w.start(w.request())
+	for range ledger.MaxCrashes {
+		claim, _, err := w.ledger("").Next(context.Background(), nil, false)
+		w.ok(err)
+		key := durable.Prefix(w.dep, durable.Partition("op")) + "run:"
+		w.ok(w.redis.HSet(context.Background(), key+digestOf("op")+":head", "leaseUntil", 0).Err())
+		w.ok(w.redis.ZAdd(context.Background(), key+"due", redis.Z{Member: claim.Turn}).Err())
+	}
+	w.engine()
+	w.finished("abandoned", "lease_expired")
+	got := trace()
+	w.equal(outline(got), "0 call_tool user_input error said=ua\nerror 1 0 ready")
+	w.equal(at(got, "steps", 0, "events", 0, "error", "type"), "OperationInactivityTimeout")
+	w.equal(at(got, "error", "type"), "OperationInactivityTimeout")
+}
+
+func TestTheTraceOfAWaitForAnotherTurn(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(_ context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2"}}})
+	}
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{DispatchId: "a1/0", Content: "child says", Success: true}}})
+	w.finished("done", "done")
+	got := trace()
+	w.equal(outline(got), strings.Join([]string{
+		"0 call_llm user_input llm_result sent=4 said=ua",
+		"1 call_llm llm_result interrupted said=uat",
+		"2 call_tool {} tool_result results=1 said=uat",
+		"3 call_llm tool_result llm_result sent=6 said=uata",
+		"4 call_llm llm_result done said=uata",
+		"done 5 0.5 ready",
+	}, "\n"))
+	w.equal(at(got, "steps", 1, "loop", "waitsFor", 0, "apiName"), "write")
+}
+
+func TestNothingIsRecordedWithoutARecorder(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("hello")}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.is("null", `SELECT trace_s3_key FROM agent_operations WHERE id = 'op'`)
+	for i := range durable.Partitions {
+		keys, err := w.redis.Keys(context.Background(), durable.Prefix(w.dep, i)+"trace*").Result()
+		w.ok(err)
+		w.equal(len(keys), 0)
+	}
+}
+
+func TestTheTraceOfAMessageThatJoins(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("more", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: "more", Text: "and this"}}})
+		return gives("written")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	got := trace()
+	w.equal(outline(got), strings.Join([]string{
+		"0 call_llm user_input llm_result sent=4 said=ua",
+		"1 call_tool llm_result tool_result results=1 said=uat",
+		"2 call_llm user_input llm_result sent=7 said=uatua",
+		"3 call_llm llm_result done said=uatua",
+		"done 4 0.5 ready",
+	}, "\n"))
+	w.equal(at(got, "steps", 2, "context", "payload", "parentMessageId"), at(got, "steps", 2, "messagesDelta", 0, "id"))
+}
