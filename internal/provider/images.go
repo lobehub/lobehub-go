@@ -22,6 +22,17 @@ type Asset struct {
 	// Sent is what the TypeScript runtime put in the request after resizing and
 	// encoding the file. Only images over the limits differ from Source.
 	Sent *Media
+	// Head is the answer to the HEAD request that decides whether Gemini gets
+	// the link or the content.
+	Head *Head
+}
+
+// Head describes a file by its response headers.
+type Head struct {
+	OK bool
+	// Length is negative when the server did not state it.
+	Length int64
+	MIME   string
 }
 
 // Media is file content with its declared type.

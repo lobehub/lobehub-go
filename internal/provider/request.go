@@ -96,6 +96,8 @@ func (e *RefusedError) Error() string { return e.Type + ": " + e.Message }
 type conversion struct {
 	*Call
 	missing []string
+	// base is the address of a runtime without a router, for its signatures.
+	base string
 	// nested marks a vendor that picks its protocol with a router of its own.
 	// The inner router has no channel id, so no stored signature matches.
 	nested bool
@@ -177,6 +179,10 @@ func (c *conversion) convert() (*Request, error) {
 		return c.openAI(volcengine, payload, plan)
 	case "xiaomimimo":
 		return c.openAI(xiaomi, payload, plan)
+	case "google":
+		return c.generateContent(false, payload)
+	case "vertexai":
+		return c.generateContent(true, payload)
 	}
 	return nil, &UnsupportedError{What: "api type " + c.Route.APIType}
 }

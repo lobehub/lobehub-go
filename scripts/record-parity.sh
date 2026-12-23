@@ -22,7 +22,7 @@ record() {
 }
 # Four at a time.
 running=0
-for api in ${PARITY_APIS:-anthropic openai openai-flex azureopenai deepseek moonshot minimax zhipu qwen xai meta volcengine xiaomimimo}; do
+for api in ${PARITY_APIS:-anthropic openai openai-flex azureopenai deepseek moonshot minimax zhipu qwen xai meta volcengine xiaomimimo google vertexai}; do
   record "$api" &
   running=$((running + 1))
   if [ "$running" -eq 4 ]; then wait; running=0; fi
