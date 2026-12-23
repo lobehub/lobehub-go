@@ -102,16 +102,23 @@ func (t *turn) park(ctx context.Context) error {
 	events := [][]byte{t.event("parked:"+w.ID, &loopv1.TurnEvent{Kind: &loopv1.TurnEvent_Parked{Parked: &loopv1.Parked{ParkId: w.ID, Status: w.Status}}})}
 	if cards := t.openCards(); w.Status == forPeople && len(cards) > 0 {
 		asked := &loopv1.ApprovalRequested{AssistantMessageId: t.Round.Answer, Approval: t.plan.approval}
+		calls, rows := []any{}, js.Obj()
 		for _, c := range cards {
 			asked.ToolMessageIds = append(asked.ToolMessageIds, c.Row)
 			call := obj(t.rowOf(c.Row).Get("plugin"))
 			asked.UnknownApi = asked.UnknownApi || apiOf(t.manifest(call), call) == nil
+			calls = append(calls, call)
+			rows.Set(js.String(call.Get("id")), c.Row)
 		}
+		t.told = append(t.told,
+			t.update("step_start", t.Round.Answer, js.Obj("pendingToolsCalling", calls, "phase", "human_approval", "requiresApproval", true)),
+			t.update("stream_chunk", t.Round.Answer, js.Obj("chunkType", "tools_calling", "toolMessageIds", rows, "toolsCalling", calls)))
 		events = append(events, t.event("approval:"+w.ID, &loopv1.TurnEvent{Kind: &loopv1.TurnEvent_ApprovalRequested{ApprovalRequested: asked}}))
 	}
 	if err := t.claim.Wait(ctx, events...); err != nil {
 		return err
 	}
+	t.showTold()
 	t.show("parked", js.Obj("status", w.Status))
 	return errSettled
 }

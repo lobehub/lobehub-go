@@ -189,6 +189,9 @@ func (e *Engine) begin(ctx context.Context, claim *ledger.Claim, group string) {
 			e.mu.Unlock()
 			nudge(e.due)
 			nudge(e.outbox)
+			if e.Viewer != nil {
+				e.Viewer.Show(t.id, Update{Kind: "left"})
+			}
 		}()
 		t.live(ctx)
 	})
@@ -300,6 +303,9 @@ func (e *Engine) deliver(ctx context.Context) bool {
 	if err = proto.Unmarshal(event.Body, message); err == nil {
 		attempt, cancel := context.WithTimeout(ctx, deliverTime)
 		err = e.Host.OnTurnEvent(attempt, message)
+		if err == nil && e.Viewer != nil && message.GetFinished() != nil {
+			err = e.Viewer.Settle(attempt, message)
+		}
 		cancel()
 	}
 	if err == nil {
@@ -310,7 +316,7 @@ func (e *Engine) deliver(ctx context.Context) bool {
 		if event.Tries > 5 {
 			level = slog.LevelError
 		}
-		e.Log.Log(ctx, level, "the host did not take an event", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
+		e.Log.Log(ctx, level, "an event was not delivered", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
 		wait := min(time.Second<<min(event.Tries-1, 6), mostDelay)
 		if err = event.Delay(context.WithoutCancel(ctx), wait); err != nil {
 			return false

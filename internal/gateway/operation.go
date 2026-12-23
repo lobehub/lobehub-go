@@ -147,14 +147,14 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 		if event.OperationID != init.OperationID || json.Unmarshal(event.Data, &view) != nil || !view.valid(init, f.EventID) {
 			return "invalid_view"
 		}
-	case "step_start", "stream_start", "stream_chunk", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error", "tool_start", "tool_end", "tool_progress", "tool_approval_required", "tool_approval_resolved", "reasoning_start", "reasoning_end":
+	case "step_start", "stream_start", "stream_chunk", "stream_retry", "stream_end", "message_patch", "step_complete", "visible_output_end", "agent_runtime_end", "error", "tool_start", "tool_end", "tool_progress", "tool_approval_required", "tool_approval_resolved", "reasoning_start", "reasoning_end":
 	default:
 		return "unsupported_event"
 	}
 	if init.Scope == "visitor" {
-		if text := visitorText(event); text != nil {
-			f.Event = text
-		} else if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
+		if terminal == "" && event.Type != "loop_view" {
+			f.Event = visitorEvent(f.Event)
+		} else if terminal == "" && view.Scope != "visitor" {
 			return "invalid_visitor_event"
 		}
 		if terminal != "" {

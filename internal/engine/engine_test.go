@@ -50,6 +50,12 @@ type world struct {
 	// events are what the host confirmed.
 	events []*loopv1.TurnEvent
 	shown  []Update
+	// pieces arrive before each reply.
+	pieces []provider.Event
+	// look is asked while something is shown.
+	look      func(Update)
+	settled   []*loopv1.TurnEvent
+	unsettled error
 
 	// cut ends the worker before or after its nth change of the database.
 	cut     int
@@ -146,7 +152,12 @@ func (w *world) is(want, sql string, args ...any) {
 	}
 }
 
-func (w *world) Call(ctx context.Context, r *Request, _ func(provider.Event) error) (*provider.Completion, error) {
+func (w *world) Call(ctx context.Context, r *Request, receive func(provider.Event) error) (*provider.Completion, error) {
+	for _, piece := range w.pieces {
+		if err := receive(piece); err != nil {
+			return nil, err
+		}
+	}
 	w.mu.Lock()
 	next := w.replies[min(len(w.requests), len(w.replies)-1)]
 	w.requests = append(w.requests, r)
@@ -214,9 +225,19 @@ func (w *world) Commit(_ context.Context, _, id string, snapshot object) (object
 }
 
 func (w *world) Show(_ string, u Update) {
+	if w.look != nil {
+		w.look(u)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.shown = append(w.shown, u)
+}
+
+func (w *world) Settle(_ context.Context, ended *loopv1.TurnEvent) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.settled = append(w.settled, ended)
+	return w.unsettled
 }
 
 func (w *world) ledger(release string) *ledger.Ledger {

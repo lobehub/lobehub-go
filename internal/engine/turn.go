@@ -38,6 +38,8 @@ type turn struct {
 	// change is what the next save records, writes what it owes the database.
 	change ledger.Change
 	writes []write
+	// told is shown after the next change of the database.
+	told []Update
 	// signaled receives when a signal arrived.
 	signaled chan struct{}
 	log      *slog.Logger
@@ -185,6 +187,7 @@ func (t *turn) resume(ctx context.Context) error {
 	if err := t.load(ctx); err != nil {
 		return err
 	}
+	t.show("claimed", &Claimed{Start: t.plan.start, Epoch: t.claim.Epoch})
 	if t.claim.Phase == ledger.Sealed {
 		return t.commitEnd(ctx)
 	}
@@ -354,10 +357,18 @@ func (t *turn) commit(ctx context.Context) error {
 	}
 }
 
-// begin counts a step and applies the limits of the run.
+// begin starts a step, unless it did before.
 func (t *turn) begin() {
+	if t.count() {
+		t.stepping()
+	}
+}
+
+// count counts a step and applies the limits of the run. It reports whether the
+// step is new.
+func (t *turn) count() bool {
 	if t.Begun {
-		return
+		return false
 	}
 	t.Begun = true
 	t.Step++
@@ -369,6 +380,15 @@ func (t *turn) begin() {
 		t.Forced = stepLimit
 	case limits.GetDeadlineMs() > 0 && t.Now().UnixMilli() >= limits.GetDeadlineMs():
 		t.Forced = timeLimit
+	}
+	return true
+}
+
+func (t *turn) stepping() {
+	// It follows the end of the step before, which may still wait.
+	t.tell("step_start", js.Obj("llmCalls", float64(t.Progress.LLMCalls)))
+	if len(t.told) == 1 {
+		t.showTold()
 	}
 }
 
@@ -397,8 +417,34 @@ func (t *turn) show(kind string, data any) { t.showAs(kind, t.Answer, data) }
 
 func (t *turn) showAs(kind, answer string, data any) {
 	if t.Viewer != nil {
-		t.Viewer.Show(t.id, Update{Kind: kind, Answer: answer, Data: data})
+		t.Viewer.Show(t.id, t.update(kind, answer, data))
 	}
+}
+
+func (t *turn) update(kind, answer string, data any) Update {
+	u := Update{Kind: kind, Answer: answer, Step: max(t.Steps-1, 0), Data: data}
+	if t.Call != nil {
+		u.Call = t.Call.ID
+	}
+	return u
+}
+
+// tell shows something once the database has the rows it is about: those who
+// watch read them again.
+func (t *turn) tell(kind string, data any) { t.told = append(t.told, t.update(kind, t.Answer, data)) }
+
+func (t *turn) showTold() {
+	for _, u := range t.told {
+		if t.Viewer != nil {
+			t.Viewer.Show(t.id, u)
+		}
+	}
+	t.told = nil
+}
+
+// stepped tells that a step is complete.
+func (t *turn) stepped() {
+	t.tell("step_complete", js.Obj("llmCalls", float64(t.Progress.LLMCalls), "nextStepScheduled", false, "stepIndex", float64(max(t.Steps-1, 0))))
 }
 
 func (t *turn) millis() int64 { return t.Now().UnixMilli() }

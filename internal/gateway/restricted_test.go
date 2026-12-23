@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"encoding/json"
-	"fmt"
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"strings"
@@ -38,16 +37,11 @@ func TestVisitorProjectionBindsSubjectAndOperation(t *testing.T) {
 	visitor := s.scopedSocket(t, "visitor", "visitor", "op1")
 	write(t, visitor, request{Type: "subscribe", OperationID: "op1"})
 	read(t, visitor, "resume_complete")
-	for i, raw := range []json.RawMessage{
-		event("stream_chunk", "private"),
-		event("tool_start", "private"),
-		json.RawMessage(`{"type":"stream_chunk","operationId":"op1","data":{"attemptId":"a1","chunkType":"reasoning","reasoning":"private","messageId":"m1","textOffset":0}}`),
-	} {
-		if p.Publish(t.Context(), fmt.Sprintf("e0-%d", i), raw) == nil {
-			t.Fatal("accepted a raw event", string(raw))
-		}
-		p = s.publisher(t, init)
+	// What the owner sees of a turn is not for a visitor.
+	if p.Publish(t.Context(), "e0", json.RawMessage(`{"operationId":"op1","type":"loop_view","data":{"scope":"owner","turn":"op1","generation":1,"epoch":1,"viewSeq":1,"eventId":"e0","baseRev":3,"entity":"op1","entityVersion":1,"kind":"turn.updated","payload":{"status":"running"}}}`)) == nil {
+		t.Fatal("accepted a view of the owner")
 	}
+	p = s.publisher(t, init)
 	raw := json.RawMessage(`{"operationId":"op1","type":"loop_view","secret":"private","data":{"scope":"visitor","turn":"op1","generation":1,"epoch":1,"viewSeq":1,"eventId":"e1","baseRev":3,"entity":"private","entityVersion":1,"kind":"turn.updated","payload":{"status":"running","extra":"private"}}}`)
 	publish(t, p, "e1", raw)
 	verify := func(ws *websocket.Conn) {
@@ -88,17 +82,19 @@ func TestWorkspaceProjectionDoesNotContainOwnerEvents(t *testing.T) {
 	read(t, ws, "resume_complete")
 }
 
-func TestVisitorReceivesOnlyTheVisibleReply(t *testing.T) {
+func TestVisitorSeesTheTurnWithoutWhatItRunsOn(t *testing.T) {
 	s := newTestServer(t)
 	init := Init{OperationID: "op1", UserID: "visitor", Scope: "visitor", StreamID: "s1", Epoch: 1}
 	p := s.publisher(t, init)
 	publish(t, p, "start", json.RawMessage(`{"type":"stream_start","operationId":"op1","secret":"private","data":{"attemptId":"a1","assistantMessage":{"id":"m1","role":"assistant","parentId":"u1","createdAt":7,"model":"private","provider":"private"}}}`))
-	publish(t, p, "chunk", json.RawMessage(`{"type":"stream_chunk","operationId":"op1","data":{"attemptId":"a1","chunkType":"text","content":"hello","messageId":"m1","textOffset":0,"usage":"private"}}`))
+	publish(t, p, "chunk", json.RawMessage(`{"type":"stream_chunk","operationId":"op1","stepIndex":2,"timestamp":5,"data":{"attemptId":"a1","chunkType":"reasoning","reasoning":"hm","usage":"private"}}`))
+	publish(t, p, "tool", json.RawMessage(`{"type":"tool_end","operationId":"op1","data":{"result":{"content":"ok","state":[{"totalCost":"private","n":1}]}}}`))
 	ws := s.scopedSocket(t, "visitor", "visitor", "op1")
 	write(t, ws, request{Type: "subscribe", OperationID: "op1"})
 	for _, want := range []string{
 		`{"data":{"assistantMessage":{"createdAt":7,"id":"m1","parentId":"u1","role":"assistant"},"attemptId":"a1"},"operationId":"op1","type":"stream_start"}`,
-		`{"data":{"attemptId":"a1","chunkType":"text","content":"hello","messageId":"m1","textOffset":0},"operationId":"op1","type":"stream_chunk"}`,
+		`{"data":{"attemptId":"a1","chunkType":"reasoning","reasoning":"hm"},"operationId":"op1","stepIndex":2,"timestamp":5,"type":"stream_chunk"}`,
+		`{"data":{"result":{"content":"ok","state":[{"n":1}]}},"operationId":"op1","type":"tool_end"}`,
 	} {
 		got, _ := json.Marshal(read(t, ws, "agent_event")["event"])
 		if string(got) != want {

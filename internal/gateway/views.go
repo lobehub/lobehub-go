@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/rules"
 )
 
 // viewSeq belongs to a signed authorization scope. It is independent of the
@@ -55,35 +58,20 @@ func (v *viewEvent) restricted(init Init) bool {
 	return true
 }
 
-// visitorText rebuilds the visible reply of a share run from the fields a
-// visitor may see. The creator's model, provider and any other output kind
-// never reach the replay window. It returns nil for every other event.
-func visitorText(e streamEvent) json.RawMessage {
-	var p struct {
-		Attempt string  `json:"attemptId"`
-		Type    string  `json:"chunkType"`
-		Content string  `json:"content"`
-		Message string  `json:"messageId"`
-		Offset  *uint64 `json:"textOffset"`
-		Shell   struct {
-			ID      string `json:"id"`
-			Parent  string `json:"parentId"`
-			Created int64  `json:"createdAt"`
-		} `json:"assistantMessage"`
+// visitorEvent is an event as someone may see it who uses a shared agent: all
+// of it, without what the agent runs on and costs its owner.
+func visitorEvent(event json.RawMessage) json.RawMessage {
+	parsed, err := js.Parse(string(event))
+	if err != nil {
+		return encode(map[string]any{})
 	}
-	if e.Type != "stream_start" && e.Type != "stream_chunk" || json.Unmarshal(e.Data, &p) != nil || !validID(p.Attempt) {
-		return nil
+	all, shown := js.AsObject(parsed), js.Obj()
+	for _, key := range []string{"type", "operationId", "stepIndex", "timestamp"} {
+		if all.Has(key) {
+			shown.Set(key, all.Get(key))
+		}
 	}
-	var data map[string]any
-	switch {
-	case e.Type == "stream_start" && validID(p.Shell.ID):
-		data = map[string]any{"attemptId": p.Attempt, "assistantMessage": map[string]any{"id": p.Shell.ID, "role": "assistant", "parentId": p.Shell.Parent, "createdAt": p.Shell.Created}}
-	case e.Type == "stream_chunk" && p.Type == "text" && p.Offset != nil && validID(p.Message):
-		data = map[string]any{"attemptId": p.Attempt, "chunkType": "text", "content": p.Content, "messageId": p.Message, "textOffset": *p.Offset}
-	default:
-		return nil
-	}
-	return encode(map[string]any{"operationId": e.OperationID, "type": e.Type, "data": data})
+	return js.Stringify(shown.Set("data", rules.Redact(all.Get("data"))))
 }
 
 func (op *operation) projection(scope string) *operation {

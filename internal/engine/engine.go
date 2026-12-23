@@ -88,14 +88,30 @@ type Snapshots interface {
 // Viewer shows a running turn. It must not block.
 type Viewer interface {
 	Show(turn string, update Update)
+	// Settle returns once those who watch know that a turn ended.
+	Settle(ctx context.Context, ended *loopv1.TurnEvent) error
 }
 
-// Update is something people who watch a turn see.
+// Update is something people who watch a turn see. Its kinds are those of the
+// previous engine's stream, and these:
+//   - claimed: this worker has the turn. Data is a *Claimed.
+//   - parked, resumed: Data has the status.
+//   - tool_execute: a browser may claim a call.
+//   - tool_input_required: a call needs an answer.
+//   - ended: Data is the *loopv1.TurnEvent the host gets.
+//   - left: nothing more comes from this worker.
 type Update struct {
 	Kind string
-	// Answer is the message it belongs to.
-	Answer string
-	Data   any
+	// Answer is the message it belongs to, Call the model request.
+	Answer, Call string
+	Step         int
+	Data         any
+}
+
+// Claimed describes a turn that begins here or goes on here.
+type Claimed struct {
+	Start *loopv1.StartRequest
+	Epoch uint64
 }
 
 type Config struct {

@@ -276,6 +276,7 @@ func (t *turn) flush(ctx context.Context) error {
 		}
 		t.writes = t.writes[1:]
 	}
+	t.showTold()
 	return nil
 }
 

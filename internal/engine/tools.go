@@ -602,7 +602,7 @@ func (t *turn) postpone(s *step, at int, d *loopv1.Deferred) error {
 	progress := t.Progress
 	t.write(write{Result: &store.ToolOutcome{ID: r.Row, Content: str(row.Get("content")), Metadata: rawOf(metadata), State: rawOf(state)}, Progress: &progress})
 	if request := body.Get("request"); js.Truthy(request) && !again {
-		t.show("tool_input_required", js.Obj("dispatchId", r.Action, "request", request, "toolCallId", obj(s.Calls[at]).Get("id"), "toolMessageId", r.Row))
+		t.tell("tool_input_required", js.Obj("dispatchId", r.Action, "request", request, "toolCallId", obj(s.Calls[at]).Get("id"), "toolMessageId", r.Row))
 	}
 	return nil
 }

@@ -229,7 +229,13 @@ func (t *turn) commitEnd(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	t.show("ended", js.Obj("status", status, "reason", reason, "finishReason", e.FinishReason, "reasonDetail", e.Detail))
+	t.showTold()
+	t.show("step_complete", js.Obj("phase", "execution_complete", "reason", e.FinishReason, "reasonDetail", e.Detail))
+	done := &loopv1.TurnEvent{}
+	if err = proto.Unmarshal(event, done); err != nil {
+		return err
+	}
+	t.show("ended", done)
 	if err = t.claim.Finish(ctx, event); err != nil {
 		return err
 	}
