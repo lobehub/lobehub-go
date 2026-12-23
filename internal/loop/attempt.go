@@ -56,27 +56,28 @@ func transient(run *v1.RunRecord, evidence *v1.RequestEvidence) uint32 {
 	case "rate_limited":
 		return limit
 	case "provider_error":
-		if evidence.Disposition == "unknown" && unavailable(evidence.MappingJson) {
+		if unavailable(evidence) {
 			return limit
 		}
 	}
 	return 0
 }
 
-// unavailable follows the host's verdict when it gives one. Without it, only a
-// server status or the absence of any response identifies an outage.
-func unavailable(mapping string) bool {
+// unavailable follows the host's verdict when it gives one, including for a
+// definite refusal such as 403 or 404. Without it, only a server status or the
+// absence of any response identifies an outage.
+func unavailable(evidence *v1.RequestEvidence) bool {
 	var detail struct {
 		Retry  *bool `json:"retry"`
 		Status int   `json:"status"`
 	}
-	if mapping != "" && json.Unmarshal([]byte(mapping), &detail) != nil {
+	if evidence.MappingJson != "" && json.Unmarshal([]byte(evidence.MappingJson), &detail) != nil {
 		return false
 	}
 	if detail.Retry != nil {
 		return *detail.Retry
 	}
-	return detail.Status == 0 || detail.Status == 408 || detail.Status == 425 || detail.Status >= 500
+	return evidence.Disposition == "unknown" && (detail.Status == 0 || detail.Status == 408 || detail.Status == 425 || detail.Status >= 500)
 }
 
 func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision {

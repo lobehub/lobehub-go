@@ -57,6 +57,11 @@ func TestTransientFailuresBackOffLikeLegacy(t *testing.T) {
 	}{
 		{name: "host verdict", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"retry":true,"status":200}`, want: five},
 		{name: "host refusal", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"retry":false,"status":503}`},
+		{name: "retryable rejection", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"retry":true,"status":404}`, want: five},
+		{name: "retryable after dispatch", class: "provider_error", state: "sent", evidence: "provider_error", mapping: `{"retry":true,"status":403}`, want: five},
+		{name: "exhausted quota", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"retry":false,"status":429}`},
+		{name: "rejection without verdict", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"status":503}`},
+		{name: "official rejection", provider: "lobehub", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"retry":true,"status":403}`},
 		{name: "5xx", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":503}`, want: five},
 		{name: "request timeout", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":408}`, want: five},
 		{name: "connection", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{}`, want: five},
