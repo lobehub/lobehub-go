@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// validateResult checks a late result, which LobeHub takes in this shape only.
 // A synchronous reply can request a completion watch. That intermediate
 // observation must never overwrite a faster final callback.
 func validateResult(raw json.RawMessage) (bool, bool) {
@@ -56,8 +57,20 @@ func sameReceipt(a, b json.RawMessage) bool {
 	return true
 }
 
+// readReply takes every object that a device replies with. The caller fills in
+// what an old device leaves out; without its reply the call would time out.
+func readReply(raw json.RawMessage) (watch, ok bool) {
+	var body map[string]json.RawMessage
+	if len(raw) > maxWire-8192 || json.Unmarshal(raw, &body) != nil || body == nil {
+		return false, false
+	}
+	var state map[string]json.RawMessage
+	_ = json.Unmarshal(body["state"], &state)
+	return string(state["completionWatch"]) == "true", true
+}
+
 func (h *Hub) receive(s *session, m envelope) {
-	watch, ok := validateResult(m.Result)
+	watch, ok := readReply(m.Result)
 	if !ok || !validID(m.RequestID) {
 		return
 	}
