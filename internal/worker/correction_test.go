@@ -292,17 +292,14 @@ func TestAppendRejectsMessageBodies(t *testing.T) {
 	}
 }
 
-// Reads run together. The tests below only need that for the calls to overlap.
-func parallelReads(round int) []*v1.ToolCall {
-	if round > 1 {
-		return nil
-	}
-	return []*v1.ToolCall{toolCall("lookup", "slow", `{}`), toolCall("lookup", "next", `{}`)}
-}
-
 // A tool can outlast several authorization refreshes.
 func TestRunningToolSurvivesFailedRefresh(t *testing.T) {
-	h, s, send := newGroupHost(t, func(round int) []*v1.ToolCall { return parallelReads(round)[:max(0, 2-round)] })
+	h, s, send := newGroupHost(t, func(round int) []*v1.ToolCall {
+		if round > 1 {
+			return nil
+		}
+		return []*v1.ToolCall{toolCall("lookup", "slow", `{}`)}
+	})
 	s.cfg.renewal = 100 * time.Millisecond
 	running, failed := false, 0
 	h.syncHook = func() (*v1.SyncResponse, error) {
@@ -325,5 +322,24 @@ func TestRunningToolSurvivesFailedRefresh(t *testing.T) {
 	result := h.result(t)
 	if failed != 1 || h.invoked != 1 || len(result.Runs) != 2 || contents(result.Runs[1].Inputs)[0] != "tool:slow:slow done" {
 		t.Fatal("a failed refresh cancelled the tool", failed, h.invoked, result.FinishReason)
+	}
+}
+
+// The stop can be read while later calls of the same group are still starting.
+func TestStopDuringLaunchCancelsRunningTools(t *testing.T) {
+	tr := localJournal(t)
+	work, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tr.early = &earlyTools{cancel: cancel, done: make(chan error, 1), updates: make(chan progressMessage), remaining: 1}
+	tr.state.NextIntent = "stopped"
+	returned := make(chan error, 1)
+	go func() { returned <- tr.waitTools(t.Context()) }()
+	select {
+	case err := <-returned:
+		if err != nil || work.Err() == nil {
+			t.Fatal("the running tool was not cancelled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stop waited for the running tool")
 	}
 }
