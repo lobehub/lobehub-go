@@ -449,6 +449,9 @@ func TestParkedTurnsWakeOnlyForAnAnswer(t *testing.T) {
 	f.ok(c.Wait(f.ctx, nil))
 	time.Sleep(35 * time.Millisecond)
 	f.claimed(l)
+	if events := f.db.LRange(f.ctx, l.key("t", "events"), 0, -1).Val(); !slices.Equal(events, []string{"parked"}) {
+		t.Fatalf("events %v", events)
+	}
 }
 
 func TestSealedTurnsTakeNoSignals(t *testing.T) {
@@ -517,8 +520,102 @@ func TestEventsArriveInOrderUntilConfirmed(t *testing.T) {
 	f.ok(two.Confirm(f.ctx))
 	f.ok(take("three", 1).Confirm(f.ctx))
 	none()
-	if c = f.next(l); c != nil {
+	if f.next(l) != nil {
 		t.Fatal("events released the lease")
+	}
+	f.ok(c.Save(f.ctx, Change{Events: [][]byte{[]byte("four")}})) // the turn goes on
+	outbox := l.index(durable.Partition("t"), "outbox")
+	taken := func() string {
+		t.Helper()
+		status, _, err := l.run(f.ctx, eventScript, "t", "take", time.Minute.Milliseconds())
+		f.ok(err)
+		return status
+	}
+	if taken() != "ok" || taken() != "busy" {
+		t.Fatal("one event, two deliveries at a time")
+	}
+	f.ok(f.db.Del(f.ctx, l.key("t", "events")).Err())
+	f.ok(f.db.ZAdd(f.ctx, outbox, redis.Z{Score: 1, Member: "t"}).Err())
+	if taken() != "busy" || f.db.Exists(f.ctx, outbox).Val() != 0 {
+		t.Fatal("an entry without an event stays in the queue")
+	}
+}
+
+func TestTheLeaseLastsWhileItIsRenewed(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	soon := time.Now().Add(time.Second).UnixMilli()
+	due := l.index(durable.Partition("t"), "due")
+	f.ok(f.db.HSet(f.ctx, l.key("t", "head"), "leaseUntil", soon).Err())
+	f.ok(f.db.ZAdd(f.ctx, due, redis.Z{Score: float64(soon), Member: "t"}).Err())
+	_, err := c.Renew(f.ctx, false)
+	f.ok(err)
+	until, _ := f.db.HGet(f.ctx, l.key("t", "head"), "leaseUntil").Int64()
+	if want := time.Now().Add(Lease - 5*time.Second).UnixMilli(); until < want || int64(f.db.ZScore(f.ctx, due, "t").Val()) != until {
+		t.Fatal("renewing did not extend the lease")
+	}
+	if f.db.HGet(f.ctx, l.key("t", "head"), "draining").Val() != "" {
+		t.Fatal("a renewal says that the worker leaves")
+	}
+}
+
+func TestNothingOfADroppedTurnRemains(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	f.signal(l, Signal{Turn: "t", ID: "s", Kind: Steer, Subject: "s", Body: []byte("s")}, Accepted, "")
+	f.ok(c.Save(f.ctx, Change{Set: map[string][]byte{"state": []byte("1")}, Events: [][]byte{[]byte("e")}}))
+	f.ok(l.Drop(f.ctx, "t"))
+	if keys := f.db.Keys(f.ctx, durable.Prefix(f.dep, durable.Partition("t"))+"*").Val(); len(keys) != 0 {
+		t.Fatalf("left behind %v", keys)
+	}
+}
+
+// The saved state must follow the one it was made from.
+func TestAChangeOfAnOlderStateIsRefused(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	f.ok(c.Save(f.ctx, Change{}))
+	c.rev = 0
+	if err := c.Save(f.ctx, Change{}); !errors.Is(err, ErrLost) {
+		t.Fatalf("saved over a newer state: %v", err)
+	}
+}
+
+// Text that no longer waits must not pile up in a long turn.
+func TestSignalsAreRemovedOnceCovered(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	left := func() (n int) {
+		for _, k := range f.db.HKeys(f.ctx, l.key("t", "inbox")).Val() {
+			if strings.HasPrefix(k, "n:") {
+				n++
+			}
+		}
+		return n
+	}
+	f.signal(l, Signal{Turn: "t", ID: "s", Kind: Steer, Subject: "s", Body: []byte("s")}, Accepted, "")
+	f.signal(l, Signal{Turn: "t", ID: "m", Kind: Switch}, Accepted, "")
+	_, err := c.Signals(f.ctx)
+	f.ok(err)
+	f.ok(c.Save(f.ctx, Change{}))
+	if left() != 1 {
+		t.Fatalf("%d texts, want the waiting steer", left())
+	}
+	f.ok(c.Save(f.ctx, Change{Adopt: []string{"s"}}))
+	f.ok(c.Save(f.ctx, Change{Adopt: []string{"s"}})) // adopted again after a takeover
+	if left() != 0 {
+		t.Fatalf("%d texts of adopted steers", left())
+	}
+	if n := f.db.HGet(f.ctx, l.key("t", "head"), "waiting").Val(); n != "0" {
+		t.Fatalf("%s steers wait", n)
 	}
 }
 
