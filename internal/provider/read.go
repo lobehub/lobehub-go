@@ -100,7 +100,7 @@ func (r *Request) Read(ctx context.Context, answer *http.Response, options ReadO
 	}
 	completion := &Completion{ReportedCost: js.Undefined}
 	stream := &modelStream{
-		reading: r.reading, body: body, options: options, completed: completion, index: -1, measured: true, enableStreaming: true,
+		reading: r.reading, body: body, options: options, completed: completion, index: -1, measured: !r.reading.untimed, enableStreaming: true,
 		emit: func(event Event) error {
 			if err := ctx.Err(); err != nil {
 				return err

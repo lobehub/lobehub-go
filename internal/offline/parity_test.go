@@ -78,7 +78,8 @@ func compare(t *testing.T, line, wantLine string) string {
 	}
 	record := js.AsObject(value)
 	got, err := provider.Convert(&in.Request)
-	if refused := js.AsString(record.Get("refused")); refused != "" {
+	if record.Has("refused") {
+		refused := js.AsString(record.Get("refused"))
 		var refusal *provider.RefusedError
 		if !errors.As(err, &refusal) || refusal.Type != refused {
 			return "TypeScript refuses with " + refused + ", Go returned " + describe(err)

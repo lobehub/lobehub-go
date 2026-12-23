@@ -3,6 +3,7 @@
 # internal/offline's parity test. Needs a LobeHub checkout with dependencies
 # installed, at the revision in scripts/oss-revision.
 #   scripts/record-parity.sh <lobehub checkout> [seed] [calls per api type] [output directory]
+# Without an output directory it records the committed calls and replies again.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(cd "$1" && pwd)
@@ -24,19 +25,21 @@ else
   EVERY_MODEL=1 tsx scripts/record-costs.mts "$root" "$seed" 12 > "$vectors/costs.jsonl"
 fi
 record() {
-  tsx scripts/generate-calls.mts "$1" "$seed" "$count" "$blobs" > "$out/$1.calls.jsonl"
+  if [ "$out" != internal/offline/testdata ]; then
+    tsx scripts/generate-calls.mts "$1" "$seed" "$count" "$blobs" > "$out/$1.calls.jsonl"
+  fi
   tsx scripts/record-requests.mts "$root" "$out/$1.calls.jsonl" "$blobs" > "$out/$1.requests.jsonl"
 }
 # Four at a time.
 running=0
-for api in ${PARITY_APIS:-anthropic bedrock cloudflare azure openai openai-flex azureopenai deepseek moonshot minimax zhipu qwen xai meta volcengine xiaomimimo google vertexai}; do
+for api in ${PARITY_APIS:-anthropic bedrock cloudflare azure openai openai-flex azureopenai deepseek moonshot minimax zhipu qwen xai meta volcengine xiaomimimo google vertexai vendors gateways subscriptions opencode others}; do
   record "$api" &
   running=$((running + 1))
   if [ "$running" -eq 4 ]; then wait; running=0; fi
 done
 wait
-# How responses are read: the committed samples again, or new random ones.
-for api in ${REPLY_SETS:-chat messages responses google azure bedrock cloudflare}; do
+# How responses are read.
+for api in ${REPLY_SETS:-chat messages responses google azure bedrock cloudflare vendors vendor-google vendor-messages vendor-responses ollama huggingface}; do
   if [ "$out" != internal/offline/testdata ]; then
     tsx scripts/generate-replies.mts "$api" "$seed" "$((count * 10))" > "$out/$api.replies.jsonl"
   fi

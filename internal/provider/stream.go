@@ -41,10 +41,17 @@ type reading struct {
 	unnamed bool
 	// region is where an AWS model runs.
 	region string
+	// untimed is for a runtime that does not measure the stream, unobserved for
+	// one whose diagnostics do not look at the chunks.
+	untimed, unobserved bool
 	// invalidKeyType and bizErrorType replace the usual error types.
 	invalidKeyType, bizErrorType string
 	// classifyStream names an error in the stream the vendor's own way.
 	classifyStream func(*js.Object) string
+	// nested takes the error out of an error document.
+	nested func(any) any
+	// bareErrors wraps a JSON error that came without one.
+	bareErrors bool
 	// open reads the response. Once it calls accept, errors end a stream
 	// instead of refusing the call.
 	open func(s *modelStream, accept func())

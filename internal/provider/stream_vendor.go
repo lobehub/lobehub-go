@@ -90,6 +90,133 @@ func (s *modelStream) qwenChunk(chunk any) []Event {
 	return []Event{event("data", js.Obj("delta", delta, "id", get(chunk, "id"), "index", get(item, "index")))}
 }
 
+// reasoningChat reads answers of Groq and Cerebras, which call the reasoning of
+// a whole answer by another name.
+var reasoningChat = &chatReader{
+	chunk: openAIChat(nil).chunk, failed: openAIChat(nil).failed,
+	chunks: func(data any) []any {
+		for _, choice := range listed(js.Or(get(data, "choices"), js.Undefined)) {
+			message := get(choice, "message")
+			if js.Truthy(message) && has(message, "reasoning") {
+				if record := js.AsObject(message); record != nil {
+					record.Set("reasoning_content", record.Get("reasoning"))
+				}
+			}
+		}
+		return chatChunks(data)
+	},
+}
+
+// sparkChat is SparkAIStream, which has no stage for errors or for a call that was given up.
+var sparkChat = &chatReader{
+	chunk: func(s *modelStream, chunk any) { s.send(s.sparkChunk(chunk)...) },
+	failed: func(*modelStream, *ModelError) {
+		throw("TypeError", "Cannot read properties of undefined (reading '0')")
+	},
+	untimed: true,
+	chunks: func(data any) []any {
+		field := func(key string) any { return get(data, key) }
+		choices := items(js.Or(maybe(data, "choices"), []any{}), "choices", "map")
+		chunk := func(choices []any, extra ...any) any {
+			return js.Obj("choices", choices, "created", field("created"), "id", field("id"), "model", field("model"),
+				"object", "chat.completion.chunk").With(extra...)
+		}
+		out := []any{chunk(mapped(choices, func(choice any) any {
+			message := get(choice, "message")
+			calls, ok := js.AsArray(get(message, "tool_calls"))
+			if value := get(message, "tool_calls"); !ok && js.Truthy(value) {
+				calls = []any{value}
+			}
+			deltas := mapped(calls, func(call any) any {
+				return js.Obj("function", get(call, "function"), "id", get(call, "id"), "index", js.Undefined, "type", get(call, "type"))
+			})
+			for i, delta := range deltas {
+				delta.(*js.Object).Set("index", float64(i))
+			}
+			return js.Obj("delta", js.Obj("content", get(message, "content"), "role", get(message, "role"), "tool_calls", deltas),
+				"finish_reason", nil, "index", get(choice, "index"), "logprobs", get(choice, "logprobs"))
+		}))}
+		if usage := field("usage"); js.Truthy(usage) {
+			out = append(out, chunk([]any{}, "usage", usage))
+		}
+		return append(out, chunk(mapped(choices, finalChoice), "system_fingerprint", field("system_fingerprint")))
+	},
+}
+
+func (s *modelStream) sparkChunk(chunk any) []Event {
+	s.index++
+	id, usage := get(chunk, "id"), get(chunk, "usage")
+	event := func(kind string, data any) Event { return textEvent(kind, id, data) }
+	list := get(chunk, "choices")
+	if choices, ok := js.AsArray(list); ok && len(choices) == 0 && js.Truthy(usage) {
+		s.completed.UsageMissing = nil
+		return []Event{event("usage", s.openAIUsage(usage))}
+	}
+	item := get(list, "0")
+	if !js.Truthy(item) {
+		return []Event{event("data", chunk)}
+	}
+	delta := get(item, "delta")
+	if calls := maybe(delta, "tool_calls"); js.Truthy(calls) {
+		if _, ok := js.AsArray(calls); !ok {
+			calls = []any{calls}
+		}
+		if list, _ := js.AsArray(calls); len(list) > 0 {
+			deltas := mapped(list, func(call any) any {
+				return js.Obj("function", get(call, "function"), "id", get(call, "id"), "index", get(call, "index"), "type", js.Or(get(call, "type"), "function"))
+			})
+			for i, item := range deltas {
+				delta := item.(*js.Object)
+				if !js.Truthy(delta.Get("id")) {
+					delta.Set("id", s.toolID(maybe(delta.Get("function"), "name"), float64(i)))
+				}
+				if js.IsUndefined(delta.Get("index")) {
+					delta.Set("index", float64(i))
+				}
+			}
+			return []Event{event("tool_calls", deltas)}
+		}
+	}
+	var billed []Event
+	bill := func() []Event {
+		s.completed.UsageMissing = nil
+		return []Event{event("usage", s.openAIUsage(usage))}
+	}
+	content := maybe(delta, "content")
+	text, isText := content.(string)
+	if finish := get(item, "finish_reason"); js.Truthy(finish) {
+		if js.Truthy(usage) {
+			billed = bill()
+		} else {
+			s.usageMissing(finish, id)
+		}
+		if text != "" {
+			return append([]Event{event("text", text)}, billed...)
+		}
+		if billed != nil {
+			return billed
+		}
+		return []Event{event("stop", finish)}
+	}
+	if js.Truthy(delta) && has(delta, "reasoning_content") {
+		if reasoning, _ := get(delta, "reasoning_content").(string); reasoning != "" {
+			return []Event{event("reasoning", reasoning)}
+		}
+	}
+	if js.Truthy(usage) && (isText || content != nil) {
+		billed = bill()
+	}
+	switch {
+	case isText:
+		return append([]Event{event("text", text)}, billed...)
+	case content == nil:
+		return []Event{event("data", delta)}
+	case billed != nil:
+		return billed
+	}
+	return []Event{event("data", js.Obj("delta", delta, "id", id, "index", get(item, "index")))}
+}
+
 // zhipuChat repairs tool call deltas first: GLM numbers them -1, and some
 // relays send placeholders before the real call.
 var zhipuChat = &chatReader{

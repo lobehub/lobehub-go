@@ -18,6 +18,8 @@ type chatReader struct {
 	chunks func(document any) []any
 	// alwaysTimed measures a single document like a stream.
 	alwaysTimed bool
+	// untimed is for a stream LobeHub does not measure.
+	untimed bool
 }
 
 func openAIChat(classify func(*js.Object) string) chatReader {
@@ -33,8 +35,9 @@ func firstChunkError(data *js.Object) Event {
 
 func (reader chatReader) open(s *modelStream, accept func()) {
 	if s.body.status < 200 || s.body.status > 299 {
-		panic(s.statusError(nestedError))
+		panic(s.statusError(s.nested))
 	}
+	s.measured = !reader.untimed && !s.untimed
 	if s.streaming {
 		accept()
 		s.sdkEvents(observeChatChunk(), func(chunk any) { reader.chunk(s, chunk) }, func(e *ModelError) { reader.failed(s, e) })
@@ -78,8 +81,10 @@ func (s *modelStream) sdkEvents(observe, handle func(any), failed func(*ModelErr
 			failure = apiError(0, reported, "", js.Undefined)
 			return false
 		}
-		if failure = try(func() { observe(chunk) }); failure != nil {
-			return false
+		if !s.unobserved {
+			if failure = try(func() { observe(chunk) }); failure != nil {
+				return false
+			}
 		}
 		handle(chunk)
 		return s.stop == nil
@@ -277,7 +282,7 @@ func (s *modelStream) usageMissing(finish, id any) {
 		"hasUsageMetadata", false, "includeUsageRequested", s.includeUsage, "model", s.named(s.model), "provider", s.named(s.provider),
 		"responseId", id, "source", "openai_chat_completions", "terminalEventType", "chat.completion.chunk",
 	)
-	if s.unnamed {
+	if s.unnamed || s.unobserved {
 		s.completed.UsageMissing.Set("includeUsageRequested", js.Undefined)
 	}
 }

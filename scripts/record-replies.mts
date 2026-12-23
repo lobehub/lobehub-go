@@ -113,7 +113,8 @@ const respond = (reply: Reply) => {
     statusText: reply.statusText,
   });
 };
-globalThis.fetch = (async () => {
+globalThis.fetch = (async (target: any) => {
+  if (String(target).startsWith('https://models.dev/')) throw new TypeError('fetch failed');
   const next = replies.length > 1 ? replies.shift() : replies[0];
   return respond(next!);
 }) as typeof fetch;
@@ -144,6 +145,11 @@ const describe = (error: any) => ({
   ...plain(error),
 });
 
+const credentials = (apiType: string) =>
+  apiType === 'githubcopilot'
+    ? { bearerToken: 'offline', bearerTokenExpiresAt: Number.MAX_SAFE_INTEGER, maxRetries: 0, oauthAccessToken: 'account' }
+    : { apiKey: apiType === 'huggingface' ? 'hf_offline' : 'offline' };
+
 const lines = readFileSync(input, 'utf8').split('\n').filter(Boolean);
 for (const line of lines) {
   const call = JSON.parse(line);
@@ -165,7 +171,9 @@ for (const line of lines) {
         apiType === 'vertexai'
           ? LobeVertexAI.initFromVertexAI({ ...channel, id: provider })
           : new ((baseRuntimeMap as any)[apiType] ?? (providerRuntimeMap as any)[apiType])({
-              apiKey: 'offline', ...channel, id: provider,
+              ...credentials(apiType), ...channel,
+              // A user's own provider has no id, and a gateway would take it for a channel's.
+              ...(apiType in baseRuntimeMap && { id: provider }),
             });
       const onCompletion = options.callback.onCompletion;
       const response: Response = await new ModelRuntime(runtime).chat(payload, {

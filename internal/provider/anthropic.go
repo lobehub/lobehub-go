@@ -77,6 +77,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 			headers.set("anthropic-beta", beta)
 		}
 	}
+	headers.setAll(c.requestHeaders)
 	body, beta := c.inlineToolChanges(payload, canonical, base)
 	if beta != "" {
 		headers.set("anthropic-beta", beta)

@@ -14,7 +14,7 @@ const brokenChunk = "chat response streaming chunk parse error, please contact y
 
 func (s *modelStream) openResponses(accept func()) {
 	if s.body.status < 200 || s.body.status > 299 {
-		panic(s.statusError(nestedError))
+		panic(s.statusError(s.nested))
 	}
 	failed := func(e *ModelError) { s.fail(e, s.classifyStream) }
 	if s.streaming {
@@ -26,7 +26,9 @@ func (s *modelStream) openResponses(accept func()) {
 	if has(document, "object") && get(document, "object") == "response" {
 		addOutputText(js.AsObject(document))
 	}
-	get(document, "status")
+	if !s.unobserved {
+		get(document, "status")
+	}
 	chunks := responseChunks(document)
 	accept()
 	s.enableStreaming = false

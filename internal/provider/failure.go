@@ -272,6 +272,12 @@ func (s *modelStream) statusError(unwrap func(any) any) *ModelError {
 	} else if js.Truthy(value) {
 		message = ""
 	}
+	if s.bareErrors && strings.Contains(s.body.header.Get("content-type"), "application/json") {
+		_, list := js.AsArray(value)
+		if record := js.AsObject(value); list || record != nil && !record.Has("error") {
+			value = js.Obj("error", value)
+		}
+	}
 	requestID := any(nil)
 	if id := s.body.header.Get("x-request-id"); id != "" {
 		requestID = id
@@ -295,6 +301,9 @@ func nestedError(document any) any {
 	}
 	return record.Get("error")
 }
+
+// onlyError is what a vendor SDK takes from an error document.
+func onlyError(document any) any { return js.AsObject(document).Get("error") }
 
 // unreachable is the APIConnectionError both SDKs throw.
 func unreachable(err error) *ModelError {
@@ -320,10 +329,9 @@ func (e *ModelError) object() *js.Object {
 		out.Set("status", float64(e.status)).Set("headers", js.Obj()).Set("requestID", e.requestID)
 	}
 	out.Set("error", e.body)
-	if e.bodyOnly {
-		return out
+	if !e.bodyOnly {
+		out.Set("code", maybe(e.body, "code")).Set("param", maybe(e.body, "param")).Set("type", maybe(e.body, "type"))
 	}
-	out.Set("code", maybe(e.body, "code")).Set("param", maybe(e.body, "param")).Set("type", maybe(e.body, "type"))
 	if e.Cause != nil {
 		out.Set("cause", e.Cause.object())
 	}

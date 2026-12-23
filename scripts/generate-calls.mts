@@ -82,6 +82,7 @@ const tool = (name: string) => ({
 
 const makeCall = (index: number, models: readonly string[], routes: readonly any[]) => {
   const route = structuredClone(pick(routes));
+  if (api === 'gateways' || api === 'opencode') gemini = chance(0.3);
   const model = pick(models);
   const mapped = chance(0.3) ? pick(models) : undefined;
   const routed = route.provider === 'lobehub';
@@ -115,7 +116,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
   };
   /** What a HEAD request for the file answers. Signed links often refuse it. */
   const head = (media: { blob: string; mimeType: string }) =>
-    gemini && {
+    (gemini || api === 'gateways') && {
       head: chance(0.3)
         ? null
         : {
@@ -294,11 +295,31 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     if (chance(0.1)) route.options.disableToolStream = true;
   }
   if (gemini && chance(0.2)) route.options.safetyBlockThreshold = pick([' off ', 'BLOCK_ONLY_HIGH', 'x']);
+  if (vendors) {
+    options.sessionId = '00000000-0000-4000-8000-000000000001';
+    options.metadata = pick<any>([{ topicId: 'tpc_1' }, { topicId: 'tpc_1' }, { taskId: 'task_1' }, { taskId: 'task_1', topicId: '' }, {}]);
+    if (route.apiType === 'openrouter')
+      Object.assign(payload, {
+        ...(chance(0.3) && { imageAspectRatio: pick(['auto', '16:9']) }),
+        ...(chance(0.3) && { imageResolution: pick(['512', '2K']) }),
+        ...(chance(0.2) && { thinkingLevel: 'low' }),
+        ...(chance(0.1) && { modalities: ['text'] }),
+        ...(chance(0.1) && { image_config: { image_size: '4K' } }),
+      });
+    if (route.apiType === 'cerebras' && chance(0.2)) payload.reasoning_format = 'raw';
+    if (chance(0.1)) payload.presence_penalty = pick([-1, 3, null, 0.4]);
+  }
+  if (route.apiType === 'githubcopilot' && tools?.length && chance(0.05))
+    payload.tools = Array.from({ length: pick([128, 129]) }, () => tools[0]);
+  if (route.apiType === 'huggingface') payload.top_p = pick([undefined, 0, -1, 0.4, 1, 1.5]);
+  // The runtime reports a refused key only in a stream.
+  if (route.foreignKey) payload.stream = true;
   if (chance(0.3)) route.options.toolResultAnchoring = pick(['on', 'off', 'TRUE', 'x']);
   if (chance(0.3)) route.options.defaultHeaders = pick<any>([{ 'X-A': '1' }, { 'Anthropic-Beta': 'inline-tools-2026-09-15, b' }, { 'User-Agent': 'custom', 'x-b': '2' }]);
   return {
-    v: 1, name: `${api}-${index}`, op: 'op_synthetic', seq: index, step: 0, call: 1, kind: 'turn',
+    v: 1, name: `${vendors ? route.apiType : api}-${index}`, op: 'op_synthetic', seq: index, step: 0, call: 1, kind: 'turn',
     payload, options, route, assets,
+    ...(api === 'opencode' && { modelsDev: MODELS_DEV }),
     env: {
       ...Object.fromEntries(set.env.map((name) => [name, chance(name === 'ANTHROPIC_ENABLE_INLINE_TOOLS' ? 0.6 : 0.3) ? pick(ENV_VALUES[name] ?? ['1', '0']) : null])),
       ...set.fixedEnv,
@@ -313,7 +334,9 @@ const ENV_VALUES: Record<string, string[]> = {
   AZURE_OPENAI_RESPONSES_TOOL_ANCHORING: ['additional_tools', 'tool_search', '0'],
   DEEPSEEK_TOOL_ANCHORING: ['on', 'off', 'x'],
   OPENAI_RESPONSES_TOOL_ANCHORING: ['additional_tools', 'tool_search', 'off', '1'],
+  BAICHUAN_SEARCH_MODE: ['quality_first'],
   QWEN_SEARCH_STRATEGY: ['pro'],
+  SPARK_SEARCH_MODE: ['deep'],
   ZHIPU_SEARCH_ENGINE: ['search_pro'],
 };
 
@@ -434,8 +457,78 @@ const SETS: Record<string, CallSet> = {
     routes: routes('zhipu', ['https://api.fireworks.ai/inference/v1', ...RELAYS]),
   },
 };
-const set = SETS[api];
-if (!set) throw new Error(`unknown call set ${api}`);
-const gemini = api === 'google' || api === 'vertexai';
+// Providers users connect with a key of their own. A call set holds several.
+const VENDOR_ENV = [...VISION, 'QWEN_SEARCH_STRATEGY', 'SPARK_SEARCH_MODE', 'BAICHUAN_SEARCH_MODE', 'HUNYUAN_ENABLE_SPEED_SEARCH', 'OPENAI_RESPONSES_TOOL_ANCHORING', 'DEEPSEEK_TOOL_ANCHORING', 'ZHIPU_SEARCH_ENGINE', 'OLLAMA_API_KEY', 'ANTHROPIC_BETA_HEADERS', 'ANTHROPIC_ENABLE_INLINE_TOOLS', 'ANTHROPIC_MAX_USES'];
+const VENDORS: Record<string, string[]> = {
+  gateways: ['aihubmix', 'lobebase', 'newapi', 'opencodecodingplan', 'opencodezen', 'zenmux'],
+  opencode: ['opencodecodingplan'],
+  others: ['githubcopilot', 'githubcopilot', 'huggingface', 'ollama'],
+  subscriptions: ['chatgpt', 'chatgpt', 'supergrok', 'kimicodingplan'],
+  vendors: [
+    'ai21', 'ai302', 'ai360', 'akashchat', 'antgroup', 'baichuan', 'bailiancodingplan', 'cerebras', 'cohere', 'cometapi', 'fireworksai', 'giteeai', 'github',
+    'glmcodingplan', 'groq', 'higress', 'hunyuan', 'infiniai', 'internlm', 'jina', 'lmstudio', 'longcat', 'magpie', 'minimaxcodingplan', 'mistral', 'modelscope',
+    'nebius', 'novita', 'nvidia', 'ollamacloud', 'openrouter', 'perplexity', 'ppio', 'qiniu', 'sambanova', 'search1api', 'sensenova', 'siliconcloud', 'spark',
+    'stepfun', 'straico', 'streamlake', 'taichu', 'tencentcloud', 'togetherai', 'unsloth', 'upstage', 'v0', 'vercelaigateway', 'vllm', 'volcenginecodingplan',
+    'wenxin', 'xinference', 'zeroone',
+  ],
+};
+/** Models whose requests one vendor's code treats in a way of its own. */
+const VENDOR_MODELS: Record<string, string[]> = {
+  akashchat: ['DeepSeek-V3-1'],
+  baichuan: ['Baichuan-M2'],
+  cerebras: ['zai-glm-4.7', 'gpt-oss-120b', 'gemma-4-31b-it'],
+  chatgpt: ['gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.5', 'gpt-5.6', 'gpt-6-astra'],
+  github: ['o1', 'o3-mini', 'xai/grok-3-mini'],
+  githubcopilot: ['claude-sonnet-4.6', 'claude-opus-4-8', 'Claude-Haiku', 'gpt-5.6', 'gpt-4.1', 'oswe-vscode', 'o1', 'o3-mini', 'o4-mini', 'gemini-2.5-pro', 'gpt-5-mini'],
+  groq: ['qwen/qwen3.6-27b', 'openai/gpt-oss-120b', 'qwen/qwen3-32b', 'deepseek-r1-distill-llama-70b'],
+  hunyuan: ['hy3', 'hy3-preview'],
+  kimicodingplan: ['k2p5', 'kimi-k2.5', 'kimi-k2-thinking', 'kimi-k2-thinking-turbo'],
+  minimaxcodingplan: ['MiniMax-M3', 'MiniMax-M2.7'],
+  nvidia: ['z-ai/glm4.7', 'z-ai/glm5', 'qwen/qwen3.5-397b-a17b'],
+  opencodecodingplan: ['muse-spark-1.3-contributor', 'kimi-k2.6', 'kimi-k3', 'kimi-k2', 'glm-5.1', 'deepseek-v4-pro', 'MiniMax-M3', 'qwen3.8-max', 'dev-claude', 'dev-responses', 'dev-interleaved'],
+  openrouter: ['google/gemini-3.1-flash-image', 'black-forest/flux-2', 'openai/gpt-5.6', 'google/gemini-nano-banana-2'],
+  spark: ['spark-x2-flash', 'spark-x2', 'spark-x1.5', '4.0Ultra'],
+  vercelaigateway: ['openai/gpt-5.6', 'openai/gpt-4o'],
+};
+const MODELS_DEV = Object.fromEntries(
+  [
+    { id: 'dev-claude', provider: { npm: '@ai-sdk/anthropic' } },
+    { id: 'dev-responses', provider: { npm: '@ai-sdk/openai' } },
+    { id: 'dev-interleaved', interleaved: { field: 'reasoning_content' } },
+    { id: 'kimi-k2.6', interleaved: { field: 'reasoning_content' } },
+    { id: 'glm-5.1', interleaved: true },
+  ].map((model) => [model.id, model]),
+);
+const catalog: { id: string; providerId: string }[] = VENDORS[api]
+  ? JSON.parse(readFileSync(new URL('../internal/provider/catalog.json', import.meta.url), 'utf8'))
+  : [];
+const GATEWAY_MODELS = [...CLAUDE.slice(0, 6), ...GPT.slice(0, 12), ...RELAYED, 'gemini-3-pro-preview', 'gemini-2.5-flash', 'gemini-3.1-flash-image', 'grok-4.5', 'mimo-v2.5-pro', 'unknown'];
+const vendorSet = (vendor: string): CallSet => {
+  const listed = catalog.filter(({ providerId }) => providerId === vendor).map(({ id }) => id);
+  const special = VENDOR_MODELS[vendor] ?? [];
+  const HOSTS = ['http://localhost', 'http://10.0.0.2:11434/', 'https://ollama.com', 'https://Relay.test/x/', 'localhost:11434', '127.0.0.1:11434', 'http://h:80', 'https://h:443/a?b=1'];
+  const addresses = vendor === 'ollama' ? HOSTS : vendor === 'huggingface' ? [...RELAYS, 'https://relay.test/v1/chat/completions', 'https://relay.test'] : RELAYS;
+  const extra = ({ chatgpt: [{ chatgptAccountId: 'acct_1' }, { chatgptAccountId: 'acct_1' }, {}] } as any)[vendor] ?? [{}];
+  return {
+    audio: ['ai302', 'groq', 'siliconcloud'].includes(vendor), env: VENDOR_ENV, fixedEnv: MODULE_ENV,
+    models: [
+      ...Array.from({ length: 4 }, () => special).flat(),
+      ...listed,
+      ...(api === 'gateways' ? [...GATEWAY_MODELS, ...GATEWAY_MODELS, ...GATEWAY_MODELS] : [pick(GPT), pick(RELAYED), 'logical-model']),
+    ],
+    routes: [undefined, undefined, ...addresses, ...(api === 'gateways' ? ['https://relay.test/api/v1/', 'https://relay.test/', 'https://relay.test/api', 'https://relay.test/v1beta'] : [])].flatMap((baseURL) =>
+      extra.map((more: any) => ({ apiType: vendor, options: { ...(baseURL && { baseURL }), ...more }, provider: vendor })),
+    ).concat(vendor === 'huggingface' ? [undefined, RELAYS[0]].map((baseURL) => (
+      { apiType: vendor, foreignKey: true, options: { ...(baseURL && { baseURL }) }, provider: vendor }
+    )) : []),
+  };
+};
+const vendors = VENDORS[api];
+let set = SETS[api];
+if (!set && !vendors) throw new Error(`unknown call set ${api}`);
+let gemini = api === 'google' || api === 'vertexai';
 const openAI = api !== 'anthropic' && api !== 'bedrock';
-for (let i = 0; i < Number(count); i++) process.stdout.write(JSON.stringify(makeCall(i, set.models, set.routes)) + '\n');
+for (let i = 0; i < Number(count); i++) {
+  if (vendors) set = vendorSet(vendors[i % vendors.length]);
+  process.stdout.write(JSON.stringify(makeCall(i, set.models, set.routes)) + '\n');
+}

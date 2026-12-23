@@ -54,13 +54,18 @@ registerHooks({
 });
 
 let captured: any;
+let modelsDev: any;
 globalThis.fetch = (async (target: any, init: any) => {
+  if (String(target).startsWith('https://models.dev/')) {
+    if (!modelsDev) throw new TypeError('fetch failed');
+    return Response.json({ 'opencode-go': { models: modelsDev } });
+  }
   const request = target instanceof Request ? target : undefined;
   const headers: Record<string, string> = {};
   new Headers(init?.headers ?? request?.headers).forEach((value, name) => {
     if (name.startsWith('x-stainless-') || name === 'x-goog-api-client') return;
     // The SDK's own user-agent, not one LobeHub sets.
-    if (name === 'user-agent' && /^(\w+\/JS \d|google-genai-sdk\/)/.test(value)) return;
+    if (name === 'user-agent' && /^(\w+\/JS \d|google-genai-sdk\/|ollama-js\/|@huggingface\/)/.test(value)) return;
     headers[name] = value;
   });
   const body = init?.body ?? (request ? await request.text() : undefined);
@@ -128,14 +133,25 @@ setInlineImageNormalizer(async (image: { base64: string; mimeType: string }) => 
   return { base64: read(asset.sent).toString('base64'), mimeType: asset.sent.mimeType };
 });
 
+const { providerRuntimeMap } = await load('packages/model-runtime/src/runtimeMap.ts');
+const vendorRuntimeMap: any = { ...providerRuntimeMap, ...baseRuntimeMap };
+// The runtime reads models.dev once per process, so a file of calls has one answer.
+modelsDev = JSON.parse(lines[0]).modelsDev;
+
+const credentials = (apiType: string, foreign?: boolean) =>
+  apiType === 'githubcopilot'
+    ? { bearerToken: 'offline', bearerTokenExpiresAt: Number.MAX_SAFE_INTEGER, oauthAccessToken: 'account' }
+    : { apiKey: apiType === 'huggingface' && !foreign ? 'hf_offline' : 'offline' };
+
 for (const line of lines) {
   const call = JSON.parse(line);
+  if (call.options?.sessionId) crypto.randomUUID = () => call.options.sessionId;
   assets = call.assets ?? {};
   useEnv(call.env);
   captured = undefined;
   let error: any;
   try {
-    const { apiType, channelId, options: channel, provider, routerId } = call.route;
+    const { apiType, channelId, foreignKey, options: channel, provider, routerId } = call.route;
     let runtime: any;
     if (provider === 'lobehub') {
       // The real router, with this channel as its only one.
@@ -151,13 +167,19 @@ for (const line of lines) {
       runtime =
         apiType === 'vertexai'
           ? LobeVertexAI.initFromVertexAI({ ...channel, id: provider })
-          : new (baseRuntimeMap as any)[apiType]({ ...channel, apiKey: 'offline', id: provider });
+          : new vendorRuntimeMap[apiType]({
+              ...channel, ...credentials(apiType, foreignKey),
+              // A user's own provider has no id, and a gateway would take it for a channel's.
+              ...(apiType in baseRuntimeMap && { id: provider }),
+            });
     }
     const activation = call.options?.toolActivationContext;
-    await new ModelRuntime(runtime).chat(call.payload, {
+    const answer: Response = await new ModelRuntime(runtime).chat(call.payload, {
       ...call.options,
       ...(activation && { getToolActivationContext: async () => activation }),
     });
+    // Hugging Face's client only reports what it refuses once it is read.
+    if (!captured) error = { errorType: /"type":"(\w+)"\}\s*$/.exec(await answer.text())?.[1] };
   } catch (cause) {
     error = cause;
   }
@@ -166,7 +188,7 @@ for (const line of lines) {
       name: call.name,
       ...(captured
         ? { request: captured }
-        : { refused: error?.errorType ?? String(error?.name ?? error) }),
+        : { refused: error?.errorType ?? String(error instanceof Error ? error.name : '') }),
     }) + '\n',
   );
 }

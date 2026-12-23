@@ -105,7 +105,14 @@ func (c *conversion) openAIResponses(runtime openAIRuntime, payload, plan *js.Ob
 	body.Set("safety_identifier", c.user())
 	body = withModelSampling(body)
 	body.Set("model", c.requestModelValue(body.Get("model"), logical))
-	request := c.openAIRequest(base, "/responses", "", body)
+	var extra *js.Object
+	if runtime.prepare != nil {
+		body, extra = runtime.prepare(body)
+	}
+	request, err := c.openAIRequest(runtime, base, "/responses", "", body, extra)
+	if err != nil {
+		return nil, err
+	}
 	request.reading = c.openAIReading(runtime, base)
 	request.reading.streaming = stream == true
 	request.reading.reasoningScope = c.signatureScope("reasoning", upstream, "responses")

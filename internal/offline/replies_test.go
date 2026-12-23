@@ -225,6 +225,12 @@ func readReply(t *testing.T, line, wantLine string) string {
 		}
 		return differ("thrown", described, want.Get("thrown"))
 	}
+	if reply.Get("end") == "refused" && in.Request.Route.APIType == "huggingface" {
+		// The TypeScript client only connects once the answer is read.
+		events, _ := js.AsArray(want.Get("events"))
+		data, _ := js.Parse(js.AsString(js.AsObject(events[0]).Get("data")))
+		return differ("failure", failure.Detail, js.AsObject(js.AsObject(data).Get("body")).Without("name"))
+	}
 	if completion == nil {
 		return "refuses the response: " + text(failure.Detail)
 	}

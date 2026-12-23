@@ -472,6 +472,45 @@ const cloudflareStream = () => {
 };
 const cloudflareErrors = () => JSON.stringify({ errors: [{ code: 5007, message: 'No such model' }], messages: [], result: {}, success: false });
 
+// --- Ollama ------------------------------------------------------------------
+const ollamaStream = () => {
+  const message = (): any =>
+    pick<() => any>([
+      () => ({ content: text(), role: 'assistant' }), () => ({ content: text(), role: 'assistant' }), () => ({ content: '', role: 'assistant', thinking: pick(['hm', '']) }),
+      () => ({ content: '', tool_calls: list(2, () => pick<any>([{ function: { arguments: { a: 1, '2': '你' }, name: 'run' } }, { function: { name: 'search' } }, { function: { arguments: {} } }, {}])) }),
+    ])();
+  const lines = list(8, () => JSON.stringify({ created_at: 'x', done: false, message: message(), model: 'm' }));
+  if (chance(0.1)) lines.splice(int(lines.length + 1), 0, pick(['', 'not json', '{"error":"model runner has unexpectedly stopped"}', '{"error":{"a":1}}', '{"error":"the job was cancelled"}', '1', 'null', '{}', '{"message":{}}', '{"message":{"content":5}}', '{"message":{"tool_calls":[null]}}', '{"message":{"tool_calls":"ab"}}', '{"status":"success","message":{"content":"x"}}']));
+  if (chance(0.9)) lines.push(JSON.stringify({ created_at: 'x', done: true, done_reason: 'stop', eval_count: 3, message: chance(0.8) ? { content: pick(['', '', 'tail']), role: 'assistant' } : message() }));
+  if (chance(0.05)) lines.push('{"done":false,"message":{"content":"late"}}');
+  return lines.join('\n') + (chance(0.8) ? '\n' : '');
+};
+const ollamaReply = () => {
+  if (chance(0.15))
+  {
+    const body = pick([JSON.stringify({ error: pick(ERRORS) }), JSON.stringify({ error: { code: 7, message: pick(ERRORS) } }), JSON.stringify({ error: [1] }), errorBody()]);
+    return reply('', { ...failure(), body });
+  }
+  return reply(damage(ollamaStream()), { headers: { 'content-type': 'application/x-ndjson' } });
+};
+
+// --- vendors of Chat Completions ----------------------------------------------
+/** Groq and Cerebras call it reasoning, Spark sends one tool call as an object. */
+const vendorMessage = () => {
+  const answer = chatMessage();
+  const message = answer.choices?.[0]?.message;
+  if (message && chance(0.3)) message.reasoning = pick(['why', '', null]);
+  if (message && chance(0.1)) message.tool_calls = { function: { arguments: '{}', name: 'run' }, id: pick(['call_1', undefined]), type: pick(['function', undefined]) };
+  return answer;
+};
+const VENDOR_MODELS: Record<string, string[]> = {
+  ai21: ['jamba-large'], ai302: ['gpt-4.1'], bailiancodingplan: ['qwen3.5-plus'], baichuan: ['Baichuan4'], cerebras: ['gpt-oss-120b', 'zai-glm-4.7'],
+  cohere: ['command-a-03-2025'], github: ['openai/gpt-4.1', 'openai/o3'], githubcopilot: ['gpt-4.1', 'gemini-2.5-pro', 'o1'], groq: ['openai/gpt-oss-120b', 'llama-3.1-8b-instant'],
+  higress: ['qwen-turbo'], mistral: ['mistral-large-latest'], newapi: ['glm-5', 'deepseek-chat'], opencodecodingplan: ['glm-5.1'], openrouter: ['openai/gpt-4o', 'google/gemini-2.5-pro'],
+  perplexity: ['sonar-pro'], siliconcloud: ['deepseek-ai/DeepSeek-V3'], spark: ['4.0Ultra', 'spark-x2'], supergrok: ['grok-3'], vercelaigateway: ['openai/gpt-4o'],
+  zenmux: ['openai/gpt-4o'],
+};
+
 // --- sets ------------------------------------------------------------------
 interface Set {
   apiTypes: Record<string, string[]>;
@@ -487,7 +526,7 @@ interface Set {
   /** Reads only end behind a match: LobeHub loses text that a read cuts. */
   whole?: RegExp;
 }
-const ENV = { ANTHROPIC_BETA_HEADERS: null, ANTHROPIC_ENABLE_INLINE_TOOLS: null, ANTHROPIC_MAX_USES: null, OPENAI_SERVICE_TIER_FLEX: null };
+const ENV = { DEEPSEEK_TOOL_ANCHORING: null, OPENAI_RESPONSES_TOOL_ANCHORING: null, ANTHROPIC_BETA_HEADERS: null, ANTHROPIC_ENABLE_INLINE_TOOLS: null, ANTHROPIC_MAX_USES: null, OPENAI_SERVICE_TIER_FLEX: null };
 const SETS: Record<string, Set> = {
   azure: {
     apiTypes: { azure: ['DeepSeek-V3', 'o1', 'gpt-4o'] },
@@ -538,6 +577,31 @@ const SETS: Record<string, Set> = {
     payload: () => ({ enabledContextCaching: pick([true, false, undefined]), messages: [{ content: 'be kind', role: 'system' }, { content: 'hi', role: 'user' }] }),
     stream: claudeStream,
   },
+  huggingface: {
+    apiTypes: { huggingface: ['google/gemma-2-2b-it', 'Qwen/Qwen2.5-72B-Instruct'] },
+    stream: chatStream,
+  },
+  ollama: { apiTypes: { ollama: ['llama3.1', 'qwen3'] }, reply: ollamaReply, stream: () => [] },
+  'vendor-google': {
+    apiTypes: { aihubmix: ['gemini-2.5-pro'], lobebase: ['gemini-2.5-flash'], zenmux: ['gemini-2.5-pro'] },
+    options: { zenmux: [{ baseURL: 'https://relay.test/api' }] },
+    stream: geminiStream,
+  },
+  'vendor-messages': {
+    apiTypes: { aihubmix: ['claude-sonnet-4-6'], githubcopilot: ['claude-sonnet-4.6', 'claude-opus-4.5'], kimicodingplan: ['kimi-k2.5', 'k2p5'], opencodecodingplan: ['minimax-m2.5'] },
+    message: claudeMessage,
+    stream: claudeStream,
+  },
+  'vendor-responses': {
+    apiTypes: { aihubmix: ['gpt-5.2'], chatgpt: ['gpt-5.5', 'gpt-5.6-sol'], githubcopilot: ['gpt-5.6', 'oswe-vscode'], opencodecodingplan: ['muse-spark-1.3-contributor'], supergrok: ['grok-4'] },
+    message: responsesMessage,
+    payload: () => ({ apiMode: 'responses' }),
+    stream: responsesStream,
+  },
+  'vendors': {
+    apiTypes: VENDOR_MODELS, message: vendorMessage, options: { newapi: [{ baseURL: 'https://relay.test/v1' }] },
+    stream: chatStream,
+  },
   responses: {
     apiTypes: { azureopenai: ['gpt-5.2-pro'], openai: ['gpt-5.2-pro', 'gpt-5.2', 'o3'], xai: ['grok-4'] },
     message: responsesMessage,
@@ -545,6 +609,9 @@ const SETS: Record<string, Set> = {
     stream: responsesStream,
   },
 };
+
+/** Sets of providers users connect with a key of their own, which have one name only. */
+const ownProvider = ['huggingface', 'ollama', 'vendors'].includes(api) || api.startsWith('vendor-');
 
 const set = SETS[api];
 if (!set) throw new Error(`unknown reply set ${api}`);
@@ -559,17 +626,21 @@ for (let i = 0; i < Number(count); i++) {
   if (chance(0.01)) answer = { body: '', end: 'refused' };
   else if (set.reply) answer = set.reply(model);
   else if (chance(0.12)) answer = reply('', { ...failure(), ...(api === 'cloudflare' && chance(0.3) && { body: cloudflareErrors() }) });
+  else if (api === 'huggingface' && chance(0.04)) answer = reply('hello', { headers: pick<any>([{ 'content-type': 'text/html' }, {}]) });
   else if (!stream && chance(0.9))
     answer = reply(damage(JSON.stringify(set.message!())), {
       headers: { 'content-type': pick(['application/json', 'application/json', 'application/json', 'text/plain']) },
     });
   else answer = reply(damage(frames(set.stream())), { headers: { 'content-type': 'text/event-stream' } });
+  // Hugging Face's client asks again for as long as it gets a 503.
+  if (api === 'huggingface' && answer.status === 503) answer.status = 500;
   process.stdout.write(
     JSON.stringify({
       v: 1, version: '2.3.11', op: `op_${i}`, seq: 0, step: 0, call: 1, name: `${api}-${seed}-${i}`,
       payload: { messages: [{ content: 'hi', role: 'user' }], model, ...set.payload?.(), ...(stream !== undefined && { stream }) },
-      route: { apiType, options, provider: chance(0.85) ? apiType : 'custom' },
+      route: { apiType, options, provider: ownProvider || chance(0.85) ? apiType : 'custom' },
       env: { ...ENV, ...set.env },
+      ...(apiType === 'chatgpt' || apiType === 'opencodecodingplan' ? { options: { sessionId: 'session' } } : {}),
       reply: answer,
     }) + '\n',
   );
