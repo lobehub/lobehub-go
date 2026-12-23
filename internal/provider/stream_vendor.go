@@ -14,7 +14,10 @@ import (
 // ends the reading with the error LobeHub trips over.
 var qwenChat = &chatReader{
 	chunk: func(s *modelStream, chunk any) { s.send(s.qwenChunk(chunk)...) },
-	failed: func(s *modelStream, _ *ModelError) {
+	failed: func(s *modelStream, e *ModelError) {
+		if s.aborted(e) {
+			return
+		}
 		throw("TypeError", "Cannot read properties of undefined (reading '0')")
 	},
 	alwaysTimed: true,

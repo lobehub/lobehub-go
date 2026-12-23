@@ -56,7 +56,7 @@ func (s *modelStream) messageEvents() {
 		failure = lost
 	}
 	if failure != nil && s.stop == nil {
-		s.send(firstChunkError(s.streamFailure(failure, nil)))
+		s.fail(failure, nil)
 	}
 }
 

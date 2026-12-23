@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -48,9 +49,11 @@ func (o ReadOptions) newID() string {
 // response is an HTTP response while it is read.
 type response struct {
 	status int
-	header http.Header
-	body   io.Reader
-	source *byteSource
+	// statusText is the reason phrase of the status line.
+	statusText string
+	header     http.Header
+	body       io.Reader
+	source     *byteSource
 }
 
 // text reads everything that is left.
@@ -88,7 +91,8 @@ func (r *Request) Read(ctx context.Context, answer *http.Response, options ReadO
 	if options.StartedAt.IsZero() {
 		options.StartedAt = options.now()
 	}
-	body := &response{status: answer.StatusCode, header: answer.Header, body: answer.Body, source: &byteSource{body: answer.Body}}
+	_, reason, _ := strings.Cut(answer.Status, " ")
+	body := &response{status: answer.StatusCode, statusText: reason, header: answer.Header, body: answer.Body, source: &byteSource{body: answer.Body}}
 	if ctx.Done() != nil {
 		// Reading blocks until the body is closed.
 		stop := context.AfterFunc(ctx, func() { _ = answer.Body.Close() })

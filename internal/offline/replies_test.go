@@ -68,7 +68,7 @@ func recordedResponse(t *testing.T, reply *js.Object) *http.Response {
 	if !ok {
 		status = 200
 	}
-	response := &http.Response{StatusCode: int(status), Header: http.Header{}, Body: body}
+	response := &http.Response{Status: fmt.Sprintf("%d %s", int(status), js.AsString(reply.Get("statusText"))), StatusCode: int(status), Header: http.Header{}, Body: body}
 	for name, value := range js.AsObject(reply.Get("headers")).All() {
 		response.Header.Set(name, js.AsString(value))
 	}

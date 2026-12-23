@@ -23,7 +23,7 @@ type chatReader struct {
 func openAIChat(classify func(*js.Object) string) chatReader {
 	return chatReader{
 		chunk:  func(s *modelStream, chunk any) { s.recordCost(chunk); s.send(s.chatChunk(chunk)...) },
-		failed: func(s *modelStream, e *ModelError) { s.send(firstChunkError(s.streamFailure(e, classify))) },
+		failed: func(s *modelStream, e *ModelError) { s.fail(e, classify) },
 	}
 }
 
@@ -133,16 +133,8 @@ func observeChatChunk() func(any) {
 		for _, choice := range choices {
 			delta := get(choice, "delta")
 			get(delta, "content")
-			calls := get(delta, "tool_calls")
-			if js.Nullish(calls) {
-				continue
-			}
-			if list, ok := js.AsArray(calls); ok {
-				for _, call := range list {
-					get(call, "id")
-				}
-			} else if _, ok := calls.(string); !ok {
-				throw("TypeError", "(delta.tool_calls ?? []) is not iterable")
+			for _, call := range listed(get(delta, "tool_calls")) {
+				get(call, "id")
 			}
 		}
 	}
@@ -162,15 +154,7 @@ func observeChatDocument(document any) {
 	for _, choice := range choices {
 		message := get(choice, "message")
 		get(message, "content")
-		calls := get(message, "tool_calls")
-		if js.Nullish(calls) {
-			continue
-		}
-		list, ok := js.AsArray(calls)
-		if !ok {
-			throw("TypeError", "(message.tool_calls ?? []) is not iterable")
-		}
-		for _, call := range list {
+		for _, call := range listed(get(message, "tool_calls")) {
 			if get(call, "type") == "function" {
 				observeText(get(get(call, "function"), "arguments"))
 			}
@@ -210,7 +194,7 @@ func answerChoice(choice any) any {
 	message := get(choice, "message")
 	calls := js.Undefined
 	if value := get(message, "tool_calls"); !js.Nullish(value) {
-		calls = mapped(items(value, "choice.message.tool_calls", "map"), func(call any) any {
+		calls = mapped(items(value, "choice.message.tool_calls?", "map"), func(call any) any {
 			return js.Obj("function", get(call, "function"), "id", get(call, "id"), "index", js.Undefined, "type", get(call, "type"))
 		})
 		for i, call := range calls.([]any) {

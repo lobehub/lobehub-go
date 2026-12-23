@@ -66,6 +66,7 @@ interface Reply {
   end?: 'closed' | 'refused' | 'reset';
   headers?: Record<string, string>;
   status?: number;
+  statusText?: string;
 }
 let replies: Reply[] = [];
 const respond = (reply: Reply) => {
@@ -97,6 +98,7 @@ const respond = (reply: Reply) => {
   return new Response(stream, {
     headers: { 'x-should-retry': 'false', ...reply.headers },
     status: reply.status ?? 200,
+    statusText: reply.statusText,
   });
 };
 globalThis.fetch = (async () => {
@@ -199,9 +201,10 @@ for (const line of lines) {
     const event: any = {};
     for (const field of block.split('\n')) {
       const at = field.indexOf(': ');
-      event[field.slice(0, at)] = field.slice(at + 2);
+      event[field.slice(0, at)] = field.slice(at + 2).replaceAll(/,"stack":"(?:[^"\\]|\\.)*"/g, '');
     }
-    events.push(event);
+    // A crash can cut the last event short.
+    if ('data' in event) events.push(event);
   }
   print(
     JSON.stringify({

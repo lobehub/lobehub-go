@@ -16,7 +16,7 @@ func (s *modelStream) openResponses(accept func()) {
 	if s.body.status < 200 || s.body.status > 299 {
 		panic(s.statusError(nestedError))
 	}
-	failed := func(e *ModelError) { s.send(firstChunkError(s.streamFailure(e, s.classifyStream))) }
+	failed := func(e *ModelError) { s.fail(e, s.classifyStream) }
 	if s.streaming {
 		accept()
 		s.sdkEvents(func(chunk any) { get(chunk, "type") }, s.responsesChunk, failed)

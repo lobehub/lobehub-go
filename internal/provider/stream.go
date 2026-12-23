@@ -225,6 +225,23 @@ func (s *modelStream) streamFailure(e *ModelError, classify func(*js.Object) str
 	return data.Set("errorType", kind)
 }
 
+// aborted ends the stream for an error that says the request was given up.
+func (s *modelStream) aborted(e *ModelError) bool {
+	if e.Name != "AbortError" && !strings.Contains(e.Message, "aborted") && !strings.Contains(e.Message, "cancelled") {
+		return false
+	}
+	s.deliver(Event{Type: "stop", ID: s.id, Data: "abort"})
+	return true
+}
+
+// fail sends the chunk an error thrown while reading becomes.
+func (s *modelStream) fail(e *ModelError, classify func(*js.Object) string) {
+	if s.aborted(e) {
+		return
+	}
+	s.send(firstChunkError(s.streamFailure(e, classify)))
+}
+
 // reportedCost is readProviderReportedCost: what an aggregator says it charged.
 func reportedCost(chunk any) any {
 	cost := func(value any) any {

@@ -32,6 +32,7 @@ const ERRORS = [
   'Rate limit reached for requests', 'insufficient balance', 'This model\'s maximum context length is 8192 tokens',
   'Your account has been deactivated', 'something odd', 'Invalid API key', 'Input is too long for requested model',
   'model overloaded, please retry', '余额不足', 'The model `x` does not exist', '429 too many', 'fetch failed', 'location is not supported',
+  'User location is not supported for the API use.', '[429 Too Many Requests] slow down', 'the job was cancelled',
 ];
 
 // --- framing ---------------------------------------------------------------
@@ -104,6 +105,7 @@ const errorBody = (): string => {
 const failure = () => ({
   body: errorBody(),
   headers: { 'content-type': pick(['application/json', 'application/json; charset=utf-8', 'text/plain', 'text/html']) },
+  statusText: pick([undefined, 'Bad Request', 'Too Many Requests']),
   status: pick([400, 400, 400, 401, 402, 403, 404, 408, 409, 413, 418, 422, 429, 429, 500, 502, 503, 529]),
 });
 
@@ -156,6 +158,7 @@ const chatDelta = (): any => {
   if (kind < 0.93) return {};
   if (kind < 0.95) return { content: null, role: 'assistant' };
   if (kind < 0.97) return { content: 'x', role: 'tool' };
+  if (kind < 0.98) return { tool_calls: pick<any>([{}, 5, 'ab', true, '', [null]]) };
   return undefined;
 };
 const chatChunk = (last: boolean): any => {
@@ -204,7 +207,7 @@ const chatMessage = (): any => ({
         content: pick([text(), text(), null, undefined]), role: 'assistant',
         reasoning_content: some(0.3, () => pick(['think', ''])),
         reasoning_details: some(0.2, () => list(2, () => ({ text: pick(['why', '', undefined]) }))),
-        tool_calls: some(0.3, () => list(2, (i) => ({ function: { arguments: '{"a":1}', name: 'run' }, id: `call_${i}`, type: 'function' }))),
+        tool_calls: some(0.3, () => chance(0.1) ? pick<any>([{}, 5, 'ab', '', null, [null], [{ type: 'function' }], [{ function: { arguments: {} }, type: 'function' }]]) : list(2, (i) => ({ function: { arguments: '{"a":1}', name: 'run' }, id: `call_${i}`, type: 'function' }))),
       },
     },
   ],
@@ -291,7 +294,7 @@ const responsesItem = (index: number): any =>
     () => ({ content: [{ text: 'Hi', type: 'output_text' }], id: `msg_${index}`, type: 'message' }),
     () => ({ arguments: pick(['', '{"a":1}']), call_id: `call_${index}`, id: `fc_${index}`, name: 'run', namespace: some(0.2, () => 'ns'), type: 'function_call' }),
     () => ({ call_id: `call_${index}`, id: `ct_${index}`, input: pick(['', 'raw']), name: 'patch', type: 'custom_tool_call' }),
-    () => ({ encrypted_content: pick([undefined, null, '', 'ZW5j', 'ZW5j']), id: `rs_${index}`, summary: pick<any>([[], [{ text: 'why', type: 'summary_text' }], [{ text: '' }], undefined]), type: 'reasoning' }),
+    () => ({ encrypted_content: pick([undefined, null, '', 'ZW5j', 'ZW5j']), id: `rs_${index}`, summary: pick<any>([[], [{ text: 'why', type: 'summary_text' }], [{ text: '' }], undefined, chance(0.1) ? 'str' : []]), type: 'reasoning' }),
     () => ({ action: { type: 'search' }, id: `ws_${index}`, status: 'completed', type: 'web_search_call' }),
   ])();
 const responsesDocument = (items: any[], status: string, usage: any, extra: any = {}) => ({
@@ -338,6 +341,68 @@ const responsesMessage = (): any =>
     ...(chance(0.2) && { object: undefined }),
   });
 
+// --- Gemini ----------------------------------------------------------------
+const geminiUsage = (): any => ({
+  cachedContentTokenCount: some(0.4, count10),
+  cacheTokensDetails: some(0.2, () => list(3, () => ({ modality: pick(['AUDIO', 'IMAGE', 'TEXT', 'VIDEO']), tokenCount: count10() }))),
+  candidatesTokenCount: some(0.8, count10),
+  candidatesTokensDetails: some(0.4, () => list(2, () => ({ modality: pick(['IMAGE', 'TEXT']), tokenCount: some(0.95, count10) }))),
+  promptTokenCount: some(0.95, count10),
+  promptTokensDetails: some(0.6, () => list(4, () => ({ modality: pick(['AUDIO', 'IMAGE', 'TEXT', 'VIDEO']), tokenCount: count10() }))),
+  serviceTier: some(0.1, () => 'standard'),
+  thoughtsTokenCount: some(0.4, count10),
+  toolUsePromptTokenCount: some(0.15, () => pick([0, 12])),
+  totalTokenCount: some(0.95, count10),
+});
+const inline = () => ({ data: 'iVBORw0KGgo=', mimeType: pick(['image/png', 'image/jpeg']) });
+const geminiPart = (): any =>
+  pick<() => any>([
+    () => ({ text: text() }), () => ({ text: text() }), () => ({ text: pick(['Hi', ' ']) }),
+    () => ({ text: text(), thought: true }),
+    () => ({ text: text(), thoughtSignature: pick(['c2ln', '']) }),
+    () => ({ text: '', thoughtSignature: 'c2ln' }),
+    () => ({ inlineData: inline(), thought: some(0.3, () => true), thoughtSignature: some(0.2, () => 'c2ln') }),
+    () => ({ functionCall: { args: pick<any>([{}, { q: '你' }, undefined, { a: 1 }]), id: some(0.3, () => 'fc_1'), name: pick(['run', 'search', undefined]) }, thoughtSignature: some(0.4, () => 'c2ln') }),
+    () => ({ functionCall: { args: { a: 1 }, name: 'run' } }),
+    () => ({ executableCode: { code: '1' } }),
+  ])();
+const rating = () => ({
+  blocked: some(0.2, () => chance(0.5)), category: pick(['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', '']),
+  probability: some(0.8, () => pick(['NEGLIGIBLE', 'LOW', 'MEDIUM', 'HIGH', 'high', 'X'])), probabilityScore: some(0.4, random),
+  severity: some(0.3, () => pick(['HARM_SEVERITY_LOW', 'HARM_SEVERITY_HIGH', 'HARM_SEVERITY_MEDIUM'])), severityScore: some(0.3, random),
+});
+const geminiGrounding = () => ({
+  groundingChunks: some(0.8, () => list(3, () => pick<any>([
+    { web: { title: 'A <b>b</b>', uri: 'https://www.a.test/x' } }, { web: { title: '', uri: 'https://www.B.test/x' } }, { web: { uri: 'nourl' } }, { web: {} },
+    { image: { domain: 'd', imageUri: 'https://i.test/1.png', sourceUri: 'https://i.test', title: 't' } }, { retrievedContext: {} },
+  ]))),
+  imageSearchQueries: some(0.2, () => list(2, () => 'cat')),
+  webSearchQueries: some(0.6, () => list(2, () => pick(['q', '']))),
+});
+const geminiChunk = (last: boolean): any => ({
+  candidates: chance(0.04) ? pick<any>([undefined, [], null, chance(0.2) ? [null] : []]) : [{
+    content: chance(0.05) ? pick<any>([undefined, {}, { role: 'model' }]) : { parts: list(3, geminiPart), role: 'model' },
+    finishMessage: some(0.1, () => 'because'),
+    finishReason: last || chance(0.03) ? pick(['STOP', 'STOP', 'STOP', 'MAX_TOKENS', 'SAFETY', 'PROHIBITED_CONTENT', 'MALFORMED_FUNCTION_CALL', 'OTHER']) : undefined,
+    groundingMetadata: some(0.08, geminiGrounding),
+    index: 0,
+    safetyRatings: some(0.1, () => list(3, rating)),
+  }],
+  modelVersion: pick(['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3-pro', 'gemini-2.0-flash-image-preview', undefined]),
+  promptFeedback: chance(0.02) ? { blockReason: pick(['SAFETY', 'OTHER', 'NEW_REASON']), safetyRatings: list(2, rating) } : some(0.03, () => ({ safetyRatings: list(2, rating) })),
+  responseId: 'r1',
+  usageMetadata: some(last ? 0.85 : 0.3, geminiUsage),
+});
+const geminiStream = () => {
+  const items: Frame[] = [];
+  for (let i = int(6); i > 0; i--) items.push({ data: JSON.stringify(geminiChunk(false)) });
+  if (chance(0.95)) items.push({ data: JSON.stringify(geminiChunk(true)) });
+  if (chance(0.05)) items.push({ data: JSON.stringify({ error: { code: pick<any>([429, 503, 400, 200, 'x']), message: pick(ERRORS), status: pick(['UNAVAILABLE', undefined]) } }) });
+  if (chance(0.02)) items.push({ data: pick(['', '[]', 'null', 'x', '{"candidates":5}', '{"candidates":[{"content":{"parts":5}}]}', '{"candidates":[{"content":{"parts":[null]}}]}']) });
+  if (chance(0.02)) items.push({ data: '{"candidates":[]}', event: 'message' });
+  return items;
+};
+
 // --- sets ------------------------------------------------------------------
 interface Set {
   apiTypes: Record<string, string[]>;
@@ -357,6 +422,14 @@ const SETS: Record<string, Set> = {
     },
     message: chatMessage,
     stream: chatStream,
+  },
+  google: {
+    apiTypes: {
+      google: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview', 'gemini-2.5-flash-image', 'unknown'],
+      vertexai: ['gemini-2.5-pro', 'gemini-3-pro-preview'],
+    },
+    options: { vertexai: [{ project: 'p' }, { location: 'us-central1', project: 'p' }] },
+    stream: geminiStream,
   },
   messages: {
     apiTypes: {
@@ -382,7 +455,7 @@ for (let i = 0; i < Number(count); i++) {
   const apiType = pick(Object.keys(set.apiTypes));
   const options = structuredClone(pick(set.options?.[apiType] ?? [{}]));
   if (apiType === 'azureopenai') options.baseURL = 'https://r.openai.azure.com';
-  else if (chance(0.3) && !options.baseURL) options.baseURL = 'https://relay.example.com/v1';
+  else if (apiType !== 'vertexai' && chance(0.3) && !options.baseURL) options.baseURL = 'https://relay.example.com/v1';
   const stream = !set.message ? true : pick([true, true, true, true, true, true, true, false, undefined]);
   let answer: any;
   if (chance(0.01)) answer = { body: '', end: 'refused' };

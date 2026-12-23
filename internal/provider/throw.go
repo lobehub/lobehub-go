@@ -18,8 +18,11 @@ type ModelError struct {
 	code, body any
 	// api marks the APIError of a vendor SDK, status its HTTP status. bodyOnly
 	// is for an SDK that does not copy fields out of the body.
-	api       bool
-	bodyOnly  bool
+	api      bool
+	bodyOnly bool
+	// observed marks an error of the diagnostics, which ends the stream where
+	// one of the transform would break it.
+	observed  bool
 	status    int
 	requestID any
 }
@@ -96,6 +99,28 @@ func has(value any, key string) bool {
 	}
 	throw("TypeError", "Cannot use 'in' operator to search for '"+key+"' in "+js.ToString(value))
 	return false
+}
+
+// listed is a for…of loop over value ?? [], where V8 names the value itself.
+func listed(value any) []any {
+	if js.Nullish(value) {
+		return nil
+	}
+	list, ok := js.AsArray(value)
+	if !ok {
+		shown := "object"
+		switch v := value.(type) {
+		case string:
+			// A loop over its characters finds nothing to trip over.
+			return nil
+		case float64:
+			shown = "number " + js.ToString(v)
+		case bool:
+			shown = "boolean " + js.ToString(v)
+		}
+		throw("TypeError", shown+" is not iterable (cannot read property Symbol(Symbol.iterator))")
+	}
+	return list
 }
 
 // items is the receiver of an array method; name is how the source calls it.

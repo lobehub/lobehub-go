@@ -30,7 +30,7 @@ for api in ${PARITY_APIS:-anthropic openai openai-flex azureopenai deepseek moon
 done
 wait
 # How responses are read: the committed samples again, or new random ones.
-for api in ${REPLY_SETS:-chat messages responses}; do
+for api in ${REPLY_SETS:-chat messages responses google}; do
   if [ "$out" != internal/offline/testdata ]; then
     tsx scripts/generate-replies.mts "$api" "$seed" "$((count * 10))" > "$out/$api.replies.jsonl"
   fi
