@@ -182,7 +182,7 @@ type textStream struct {
 
 func (w *textStream) flush(ctx context.Context, text string) {
 	j := w.j
-	if j.Scope == "visitor" || w.accessLost != nil {
+	if w.accessLost != nil {
 		return
 	}
 	for w.pending != nil || w.sent < len(text) {

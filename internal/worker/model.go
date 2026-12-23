@@ -19,11 +19,55 @@ func (t *turn) history() []*v1.ModelMessage {
 	messages = append(messages, t.input.Messages...)
 	for _, run := range t.state.Runs {
 		messages = append(messages, run.Inputs...)
-		if run.Response != nil {
-			messages = append(messages, run.Response)
+		if response := t.response(run); response != nil {
+			messages = append(messages, response)
 		}
 	}
 	return append(messages, t.state.Pending...)
+}
+
+// response is the answer as the model reads it back. A person can correct the
+// arguments of a call before approving it. The call then ran with those, so the
+// model must see them too. The saved run keeps what the model wrote.
+func (t *turn) response(run *v1.RunRecord) *v1.ModelMessage {
+	if m := t.corrected[run.AttemptId]; m != nil {
+		return m
+	}
+	var m *v1.ModelMessage
+	for _, id := range run.ActionIds {
+		index, ok := t.actionIndex[id]
+		if !ok {
+			continue
+		}
+		call := t.input.Recovery.Actions[index].GetProposal().GetCall()
+		for i, c := range run.Response.GetToolCalls() {
+			if c.Id != call.GetId() || c.Name != call.GetName() || c.ArgumentsJson == call.GetArgumentsJson() {
+				continue
+			}
+			if m == nil {
+				m = proto.CloneOf(run.Response)
+			}
+			m.ToolCalls[i].ArgumentsJson = call.ArgumentsJson
+		}
+	}
+	if m == nil {
+		return run.Response
+	}
+	if t.corrected == nil {
+		t.corrected = map[string]*v1.ModelMessage{}
+	}
+	t.corrected[run.AttemptId] = m
+	return m
+}
+
+// sameProposal allows the one change a decision can make to a waiting call.
+func sameProposal(saved, next *v1.Action) bool {
+	if saved.Status != "pending" || next.Version == saved.Version {
+		return proto.Equal(saved.Proposal, next.Proposal)
+	}
+	p := proto.CloneOf(next.Proposal)
+	p.Call.ArgumentsJson, p.ArgsDigest = saved.Proposal.Call.ArgumentsJson, saved.Proposal.ArgsDigest
+	return proto.Equal(saved.Proposal, p)
 }
 
 func (t *turn) contextPanel(ctx context.Context, req *v1.StreamModelRequest, run *v1.RunRecord, disposition string) {
@@ -86,9 +130,11 @@ func (t *turn) model(ctx context.Context) error {
 	t.inflightInputs, d.Pending = run.Inputs, nil
 	t.shown = plan.Tools
 	t.view.text(j.Attempt, "")
+	message := map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "createdAt": now}
 	if j.Scope != "visitor" {
-		t.publishStart(ctx, &outbound{j.Attempt + "-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now)})
+		message["model"], message["provider"] = req.Model, req.Provider
 	}
+	t.publishStart(ctx, &outbound{j.Attempt + "-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": message}, now)})
 	t.contextPanel(ctx, req, run, "prepared")
 	evidence := t.streamAttempt(ctx, req, run)
 	t.inflightInputs = nil

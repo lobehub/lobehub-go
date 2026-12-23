@@ -152,7 +152,9 @@ func (s *Server) publish(ws *websocket.Conn, init Init, f frame) string {
 		return "unsupported_event"
 	}
 	if init.Scope == "visitor" {
-		if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
+		if text := visitorText(event); text != nil {
+			f.Event = text
+		} else if terminal == "" && (event.Type != "loop_view" || view.Scope != "visitor") {
 			return "invalid_visitor_event"
 		}
 		if terminal != "" {

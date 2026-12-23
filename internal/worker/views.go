@@ -143,6 +143,12 @@ func (v *liveView) emit(ctx context.Context, pub publisher, j *job, kind, entity
 			}
 		case "history.committed":
 			restricted = map[string]any{"historyRev": j.FinalRevision}
+		case "action.updated":
+			// A visitor answers their own calls on the message itself. Say that
+			// the transcript changed, never which call or how.
+			if scope == "visitor" {
+				kind, restricted = "turn.updated", map[string]any{"status": v.currentStatus()}
+			}
 		}
 		if restricted != nil {
 			v.mu.Lock()

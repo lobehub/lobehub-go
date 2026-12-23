@@ -227,3 +227,43 @@ func TestStopSettlesWithoutGateway(t *testing.T) {
 		t.Fatal("stop did not settle", result.FinishReason)
 	}
 }
+
+// The previous engine streamed the reply of a share run to its visitor with
+// the creator's model and provider removed.
+func TestVisitorFollowsTheReplyWithoutPrivateFields(t *testing.T) {
+	h, s, send := newSlowHost(t, "visitor-text")
+	h.viewer = "viewer"
+	h.plan.Features = append(h.plan.Features, "visitor.v1")
+	h.calls = []*v1.ToolCall{{Id: "call-1", Name: "lookup", ArgumentsJson: `{"query":"private-argument"}`}}
+	g := newFlakyGateway(t, s, true)
+	send(1)
+	h.result(t)
+	g.wait(t, "terminal event", func(_ []publishedEvent, ended, _ int) bool { return ended == 1 })
+	events, _, _ := g.snapshot()
+	text, cues, seen := "", 0, map[string]bool{}
+	for i, e := range events {
+		if seen[e.ID] {
+			continue
+		}
+		seen[e.ID] = true
+		for _, private := range []string{`"model"`, `"provider"`, "private-argument", "action.updated", "context.updated", "owner"} {
+			if strings.Contains(e.Raw, private) {
+				t.Fatal("a visitor received ", private, " in ", e.Raw)
+			}
+		}
+		switch e.Type {
+		case "stream_chunk":
+			text += e.Text
+		case "loop_view":
+			if text != "" && i < len(events)-3 {
+				cues++
+			}
+		}
+	}
+	if want := strings.Repeat("x", 2*h.frames); text != want {
+		t.Fatal("the visitor did not see the whole reply", text)
+	}
+	if cues == 0 {
+		t.Fatal("the visitor was not told that a call changed the transcript")
+	}
+}

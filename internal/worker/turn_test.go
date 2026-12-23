@@ -39,6 +39,7 @@ type planHost struct {
 	rawCommits                    []*v1.CommitRequest
 	t                             *testing.T
 	scenario                      string
+	viewer                        string // set for the run of a share visitor
 	plan                          *v1.Plan
 	commands                      []*v1.Command
 	history                       []*v1.ModelMessage
@@ -198,6 +199,9 @@ func (h *planHost) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 	h.acquisitions++
 	input := &v1.AcquireResponse{TurnId: "op1", OperationId: "op1", UserId: "owner", AssistantMessageId: "a", UserMessageId: "u", TopicId: "topic", AgentId: "agent", AcceptedSeq: uint64(1 + len(h.commands)), Epoch: r.Msg.Epoch, HistoryRev: 3 + h.edits, Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: "task"}}}
 	input.Messages = append(slices.Clone(h.history), input.Messages...)
+	if h.viewer != "" {
+		input.ViewScope, input.ViewerUserId = "visitor", proto.String(h.viewer)
+	}
 	if h.waiting != nil {
 		input.Recovery = proto.CloneOf(h.waiting)
 		input.Recovery.Actions = []*v1.Action{proto.CloneOf(h.action)}
