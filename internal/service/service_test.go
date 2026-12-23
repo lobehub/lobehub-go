@@ -221,11 +221,6 @@ func TestSignal(t *testing.T) {
 	w.equal(status("p1", steer), "ACCEPTED")
 	steer.GetSteer().Id, steer.GetSteer().Queued = "y", ledger.SteerLimit
 	w.equal(status("p2", steer), "FULL")
-	events, err := s.signal("e1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ExternalEvents{ExternalEvents: &loopv1.ExternalEvents{SessionId: "z"}}})
-	w.ok(err)
-	if len(events.GetSteers()) != 1 || events.GetSteers()[0].GetText() != "look here" {
-		t.Fatal(events)
-	}
 
 	// A browser gets a tool once.
 	claim, _, err := s.Ledger.Next(t.Context(), nil, false)

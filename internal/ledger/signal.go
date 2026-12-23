@@ -26,7 +26,6 @@ const (
 	Input    Kind = "input"
 	Claiming Kind = "claim"
 	Update   Kind = "update"
-	External Kind = "external"
 )
 
 type Signal struct {
