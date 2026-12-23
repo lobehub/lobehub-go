@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type StartRequest struct {
+type LaunchRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Wake          *WakeRequest           `protobuf:"bytes,1,opt,name=wake,proto3" json:"wake,omitempty"`
 	Plan          *Plan                  `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
@@ -30,20 +30,20 @@ type StartRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StartRequest) Reset() {
-	*x = StartRequest{}
+func (x *LaunchRequest) Reset() {
+	*x = LaunchRequest{}
 	mi := &file_lobehub_loop_v1_dispatch_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StartRequest) String() string {
+func (x *LaunchRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StartRequest) ProtoMessage() {}
+func (*LaunchRequest) ProtoMessage() {}
 
-func (x *StartRequest) ProtoReflect() protoreflect.Message {
+func (x *LaunchRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_lobehub_loop_v1_dispatch_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -55,26 +55,26 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
-func (*StartRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use LaunchRequest.ProtoReflect.Descriptor instead.
+func (*LaunchRequest) Descriptor() ([]byte, []int) {
 	return file_lobehub_loop_v1_dispatch_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *StartRequest) GetWake() *WakeRequest {
+func (x *LaunchRequest) GetWake() *WakeRequest {
 	if x != nil {
 		return x.Wake
 	}
 	return nil
 }
 
-func (x *StartRequest) GetPlan() *Plan {
+func (x *LaunchRequest) GetPlan() *Plan {
 	if x != nil {
 		return x.Plan
 	}
 	return nil
 }
 
-func (x *StartRequest) GetDigest() string {
+func (x *LaunchRequest) GetDigest() string {
 	if x != nil {
 		return x.Digest
 	}
@@ -1261,8 +1261,8 @@ var File_lobehub_loop_v1_dispatch_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_dispatch_proto_rawDesc = "" +
 	"\n" +
-	"\x1elobehub/loop/v1/dispatch.proto\x12\x0flobehub.loop.v1\x1a\x1clobehub/loop/v1/action.proto\x1a\x1dlobehub/loop/v1/control.proto\x1a\x1alobehub/loop/v1/loop.proto\x1a\x1alobehub/loop/v1/plan.proto\"\x83\x01\n" +
-	"\fStartRequest\x120\n" +
+	"\x1elobehub/loop/v1/dispatch.proto\x12\x0flobehub.loop.v1\x1a\x1clobehub/loop/v1/action.proto\x1a\x1dlobehub/loop/v1/control.proto\x1a\x1alobehub/loop/v1/loop.proto\x1a\x1alobehub/loop/v1/plan.proto\"\x84\x01\n" +
+	"\rLaunchRequest\x120\n" +
 	"\x04wake\x18\x01 \x01(\v2\x1c.lobehub.loop.v1.WakeRequestR\x04wake\x12)\n" +
 	"\x04plan\x18\x02 \x01(\v2\x15.lobehub.loop.v1.PlanR\x04plan\x12\x16\n" +
 	"\x06digest\x18\x03 \x01(\tR\x06digest\"\xbe\x01\n" +
@@ -1372,16 +1372,16 @@ const file_lobehub_loop_v1_dispatch_proto_rawDesc = "" +
 	"\x0efinal_event_id\x18\a \x01(\tR\ffinalEventId\x12#\n" +
 	"\rroute_version\x18\b \x01(\x04R\frouteVersion\"1\n" +
 	"\fWakeResponse\x12!\n" +
-	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq2\x88\x04\n" +
-	"\x0fDispatchService\x12E\n" +
-	"\x05Start\x12\x1d.lobehub.loop.v1.StartRequest\x1a\x1d.lobehub.loop.v1.WakeResponse\x12I\n" +
+	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq2\x89\x04\n" +
+	"\x0fDispatchService\x12F\n" +
+	"\x05Start\x12\x1e.lobehub.loop.v1.LaunchRequest\x1a\x1d.lobehub.loop.v1.WakeResponse\x12I\n" +
 	"\x06Append\x12\x1e.lobehub.loop.v1.AppendRequest\x1a\x1f.lobehub.loop.v1.AppendResponse\x12L\n" +
 	"\aInspect\x12\x1f.lobehub.loop.v1.InspectRequest\x1a .lobehub.loop.v1.InspectResponse\x12H\n" +
 	"\bSchedule\x12 .lobehub.loop.v1.ScheduleRequest\x1a\x1a.lobehub.loop.v1.Scheduled\x12D\n" +
 	"\x06Cancel\x12\x1e.lobehub.loop.v1.CancelRequest\x1a\x1a.lobehub.loop.v1.Scheduled\x12@\n" +
 	"\x03Due\x12\x1b.lobehub.loop.v1.DueRequest\x1a\x1c.lobehub.loop.v1.DueResponse\x12C\n" +
-	"\x04Wake\x12\x1c.lobehub.loop.v1.WakeRequest\x1a\x1d.lobehub.loop.v1.WakeResponse2\xf0\x03\n" +
-	"\vTurnService\x12L\n" +
+	"\x04Wake\x12\x1c.lobehub.loop.v1.WakeRequest\x1a\x1d.lobehub.loop.v1.WakeResponse2\xf1\x03\n" +
+	"\fLeaseService\x12L\n" +
 	"\aAcquire\x12\x1f.lobehub.loop.v1.AcquireRequest\x1a .lobehub.loop.v1.AcquireResponse\x12C\n" +
 	"\x04Sync\x12\x1c.lobehub.loop.v1.SyncRequest\x1a\x1d.lobehub.loop.v1.SyncResponse\x12[\n" +
 	"\fSaveProgress\x12$.lobehub.loop.v1.SaveProgressRequest\x1a%.lobehub.loop.v1.SaveProgressResponse\x12a\n" +
@@ -1403,7 +1403,7 @@ func file_lobehub_loop_v1_dispatch_proto_rawDescGZIP() []byte {
 
 var file_lobehub_loop_v1_dispatch_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_lobehub_loop_v1_dispatch_proto_goTypes = []any{
-	(*StartRequest)(nil),           // 0: lobehub.loop.v1.StartRequest
+	(*LaunchRequest)(nil),          // 0: lobehub.loop.v1.LaunchRequest
 	(*AppendRequest)(nil),          // 1: lobehub.loop.v1.AppendRequest
 	(*AppendResponse)(nil),         // 2: lobehub.loop.v1.AppendResponse
 	(*InspectRequest)(nil),         // 3: lobehub.loop.v1.InspectRequest
@@ -1436,8 +1436,8 @@ var file_lobehub_loop_v1_dispatch_proto_goTypes = []any{
 	(*CommitResponse)(nil),         // 30: lobehub.loop.v1.CommitResponse
 }
 var file_lobehub_loop_v1_dispatch_proto_depIdxs = []int32{
-	14, // 0: lobehub.loop.v1.StartRequest.wake:type_name -> lobehub.loop.v1.WakeRequest
-	16, // 1: lobehub.loop.v1.StartRequest.plan:type_name -> lobehub.loop.v1.Plan
+	14, // 0: lobehub.loop.v1.LaunchRequest.wake:type_name -> lobehub.loop.v1.WakeRequest
+	16, // 1: lobehub.loop.v1.LaunchRequest.plan:type_name -> lobehub.loop.v1.Plan
 	17, // 2: lobehub.loop.v1.AppendRequest.command:type_name -> lobehub.loop.v1.Command
 	17, // 3: lobehub.loop.v1.InspectResponse.commands:type_name -> lobehub.loop.v1.Command
 	16, // 4: lobehub.loop.v1.InspectResponse.plan:type_name -> lobehub.loop.v1.Plan
@@ -1449,19 +1449,19 @@ var file_lobehub_loop_v1_dispatch_proto_depIdxs = []int32{
 	21, // 10: lobehub.loop.v1.SaveProgressRequest.proposals:type_name -> lobehub.loop.v1.Proposal
 	22, // 11: lobehub.loop.v1.SaveProgressRequest.versions:type_name -> lobehub.loop.v1.Versions
 	20, // 12: lobehub.loop.v1.SaveProgressResponse.actions:type_name -> lobehub.loop.v1.Action
-	0,  // 13: lobehub.loop.v1.DispatchService.Start:input_type -> lobehub.loop.v1.StartRequest
+	0,  // 13: lobehub.loop.v1.DispatchService.Start:input_type -> lobehub.loop.v1.LaunchRequest
 	1,  // 14: lobehub.loop.v1.DispatchService.Append:input_type -> lobehub.loop.v1.AppendRequest
 	3,  // 15: lobehub.loop.v1.DispatchService.Inspect:input_type -> lobehub.loop.v1.InspectRequest
 	5,  // 16: lobehub.loop.v1.DispatchService.Schedule:input_type -> lobehub.loop.v1.ScheduleRequest
 	6,  // 17: lobehub.loop.v1.DispatchService.Cancel:input_type -> lobehub.loop.v1.CancelRequest
 	8,  // 18: lobehub.loop.v1.DispatchService.Due:input_type -> lobehub.loop.v1.DueRequest
 	14, // 19: lobehub.loop.v1.DispatchService.Wake:input_type -> lobehub.loop.v1.WakeRequest
-	23, // 20: lobehub.loop.v1.TurnService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
-	24, // 21: lobehub.loop.v1.TurnService.Sync:input_type -> lobehub.loop.v1.SyncRequest
-	12, // 22: lobehub.loop.v1.TurnService.SaveProgress:input_type -> lobehub.loop.v1.SaveProgressRequest
-	10, // 23: lobehub.loop.v1.TurnService.AdoptFollowUps:input_type -> lobehub.loop.v1.AdoptFollowUpsRequest
-	25, // 24: lobehub.loop.v1.TurnService.Park:input_type -> lobehub.loop.v1.ParkRequest
-	26, // 25: lobehub.loop.v1.TurnService.Commit:input_type -> lobehub.loop.v1.CommitRequest
+	23, // 20: lobehub.loop.v1.LeaseService.Acquire:input_type -> lobehub.loop.v1.AcquireRequest
+	24, // 21: lobehub.loop.v1.LeaseService.Sync:input_type -> lobehub.loop.v1.SyncRequest
+	12, // 22: lobehub.loop.v1.LeaseService.SaveProgress:input_type -> lobehub.loop.v1.SaveProgressRequest
+	10, // 23: lobehub.loop.v1.LeaseService.AdoptFollowUps:input_type -> lobehub.loop.v1.AdoptFollowUpsRequest
+	25, // 24: lobehub.loop.v1.LeaseService.Park:input_type -> lobehub.loop.v1.ParkRequest
+	26, // 25: lobehub.loop.v1.LeaseService.Commit:input_type -> lobehub.loop.v1.CommitRequest
 	15, // 26: lobehub.loop.v1.DispatchService.Start:output_type -> lobehub.loop.v1.WakeResponse
 	2,  // 27: lobehub.loop.v1.DispatchService.Append:output_type -> lobehub.loop.v1.AppendResponse
 	4,  // 28: lobehub.loop.v1.DispatchService.Inspect:output_type -> lobehub.loop.v1.InspectResponse
@@ -1469,12 +1469,12 @@ var file_lobehub_loop_v1_dispatch_proto_depIdxs = []int32{
 	7,  // 30: lobehub.loop.v1.DispatchService.Cancel:output_type -> lobehub.loop.v1.Scheduled
 	9,  // 31: lobehub.loop.v1.DispatchService.Due:output_type -> lobehub.loop.v1.DueResponse
 	15, // 32: lobehub.loop.v1.DispatchService.Wake:output_type -> lobehub.loop.v1.WakeResponse
-	27, // 33: lobehub.loop.v1.TurnService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
-	28, // 34: lobehub.loop.v1.TurnService.Sync:output_type -> lobehub.loop.v1.SyncResponse
-	13, // 35: lobehub.loop.v1.TurnService.SaveProgress:output_type -> lobehub.loop.v1.SaveProgressResponse
-	11, // 36: lobehub.loop.v1.TurnService.AdoptFollowUps:output_type -> lobehub.loop.v1.AdoptFollowUpsResponse
-	29, // 37: lobehub.loop.v1.TurnService.Park:output_type -> lobehub.loop.v1.ParkResponse
-	30, // 38: lobehub.loop.v1.TurnService.Commit:output_type -> lobehub.loop.v1.CommitResponse
+	27, // 33: lobehub.loop.v1.LeaseService.Acquire:output_type -> lobehub.loop.v1.AcquireResponse
+	28, // 34: lobehub.loop.v1.LeaseService.Sync:output_type -> lobehub.loop.v1.SyncResponse
+	13, // 35: lobehub.loop.v1.LeaseService.SaveProgress:output_type -> lobehub.loop.v1.SaveProgressResponse
+	11, // 36: lobehub.loop.v1.LeaseService.AdoptFollowUps:output_type -> lobehub.loop.v1.AdoptFollowUpsResponse
+	29, // 37: lobehub.loop.v1.LeaseService.Park:output_type -> lobehub.loop.v1.ParkResponse
+	30, // 38: lobehub.loop.v1.LeaseService.Commit:output_type -> lobehub.loop.v1.CommitResponse
 	26, // [26:39] is the sub-list for method output_type
 	13, // [13:26] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name

@@ -21,7 +21,7 @@ import (
 )
 
 type planHost struct {
-	rpc.UnimplementedTurnServiceHandler
+	rpc.UnimplementedLeaseServiceHandler
 	rpc.UnimplementedAdapterServiceHandler
 	rpc.UnimplementedActionServiceHandler
 	mu                            sync.Mutex
@@ -69,7 +69,7 @@ func newPlanHost(t *testing.T, scenario string, override ...func(*planHost) test
 	h.plan.TraceExpiresAtMs = time.Now().Add(24 * time.Hour).UnixMilli()
 	h.plan.Features = []string{"turn.v1", "sync.v1", "actions.v1", "trace.v1"}
 	mux := http.NewServeMux()
-	mux.Handle(rpc.NewTurnServiceHandler(h))
+	mux.Handle(rpc.NewLeaseServiceHandler(h))
 	var endpoints testEndpoints = h
 	if len(override) > 0 {
 		endpoints = override[0](h)

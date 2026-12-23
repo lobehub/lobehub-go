@@ -10,7 +10,7 @@ import (
 )
 
 type revokedHost struct {
-	rpc.TurnServiceClient
+	rpc.LeaseServiceClient
 	lease int64
 }
 
