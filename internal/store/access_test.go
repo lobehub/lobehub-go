@@ -124,6 +124,15 @@ func TestToolChecksMatchLobeHub(t *testing.T) {
 		}
 		changed, err := s.Changed(t.Context(), scope, c.Identifier, "laptop", began)
 		check(t, err)
+		// The other refusals are about the people, whom the engine checks before.
+		// A run without a visitor is never in the topic of one.
+		if c.Refusal != "" && !changed && c.Tables["topics"][0]["sender_id"] == nil {
+			reason, err := s.Allowed(t.Context(), &loopv1.StartRequest{Scope: scope})
+			check(t, err)
+			if reason == "" {
+				t.Errorf("case %d: refused as %s\n%s", n, c.Refusal, dump(c))
+			}
+		}
 		switch custom := c.Tables["agents"][0]["chat_config"]; {
 		case strings.HasSuffix(c.Refusal, "_changed") || strings.HasSuffix(c.Refusal, "_disabled") || c.Refusal == "custom_tool_set":
 			refused++
