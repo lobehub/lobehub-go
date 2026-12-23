@@ -12,16 +12,20 @@ import (
 var (
 	isoDate = regexp.MustCompile(`^([+-]\d{6}|\d{4})(?:-(\d\d)(?:-(\d\d))?)?(?:[Tt](\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?([Zz]|[+-]\d\d:?\d\d)?)?$`)
 	// The fallback parser also takes unpadded dates and the form databases print.
-	looseDate = regexp.MustCompile(`^(\d{4})[-/](\d\d?)[-/](\d\d?)(?:\s+(\d\d?):(\d\d)(?::(\d\d)(?:\.(\d+))?)?\s*([Zz]|UTC|GMT|[+-]\d\d:?\d\d|[+-]\d\d)?)?$`)
+	looseDate  = regexp.MustCompile(`^(\d{4})[-/](\d\d?)[-/](\d\d?)(?:\s+(\d\d?):(\d\d)(?::(\d\d)(?:\.(\d+))?)?\s*([Zz]|UTC|GMT|[+-]\d\d:?\d\d|[+-]\d\d)?)?$`)
+	dateRemark = regexp.MustCompile(`\([^()]*\)`)
 )
 
 // ParseDate is Date.parse in milliseconds for ISO 8601 text and for the form
-// with a space that databases print. A time without a zone is UTC, the zone of
-// the servers. Other forms JavaScript engines guess at are NaN.
+// with a space that databases print, where a remark in parentheses does not
+// count. A time without a zone is UTC, the zone of the servers. Other forms JavaScript engines guess at are NaN.
 func ParseDate(text string) float64 {
 	m := isoDate.FindStringSubmatch(text)
 	if m == nil {
-		m = looseDate.FindStringSubmatch(text)
+		for dateRemark.MatchString(text) {
+			text = dateRemark.ReplaceAllString(text, " ")
+		}
+		m = looseDate.FindStringSubmatch(Trim(text))
 	}
 	if m == nil || m[1] == "-000000" {
 		return math.NaN()
