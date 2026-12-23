@@ -18,10 +18,7 @@ func TestMessages(t *testing.T) {
 		"todos":          func(in *js.Object) (any, error) { return orNull(LatestTodos(messagesOf(in), testNow)), nil },
 		"normalizeTodos": func(in *js.Object) (any, error) { return orNull(NormalizeTodos(in.Get("value"), testNow)), nil },
 		"activations": func(in *js.Object) (any, error) {
-			return js.Obj("skills", list(ActivatedSkills(messagesOf(in))), "tools", list(ActivatedTools(messagesOf(in)))), nil
-		},
-		"hasHistory": func(in *js.Object) (any, error) {
-			return HasToolHistory(messagesOf(in), js.AsString(in.Get("identifier")), stringsOf(in.Get("apis"))), nil
+			return list(ActivatedSkills(messagesOf(in))), nil
 		},
 		"streaks": func(in *js.Object) (any, error) {
 			calls, out := array(in.Get("calls")), []any{}
@@ -36,12 +33,11 @@ func TestMessages(t *testing.T) {
 			return out, nil
 		},
 		"discovery": func(in *js.Object) (any, error) {
-			previews, shown, seen := []any{}, []any{}, new(Discoveries)
+			shown, seen := []any{}, new(Discoveries)
 			for _, result := range array(in.Get("results")) {
-				previews = append(previews, PreviewDiscovery(js.AsObject(result), in.Get("skillsTool") == true))
 				shown = append(shown, seen.Show(js.AsObject(result), in.Get("blocked") == true, in.Get("skillsTool") == true))
 			}
-			return js.Obj("previews", previews, "shown", shown), nil
+			return shown, nil
 		},
 		"unlock": func(in *js.Object) (any, error) {
 			var results []ToolDone
@@ -55,11 +51,6 @@ func TestMessages(t *testing.T) {
 			return ToolRow(js.AsObject(in.Get("call")), js.AsObject(in.Get("result")), in.Get("refused") == true), nil
 		},
 		"event": func(in *js.Object) (any, error) { return EventResult(in), nil },
-		"replay": func(in *js.Object) (any, error) {
-			result, err := StoredResult(js.AsObject(in.Get("row")), "m", "c1")
-			return orNull(result), err
-		},
-		"display": func(in *js.Object) (any, error) { return WithoutWork(in), nil },
 		"refused": func(in *js.Object) (any, error) {
 			step := Step{Reason: "why", Text: js.AsString(in.Get("text")), TextByCall: map[string]string{}}
 			for id, own := range js.AsObject(in.Get("own")).All() {

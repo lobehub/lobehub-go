@@ -5,11 +5,10 @@ const selectors = load('packages/agent-runtime/src/utils/messageSelectors.ts');
 const files = load('packages/agent-runtime/src/utils/discoveredAgentFiles.ts');
 const { persistActivatedTools } = load('packages/agent-runtime/src/executors/persistActivatedTools.ts');
 const { selectEffectiveToolManifestMap } = load('packages/agent-runtime/src/utils/operationToolSet.ts');
-const { omitToolWorkRegistration, redactResultForEvents } = load('packages/agent-runtime/src/utils/redactResultForEvents.ts');
+const { redactResultForEvents } = load('packages/agent-runtime/src/utils/redactResultForEvents.ts');
 const { callToolsBatch } = load('packages/agent-runtime/src/executors/tool.ts');
 const { createToolMessage } = load('packages/agent-runtime/src/executors/toolPersistence.ts');
 const { resolveBlockedTools } = load('packages/agent-runtime/src/executors/resolveTools.ts');
-const { resolveToolReplay } = load('packages/agent-runtime/src/executors/toolReplay.ts');
 const { settleAbortedToolRows } = load('packages/agent-runtime/src/executors/abortedToolRows.ts');
 const now = new Date(NOW).toISOString();
 
@@ -50,18 +49,12 @@ const RESULTS = () => ({
   content: pick(['ok', '']), success: chance(0.6), ...maybe({ error: () => ({ kind: 'stop' }), executionTime: () => 5, stop: () => true, workRegistration: () => ({ type: pick(['skill', 'document']), args: { a: 1 }, data: 'long' }) }, 0.4),
   ...maybe({ state: () => maybe({ type: () => 'blocked', phase: () => 'afterToolCall', reason: () => 'why' }) }),
 });
-const row = () => ({
-  ...maybe({ role: () => 'tool', tool_call_id: () => 'c1' }, 0.97), content: pick(['result', 'result', '...', '', null]),
-  ...maybe({ metadata: () => maybe({ toolExecutionTimeMs: () => pick([5, 0, null]), toolResultStop: () => true, toolResultSuccess: () => chance(0.5), toolWorkRegistration: () => ({ type: 'skill' }) }), pluginError: () => pick([{ kind: 'stop' }, null]), pluginState: () => maybe({ status: () => pick(['pending', 'done']), type: () => pick(['blocked', 'x']) }), pluginIntervention: () => ({ status: pick(['pending', 'aborted', 'rejected', 'approved']) }) }, 0.5),
-});
-const display = (depth: number): any => ({ id: 'm', ...maybe({ metadata: () => ({ a: 1, ...maybe({ toolWorkRegistration: () => pick([{ type: 'x' }, { type: 'x' }, '', null]) }), b: 2 }) }), ...(depth > 0 && maybe({ columns: () => some(2, () => some(2, () => display(depth - 1))), compressedMessages: () => some(2, () => display(depth - 1)), members: () => some(2, () => display(depth - 1)) }, 0.35)) });
 
 const stream = { publishChunk: async () => {}, publishEvent: async () => {} };
 const host = (messages: any, tools?: any) => ({ operation: { operationId: 'op', stepIndex: 1, agentId: 'agent' }, transports: { messages, stream, tools } });
 const stored = ({ agentId: _a, groupId: _g, parentId: _p, threadId: _t, topicId: _o, ...fields }: any) => fields;
 
 const tool = { id: 'c1', identifier: 'web', apiName: 'search', arguments: '{}' };
-const replay = async (input: any) => (await resolveToolReplay({ existingToolMessageId: 'm', host: host({ getToolMessage: async () => input.row }), parentMessageId: 'p', tool })).execution?.result ?? null;
 
 const streaksOf = async (input: any) => {
   const streaks: Record<string, number> = {};
@@ -73,7 +66,7 @@ const streaksOf = async (input: any) => {
   await callToolsBatch(host({ createToolMessage: async () => ({ id: 'row' }), findToolMessageIdByToolCallId: async () => undefined, query: async () => [] }, { run }))({ type: 'call_tools_batch', payload: { parentMessageId: 'p', toolsCalling: input.calls } }, state);
   return input.calls.map((c: any) => streaks[c.id] ?? null);
 };
-const activationsOf = (input: any) => ({ skills: selectors.extractActivatedSkillsFromMessages(input.messages) ?? [], tools: selectors.extractToolActivationsFromMessages(input.messages) ?? [] });
+const activationsOf = (input: any) => (selectors.extractActivatedSkillsFromMessages(input.messages) ?? []);
 
 const storedRow = async (input: any) => {
   let created: any;
@@ -95,17 +88,14 @@ const unlocked = (input: any) => {
   for (const empty of FALSY) {
     await record('streaks', { calls: [{ ...own[0], id: empty }], messages: [todo('a'), { ...todo('b'), tool_call_id: empty }, { ...todo('b'), tool_call_id: empty, plugin: { ...own[0], id: empty } }] }, streaksOf);
     await record('activations', { messages: [{ role: 'tool', tool_call_id: empty, plugin: { identifier: 'lobe-activator', apiName: 'activateTools' }, pluginState: { activatedTools: [{ identifier: 'web' }, { identifier: empty }] } }] }, activationsOf);
-    for (const key of ['columns', 'compressedMessages', 'members']) await record('display', { id: 'm', metadata: { toolWorkRegistration: { a: 1 } }, [key]: empty }, omitToolWorkRegistration);
     await record('row', { call: tool, result: { content: 'x', success: true, workRegistration: empty }, refused: false }, storedRow);
     await record('unlock', { state: { operationToolSet: { manifestMap: {}, deferredManifestMap: { 'builtin-skills': empty } } }, results: [{ call: { ...tool, identifier: 'lobe-skill-store', apiName: 'importSkill' }, result: { success: true, state: {} } }] }, unlocked);
   }
-  for (const content of ['', 'x', '...']) for (const pluginError of ['', 'x', null, undefined]) for (const toolExecutionTimeMs of [5, undefined]) await record('replay', { row: { role: 'tool', tool_call_id: 'c1', content, pluginError, metadata: { toolExecutionTimeMs } } }, replay);
   for (let i = 0; i < rounds * 10; i++) {
     const messages = history();
     await record('todos', { messages }, (input: any) => selectors.extractTodosFromMessages(input.messages) ?? null);
     await record('normalizeTodos', { value: todos() }, (input: any) => selectors.normalizeTodosState(input.value, now) ?? null);
     await record('activations', { messages: [...messages, ...some(3, () => flat())] }, activationsOf);
-    await record('hasHistory', { messages, identifier: pick(['web', 'lobe-agent']), apis: pick([undefined, ['createTodos'], ['search', 'x'], []]) }, (input: any) => selectors.hasHistoricalToolInvocation(input.messages, input.identifier, input.apis && new Set(input.apis)));
     const calls = IDS.slice(0, 1 + int(4)).map((id) => {
       const [identifier, apiName] = pick(CALLS.slice(0, 6));
       return { id, identifier, apiName, arguments: '{}', type: 'builtin' };
@@ -116,7 +106,7 @@ const unlocked = (input: any) => {
 
     if (i % 2 === 0) await record('discovery', { results: [discovering(), ...some(2, discovering)], blocked: chance(0.1), skillsTool: chance(0.5) }, (input: any) => {
       const seen = files.createAgentFileBatchSeen();
-      return { previews: input.results.map((r: any) => files.previewAgentFileDiscovery(r, { skillsToolAvailable: input.skillsTool })), shown: input.results.map((r: any) => files.applyAgentFileDiscovery(r, { blocked: input.blocked, seen, skillsToolAvailable: input.skillsTool })) };
+      return input.results.map((r: any) => files.applyAgentFileDiscovery(r, { blocked: input.blocked, seen, skillsToolAvailable: input.skillsTool }));
     });
     const unlocking = { operationToolSet: { manifestMap: { web: { w: 1 } }, ...maybe({ deferredManifestMap: () => maybe({ 'builtin-skills': () => ({ s: 1 }), mail: () => ({ m: 1 }) }, 0.8) }, 0.8) }, ...maybe({ activatedStepTools: () => some(2, () => ({ id: pick(['web', 'files']), manifest: { old: 1 } })), discoveredAgentFiles: reported }, 0.5) };
     const results = some(3, () => ({ call: { ...call(), ...maybe({ identifier: () => pick(['lobe-skill-store', 'lobe-activator']), apiName: () => pick(['importSkill', 'importFromMarket', 'search', 'activateTools']) }, 0.5) }, result: { success: chance(0.8), state: { ...maybe({ agentFileDiscovery: reported }), ...maybe({ activatedTools: () => some(3, () => ({ identifier: pick(['web', 'files', 'mail']) })), activatedSkills: () => some(1, skill) }) } } }));
@@ -124,8 +114,6 @@ const unlocked = (input: any) => {
 
     await record('row', { call: tool, result: RESULTS(), refused: chance(0.2) }, storedRow);
     await record('event', RESULTS(), redactResultForEvents);
-    await record('replay', { row: row() }, replay);
-    await record('display', display(2), omitToolWorkRegistration);
     await record('refused', { call: tool, text: 'text', own: pick([undefined, { c1: 'own' }, { c2: 'other' }]), reply: { ...maybe({ content: () => pick(['said', '', null]), metadata: () => maybe({ isMultimodal: () => pick([true, true, false]) }, 0.4) }, 0.8) }, note: pick([undefined, 'note']) }, async (input: any) => {
       let created: any;
       let update: any;

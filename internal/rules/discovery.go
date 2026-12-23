@@ -71,16 +71,6 @@ func (d *Discoveries) Show(result *js.Object, blocked, skillsTool bool) *js.Obje
 	return result.With("content", content, "state", state)
 }
 
-// PreviewDiscovery is a result as hooks review it: with every agent file it
-// could show, and no record of them in its state.
-func PreviewDiscovery(result *js.Object, skillsTool bool) *js.Object {
-	if !isDiscovery(get(result, "state", discoveryKey), "instructions") {
-		return result
-	}
-	shown := new(Discoveries).Show(result, false, skillsTool)
-	return shown.With("state", js.AsObject(shown.Get("state")).Without(discoveryKey))
-}
-
 func renderDiscovery(instructions, skills []any, skillsTool bool) string {
 	parts := []string{
 		"<agent_files_discovered>",

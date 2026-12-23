@@ -1,19 +1,19 @@
+// Command worker runs turns.
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
-	"github.com/lobehub/lobehub-go/internal/worker"
+	"github.com/lobehub/lobehub-go/internal/node"
 )
 
 func main() {
@@ -24,76 +24,61 @@ func main() {
 }
 
 func run() error {
-	addr := os.Getenv("LOOP_WORKER_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-	adapter := os.Getenv("LOOP_ADAPTER_URL")
-	if adapter == "" {
-		adapter = os.Getenv("LOOP_HOST_URL")
-	}
-	concurrency := 8
-	if raw := os.Getenv("LOOP_CONCURRENCY"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			return fmt.Errorf("invalid LOOP_CONCURRENCY")
-		}
-		concurrency = n
-	}
-	grace, err := shutdownGrace(os.Getenv("LOOP_SHUTDOWN_GRACE"))
+	slots, err := strconv.Atoi(cmp.Or(os.Getenv("LOOP_CONCURRENCY"), "8"))
 	if err != nil {
-		return err
+		return errors.New("invalid LOOP_CONCURRENCY")
 	}
-	var previous []string
-	if raw := os.Getenv("LOOP_SERVICE_TOKEN_PREVIOUS"); raw != "" {
-		previous = strings.Split(raw, ",")
-	}
-	svc, err := worker.New(worker.Config{
-		PreviousServiceTokens: previous,
-		TraceS3: worker.TraceS3Config{
-			Endpoint:        os.Getenv("LOOP_TRACE_S3_ENDPOINT"),
-			Region:          os.Getenv("LOOP_TRACE_S3_REGION"),
-			Bucket:          os.Getenv("LOOP_TRACE_S3_BUCKET"),
-			AccessKeyID:     os.Getenv("LOOP_TRACE_S3_ACCESS_KEY_ID"),
-			SecretAccessKey: os.Getenv("LOOP_TRACE_S3_SECRET_ACCESS_KEY"),
-			EnablePathStyle: os.Getenv("LOOP_TRACE_S3_ENABLE_PATH_STYLE"),
-		},
-		CheckpointRedisURL: os.Getenv("LOOP_CHECKPOINT_REDIS_URL"), DeploymentID: os.Getenv("LOOP_DEPLOYMENT_ID"),
-		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"),
-		HostURL:      os.Getenv("LOOP_HOST_URL"), AdapterURL: adapter, GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"),
-		ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"), Concurrency: concurrency,
+	n, err := node.New(node.Config{
+		RedisURL: os.Getenv("LOOP_CHECKPOINT_REDIS_URL"), Deployment: os.Getenv("LOOP_DEPLOYMENT_ID"),
+		DatabaseURL: cmp.Or(os.Getenv("LOOP_DATABASE_URL"), os.Getenv("DATABASE_URL")),
+		HostURL:     os.Getenv("LOOP_HOST_URL"), ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"),
+		GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
+		DeviceURL:    os.Getenv("LOOP_DEVICE_GATEWAY_INTERNAL_URL"),
+		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"), Release: os.Getenv("LOOP_RELEASE"),
+		Version: os.Getenv("LOOP_LOBEHUB_VERSION"), Hosted: os.Getenv("LOOP_HOSTED") == "1", Slots: slots, Env: os.LookupEnv,
 	})
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: addr, Handler: svc.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	if os.Getenv("LOOP_RELEASE") == "" {
+		slog.Warn("LOOP_RELEASE is not set: turns do not avoid the release that is being replaced")
+	}
+	if os.Getenv("LOOP_DEVICE_GATEWAY_INTERNAL_URL") == "" {
+		slog.Info("LOOP_DEVICE_GATEWAY_INTERNAL_URL is not set: LobeHub Server makes the calls of devices")
+	}
+	if os.Getenv("LOOP_TRACE_S3_BUCKET") == "" {
+		slog.Info("LOOP_TRACE_S3_BUCKET is not set: turns are not recorded")
+	}
+	// Signals and views of long turns keep coming while this process drains.
+	server := &http.Server{
+		Addr: cmp.Or(os.Getenv("LOOP_WORKER_ADDR"), ":8080"), Handler: n.Handler(),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: time.Minute, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
+	}
+	// A second signal ends the process at once.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	done := make(chan error, 1)
-	go func() { done <- srv.ListenAndServe() }()
-	slog.Info("starting worker", "addr", addr, "concurrency", concurrency)
-	select {
-	case <-ctx.Done():
-	case err = <-done:
-		if errors.Is(err, http.ErrServerClosed) {
-			err = nil
+	failed := make(chan error, 1)
+	go func() {
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			failed <- err
+			stop()
 		}
-	}
-	svc.Drain()
-	limit, cancel := context.WithTimeout(context.Background(), grace)
+	}()
+	go func() {
+		<-ctx.Done()
+		stop()
+		slog.Info("the worker leaves when its turns are done")
+		n.Drain()
+	}()
+	slog.Info("starting worker", "addr", server.Addr, "slots", slots)
+	n.Run(context.Background())
+	limit, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return errors.Join(err, srv.Shutdown(limit), svc.Shutdown(limit))
-}
-
-// An answer or tool in flight cannot move to another worker. The default covers
-// a long answer; the platform must allow at least as much before killing us.
-func shutdownGrace(raw string) (time.Duration, error) {
-	if raw == "" {
-		return 10 * time.Minute, nil
+	err = errors.Join(server.Shutdown(limit), n.Close())
+	select {
+	case cause := <-failed:
+		return errors.Join(cause, err)
+	default:
+		return err
 	}
-	grace, err := time.ParseDuration(raw)
-	if err != nil || grace <= 0 {
-		return 0, errors.New("invalid LOOP_SHUTDOWN_GRACE")
-	}
-	return grace, nil
 }

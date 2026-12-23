@@ -1,8 +1,6 @@
 package rules
 
 import (
-	"errors"
-
 	"github.com/lobehub/lobehub-go/internal/js"
 )
 
@@ -64,37 +62,6 @@ func ToolRow(call, result *js.Object, refused bool) *js.Object {
 // AbortedRow is the row of a call that the user stopped.
 func AbortedRow(call *js.Object) *js.Object {
 	return js.Obj("content", AbortedText, "plugin", call, "pluginIntervention", js.Obj("status", "aborted"), "role", "tool", "tool_call_id", call.Get("id"))
-}
-
-// StoredResult reads the result of a call back from its row, for a step that is
-// delivered again. It is nil when the call has not run yet or still waits. A
-// row that cannot be read or is not the call's is an error: it does not permit a
-// second run.
-func StoredResult(row *js.Object, rowID, callID string) (*js.Object, error) {
-	if row.Get("role") != "tool" || row.Get("tool_call_id") != callID {
-		return nil, errors.New("Cannot read tool result for " + rowID)
-	}
-	content, failure := row.Get("content"), row.Get("pluginError")
-	metadata, state := js.AsObject(row.Get("metadata")), js.AsObject(row.Get("pluginState"))
-	intervention := get(row, "pluginIntervention", "status")
-	_, timed := metadata.Get("toolExecutionTimeMs").(float64)
-	empty := !js.Truthy(content) || content == "..."
-	switch {
-	case intervention == "pending",
-		state.Get("status") == "pending" && (empty || !timed),
-		empty && !timed && !js.Truthy(failure):
-		return nil, nil
-	}
-	succeeded := !js.Truthy(failure) && state.Get("type") != "blocked" && intervention != "aborted" && intervention != "rejected"
-	return js.Obj(
-		"content", content,
-		"error", failure,
-		"executionTime", coalesce(metadata.Get("toolExecutionTimeMs"), 0.0),
-		"state", row.Get("pluginState"),
-		"stop", metadata.Get("toolResultStop"),
-		"workRegistration", metadata.Get("toolWorkRegistration"),
-		"success", coalesce(metadata.Get("toolResultSuccess"), succeeded),
-	), nil
 }
 
 // EventResult is a result as events show it, without the content of a skill.
