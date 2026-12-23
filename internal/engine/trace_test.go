@@ -28,6 +28,7 @@ var Tracing func(t *testing.T, db *redis.Client, deployment string) (Recorder, f
 func (w *world) record() func() object {
 	var stored func() []byte
 	w.recorder, stored = Tracing(w.t, w.redis, w.dep)
+	w.traced = func() bool { return stored() != nil }
 	return func() object {
 		w.t.Helper()
 		var body []byte
@@ -172,6 +173,8 @@ func TestTheTraceOfATurn(t *testing.T) {
 	w.tools["read"], w.tools["write"], w.tools["remove"] = gives("text"), gives("written"), gives("removed")
 	w.start(w.request())
 	w.engine()
+	event(w, (*loopv1.TurnEvent).GetApprovalRequested)
+	w.equal(w.traced(), false)
 	w.approve("approve")
 	w.finished("done", "done")
 	got := trace()
@@ -191,6 +194,7 @@ func TestTheTraceOfATurn(t *testing.T) {
 	w.equal(at(first, "totalCost"), 0.25)
 	w.equal(at(first, "context", "payload", "parentMessageId"), "q")
 	w.equal(len(list(at(first, "toolsCalling"))), 2)
+	w.equal(at(first, "messagesDelta", 0, "tool_calls", 1, "id"), "call_write_1")
 	w.equal(js.Truthy(at(first, "toolsetBaseline", "sourceMap", "files")), true)
 	calls := list(at(first, "loop", "llmCalls"))
 	w.equal(len(calls), 2)
@@ -205,7 +209,7 @@ func TestTheTraceOfATurn(t *testing.T) {
 	for _, one := range list(at(got, "steps", 1, "toolsResult")) {
 		// They are in the order in which the calls ended.
 		said := map[any]string{"read": "text", "write": "written"}[at(one, "apiName")]
-		w.equal(strings.Contains(str(at(one, "output")), `"content":"`+said+`"`), true)
+		w.equal(at(one, "output"), `{"content":"`+said+`","success":true,"executionTime":0}`)
 	}
 	// After the answer the conversation starts over, with every call under the
 	// reply that made it.
@@ -466,4 +470,28 @@ func TestASignalJustBeforeAStepIsSaved(t *testing.T) {
 		"done 5 0.5 ready",
 	}, "\n"))
 	w.equal(steps, []int{1, 4})
+}
+
+func TestTheTraceOfATurnThatMakesRoom(t *testing.T) {
+	w := newWorld(t)
+	trace := w.record()
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("e", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_FinishEarly{FinishEarly: &loopv1.FinishEarly{EntryId: "entry"}}})
+		return gives("written")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	got := trace()
+	w.equal(outline(got), strings.Join([]string{
+		"0 call_llm user_input llm_result sent=4 said=ua",
+		"1 call_tool llm_result tool_result results=1 said=uat",
+		"2 call_llm tool_result done said=uat",
+		"done 3 0.25 ready",
+	}, "\n"))
+	last := at(got, "steps", 2)
+	w.equal(at(last, "events", 0, "reason"), "queued_message_interrupt")
+	w.equal(at(last, "context", "stepContext", "hasQueuedMessages"), true)
+	w.equal(at(last, "context", "payload", "data", "content"), "written")
 }

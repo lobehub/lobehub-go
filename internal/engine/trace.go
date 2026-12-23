@@ -38,8 +38,8 @@ type Record interface {
 }
 
 // Part is something about one step, in the words of the traces of the previous
-// engine: some fields of a StepSnapshot. The lists of several parts are joined,
-// null takes a field away.
+// engine: some fields of a StepSnapshot. The lists and the contexts of several
+// parts are joined, null takes a field away.
 type Part struct {
 	// Step counts from 0.
 	Step   int
@@ -118,11 +118,7 @@ func (t *turn) ledTo(phase string, payload any) {
 		return
 	}
 	t.Trace.Told = true
-	context := js.Obj("phase", phase)
-	if payload != nil {
-		context.Set("payload", payload)
-	}
-	t.record.Add(Part{Step: t.Trace.Step, Fields: js.Obj("context", context)})
+	t.record.Add(Part{Step: t.Trace.Step, Fields: js.Obj("context", js.Obj("payload", payload, "phase", phase))})
 }
 
 // happened adds an event to the open step.
@@ -315,7 +311,18 @@ func (t *turn) replied(out *rules.Output, c *provider.Completion, refused []refu
 			fields.Set(field, n)
 		}
 	}
-	t.record.Add(t.closing(llmStep, fields))
+	part := t.closing(llmStep, fields)
+	if len(calls) > 0 {
+		// Readers show the calls of a message as the model made them.
+		rows := slices.Clone(list(part.Fields.Get("messagesDelta")))
+		for i, row := range rows {
+			if obj(row).Get("id") == t.Answer {
+				rows[i] = obj(row).With("tool_calls", calls)
+			}
+		}
+		part.Fields.Set("messagesDelta", rows)
+	}
+	t.record.Add(part)
 	t.ledTo("llm_result", payload)
 }
 
@@ -367,6 +374,10 @@ func (t *turn) summed(s *summary, way rules.Attempt, usage object) {
 func (t *turn) ran(call, result object, device any) {
 	if t.record == nil {
 		return
+	}
+	if result.Get("stop") == false {
+		// It says nothing, and was not there before.
+		result = result.Without("stop")
 	}
 	t.last = result
 	entry := js.Obj("apiName", js.Coalesce(call.Get("apiName"), "unknown"), "executionTimeMs", js.Coalesce(result.Get("executionTime"), 0.0),
@@ -493,6 +504,9 @@ func (t *turn) ended() []Part {
 		event = js.Obj("finalState", t.finalState(), "reason", orElse(e.FinishReason, e.Reason), "type", "done")
 		if e.Detail != "" {
 			event.Set("reasonDetail", e.Detail)
+		}
+		if e.FinishReason == "queued_message_interrupt" {
+			more.Set("context", js.Obj("stepContext", js.Obj("hasQueuedMessages", true)))
 		}
 	case "interrupted":
 		event = js.Obj("canResume", false, "interruptedAt", isoTime(t.Now()), "reason", "user_requested").Assign(e.Interruption).Set("type", "interrupted")

@@ -93,6 +93,8 @@ func merge(parts [][]byte) (object, error) {
 				err = unite(&out, f, []string{"llmCalls", "withheld"}, []string{"pool", "requests"})
 			case "contextEngine":
 				err = unite(&out, f, nil, []string{"pool"})
+			case "context":
+				err = unite(&out, f, nil, nil)
 			default:
 				if string(f.value) == "null" {
 					out.remove(f.name)
@@ -124,6 +126,8 @@ func unite(into *object, f field, lists, maps []string) error {
 	for _, one := range more {
 		old := have.get(one.name)
 		switch {
+		case string(one.value) == "null":
+			have.remove(one.name)
 		case old != nil && contains(lists, one.name):
 			have.set(one.name, join(old, one.value))
 		case old != nil && contains(maps, one.name):

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -129,7 +130,14 @@ func TestAResultArrivesDuringTheFirstWrite(t *testing.T) {
 	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done" {
 		t.Fatalf("%v", got.Steps[2].Events)
 	}
-	// It is still to be done, without anybody asking for it.
+	// It is still to be done, without anybody asking for it. R2 takes one write
+	// a second for a key, so this one comes too early and is made again.
+	f.r2.Spacing = time.Second
+	if err := s.writeBack(f.ctx, p.id); !errors.Is(err, errUnavailable) {
+		t.Fatalf("too early: %v", err)
+	}
+	time.Sleep(time.Second)
+	f.now(p.id, finalSet)
 	f.ok(s.writeBack(f.ctx, p.id))
 	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done agent_signal.result" {
 		t.Fatalf("%v", got.Steps[2].Events)
@@ -286,6 +294,18 @@ func TestADeletedSource(t *testing.T) {
 		f.ok(err)
 		if report.Closed != 1 || report.Waiting != 1 {
 			t.Fatalf("%+v", report)
+		}
+		// Nothing goes before the snapshot is there.
+		f.upload(s, p.id)
+		f.r2.Break(func(s3test.Request) *s3test.Fault { return &s3test.Fault{Status: 503, Code: "SlowDown"} })
+		f.now(p.id, finalSet)
+		if err = s.writeBack(f.ctx, p.id); err == nil {
+			t.Fatal("written")
+		}
+		f.r2.Break(nil)
+		f.upload(s, p.id)
+		if len(f.s3.Keys(rootOf(p.id))) == 0 {
+			t.Fatal("the only copy is gone")
 		}
 		f.store(s, p.id)
 		got := f.snapshot(p.id)

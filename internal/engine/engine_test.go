@@ -70,6 +70,7 @@ type world struct {
 	snapshots map[string]object
 
 	recorder Recorder
+	traced   func() bool
 }
 
 type (
