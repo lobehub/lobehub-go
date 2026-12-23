@@ -44,6 +44,12 @@
 {"kind":"date","input":"9999-12-31T23:59:59.999Z","output":"9999-12-31T23:59:59.999Z"}
 {"kind":"date","input":"2026-00-10","output":null}
 {"kind":"date","input":"2026-01-00","output":null}
+{"kind":"date","input":"2023/05/08 (Mon) 02:41","output":"2023-05-08T02:41:00.000Z"}
+{"kind":"date","input":"2023-05-08 (Mon)","output":"2023-05-08T00:00:00.000Z"}
+{"kind":"date","input":"(x) 2023/5/8 2:41","output":"2023-05-08T02:41:00.000Z"}
+{"kind":"date","input":"2023/05/08 (a (b)) 02:41","output":"2023-05-08T02:41:00.000Z"}
+{"kind":"date","input":"2023/05/08(Mon)02:41","output":"2023-05-08T02:41:00.000Z"}
+{"kind":"date","input":"2023-05-08T02:41:00Z (x)","output":null}
 {"kind":"fixed","input":-1.405517514795065,"output":["-1.4","-1","-1"]}
 {"kind":"text","input":["t中\ud83d","",0,0],"output":["t中\ud83d","t中\ud83d","t中\ud83d","t中\ud83d","t中\ud83d","t中\ud83d","中","t中\ud83d|","t中\ud83d","t中\ud83d"]}
 {"kind":"partial","input":"-","output":null}

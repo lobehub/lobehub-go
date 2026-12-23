@@ -264,8 +264,10 @@ runtime are `refused`.
   "bytes": 123}` with the response headers, or `null` when the request failed.
 
 How responses are read is compared the same way, with recorded answers instead
-of a network. After a change of the OSS revision, record the references again:
+of a network. After a change of the OSS revision, record the references and
+contexts again:
 
 ```sh
 scripts/record-parity.sh <LobeHub checkout at scripts/oss-revision>
+scripts/record-contexts.sh <LobeHub checkout at scripts/oss-revision>
 ```
