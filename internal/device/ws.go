@@ -136,7 +136,7 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			defer stream.Close()
 			var out response
 			if err = stream.Call(ctx, p.Type, req, &out); err != nil {
-				return response{Error: "bridge_rejected"}
+				return response{Error: remoteReason(err)}
 			}
 			if p.Type == "lookup" {
 				if out.Info.Target != req.Target {
@@ -148,6 +148,20 @@ func RegisterRemote(ctx context.Context, mux *http.ServeMux, token string, pool 
 			return out
 		})
 	})
+}
+
+// remoteReason tells a Worker why the bridge did not do something. The reasons
+// of the peer are the ones of a Go Device Hub. Without one, a call that was to
+// be dispatched may have reached the device.
+func remoteReason(err error) string {
+	var refused *bridge.Rejection
+	switch {
+	case errors.As(err, &refused) && validID(refused.Code):
+		return refused.Code
+	case errors.Is(err, bridge.ErrTooLarge):
+		return TooLarge
+	}
+	return "bridge_rejected"
 }
 
 // Return the dispatch whose completed result could not be written. A

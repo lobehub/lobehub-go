@@ -4,6 +4,7 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -26,9 +27,14 @@ const (
 	path           = "/internal/loop/v1/ws"
 	handshakeLimit = 6 * time.Second
 	responseLimit  = 35 * time.Second
+	// maxFrame is the largest frame in either direction. A device call or its
+	// result may be as large as one message to a Durable Object can be.
 	maxFrame       = 1 << 20
-	maxPeers       = 4096
-	maxConcurrent  = 32
+	maxDeviceFrame = 32 << 20
+	// replySlack is for what surrounds a result that is as large as it can be.
+	replySlack    = 64 << 10
+	maxPeers      = 4096
+	maxConcurrent = 32
 )
 
 type Config struct {
@@ -118,7 +124,21 @@ var (
 	ErrBusy        = errors.New("bridge backpressure")
 	ErrProtocol    = errors.New("invalid bridge response")
 	ErrAuth        = errors.New("bridge authorization rejected")
+	// ErrTooLarge means that the frame did not leave this process.
+	ErrTooLarge = fmt.Errorf("%w: frame too large", ErrBusy)
 )
+
+// Rejection is what the peer answered instead of doing something.
+type Rejection struct{ Kind, Code string }
+
+func (r *Rejection) Error() string { return "bridge rejected " + r.Kind + ": " + r.Code }
+
+func (c Config) frameLimit() int {
+	if c.Role == "device" {
+		return maxDeviceFrame
+	}
+	return maxFrame
+}
 
 func New(cfg Config) (*Pool, error) {
 	u, err := url.Parse(cfg.URL)
@@ -347,7 +367,8 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		}
 		return nil, ErrUnavailable
 	}
-	ws.SetReadLimit(maxFrame)
+	limit := p.cfg.frameLimit()
+	ws.SetReadLimit(int64(limit + replySlack))
 	var hello struct {
 		Capabilities               []string
 		Type, Role                 string
@@ -359,7 +380,7 @@ func (link *peer) connect(ctx context.Context, p *Pool) (*socket, error) {
 		ws.CloseNow()
 		return nil, ErrProtocol
 	}
-	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, maxFrame), window: min(4*maxFrame, hello.WindowBytes), pending: map[string]chan reply{}, writer: make(chan struct{}, 1), done: make(chan struct{})}
+	c := &socket{pool: p, ws: ws, cap: min(hello.MaxFrameBytes, limit), window: min(max(4*maxFrame, 2*limit), hello.WindowBytes), pending: map[string]chan reply{}, writer: make(chan struct{}, 1), done: make(chan struct{})}
 	c.capabilities = hello.Capabilities
 	c.link = link
 	p.mu.Lock()
@@ -447,7 +468,8 @@ func (c *socket) send(ctx context.Context, raw []byte) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	write, cancel := context.WithTimeout(c.pool.ctx, handshakeLimit)
+	// A large frame gets a second more for each MiB.
+	write, cancel := context.WithTimeout(c.pool.ctx, handshakeLimit+time.Duration(len(raw)>>20)*time.Second)
 	defer cancel()
 	if err := c.ws.Write(write, websocket.MessageText, raw); err != nil {
 		c.fail()
@@ -460,8 +482,12 @@ func (c *socket) send(ctx context.Context, raw []byte) error {
 
 func (c *socket) exchange(ctx context.Context, id string, raw []byte) (reply, error) {
 	ch := make(chan reply, 1)
+	if len(raw) > c.cap {
+		c.pool.busy.Add(1)
+		return reply{}, ErrTooLarge
+	}
 	c.mu.Lock()
-	if len(raw) > c.cap || c.bytes+len(raw) > c.window || len(c.pending) >= maxConcurrent {
+	if c.bytes+len(raw) > c.window || len(c.pending) >= maxConcurrent {
 		c.mu.Unlock()
 		c.pool.busy.Add(1)
 		return reply{}, ErrBusy
@@ -514,7 +540,7 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 	if kind == "open" && request.Seq == 1 && s.openID != "" {
 		request.ID = s.openID
 	}
-	raw, err := json.Marshal(request)
+	raw, err := Encode(request)
 	if err != nil {
 		return err
 	}
@@ -551,7 +577,7 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 					return ErrProtocol
 				}
 				request.Payload = binding.ProbePayload()
-				raw, err = json.Marshal(request)
+				raw, err = Encode(request)
 				if err != nil {
 					return err
 				}
@@ -563,7 +589,7 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 		}
 		if ack.Type == "reject" {
 			s.pool.declined.Add(1)
-			return fmt.Errorf("bridge rejected %s: %.64s", kind, ack.Code)
+			return &Rejection{kind, ack.Code}
 		}
 		if ack.Type != "ack" || ack.Seq != request.Seq {
 			return ErrProtocol
@@ -578,4 +604,14 @@ func (s *Stream) Call(ctx context.Context, kind string, payload, out any) error 
 		return nil
 	}
 	return ErrUnavailable
+}
+
+// Encode leaves HTML as it is. Escaping makes a source file up to six times as
+// long, and it might not fit into a frame then.
+func Encode(value any) ([]byte, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), err
 }

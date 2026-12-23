@@ -14,6 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/lobehub/lobehub-go/internal/bridge"
 )
 
 // Reasons of a Refusal that say for certain what became of a call.
@@ -25,6 +27,8 @@ const (
 	StaleRoute   = "stale_route"
 	// Invalid refuses a call that no device can take.
 	Invalid = "invalid_request"
+	// TooLarge refuses a call that no message can carry.
+	TooLarge = "too_large"
 )
 
 const (
@@ -59,19 +63,22 @@ type Info struct {
 
 type Request struct {
 	Target
-	CandidateIDs     []string        `json:"candidateIds,omitempty"`
-	Authority        string          `json:"authority,omitempty"`
-	RouteVersion     uint64          `json:"routeVersion,omitempty"`
-	SessionEpoch     uint64          `json:"sessionEpoch"`
-	OperationID      string          `json:"operationId"`
-	ToolCallID       string          `json:"toolCallId"`
-	ActionID         string          `json:"actionId"`
-	DispatchID       string          `json:"dispatchId"`
-	ToolName         string          `json:"toolName"`
-	Identifier       string          `json:"identifier,omitempty"`
-	Arguments        json.RawMessage `json:"arguments,omitempty"`
-	DeadlineMS       int64           `json:"deadlineMs"`
-	CapabilitiesHash string          `json:"capabilitiesHash,omitempty"`
+	CandidateIDs []string        `json:"candidateIds,omitempty"`
+	Authority    string          `json:"authority,omitempty"`
+	RouteVersion uint64          `json:"routeVersion,omitempty"`
+	SessionEpoch uint64          `json:"sessionEpoch"`
+	OperationID  string          `json:"operationId"`
+	ToolCallID   string          `json:"toolCallId"`
+	ActionID     string          `json:"actionId"`
+	DispatchID   string          `json:"dispatchId"`
+	ToolName     string          `json:"toolName"`
+	Identifier   string          `json:"identifier,omitempty"`
+	Arguments    json.RawMessage `json:"arguments,omitempty"`
+	DeadlineMS   int64           `json:"deadlineMs"`
+	// TimeoutMS is what the device is told. The Go Device Hub tells it the time
+	// that is left instead.
+	TimeoutMS        int64  `json:"timeoutMs,omitempty"`
+	CapabilitiesHash string `json:"capabilitiesHash,omitempty"`
 }
 
 type Result struct {
@@ -154,7 +161,11 @@ func (c Client) call(ctx context.Context, kind string, r Request) (response, err
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(maxRPC)
-	if err := wsjson.Write(start, ws, packet{kind, r}); err != nil {
+	raw, err := bridge.Encode(packet{kind, r})
+	if err != nil {
+		return out, err
+	}
+	if err := ws.Write(start, websocket.MessageText, raw); err != nil {
 		return out, err
 	}
 	read, stop := context.WithTimeout(ctx, callTimeout+handshakeTimeout)
