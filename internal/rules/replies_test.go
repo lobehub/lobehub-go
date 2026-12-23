@@ -8,6 +8,8 @@ import (
 
 const testNow = "2026-03-04T05:06:07.089Z"
 
+var testClock = js.ParseDate(testNow)
+
 func outputOf(value any) *Output {
 	o := js.AsObject(value)
 	return &Output{

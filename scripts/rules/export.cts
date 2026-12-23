@@ -16,4 +16,13 @@ write('error_codes.json', {
   aliases: CODE_ALIASES,
   retryable: Object.fromEntries(Object.values(ERROR_CODE_SPECS).map((spec: any) => [spec.code, spec.retryable])),
 });
+const prompts = loadInternals('packages/prompts/src/prompts/compressContext/index.ts', ['SNAPSHOT_OPENING', 'TRANSCRIPT_TAGS_RULE', 'firstCompressionInstruction', 'keptRecentHistoryInstruction', 'updateInstruction']);
+write('compression.json', {
+  first: prompts.firstCompressionInstruction,
+  kept: prompts.keptRecentHistoryInstruction,
+  opening: prompts.SNAPSHOT_OPENING,
+  system: load('packages/prompts/src/prompts/compressContext/index.ts').compressContextSystemPrompt,
+  tags: prompts.TRANSCRIPT_TAGS_RULE,
+  update: prompts.updateInstruction,
+});
 process.exit(0);

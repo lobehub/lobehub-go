@@ -1,0 +1,90 @@
+package rules
+
+import (
+	"testing"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+)
+
+func modelOf(value any) Model {
+	return Model{js.AsString(get(value, "provider")), js.AsString(get(value, "model"))}
+}
+
+func TestCompression(t *testing.T) {
+	compare(t, "compression", map[string]answer{
+		"request": func(in *js.Object) (any, error) {
+			return RequestTokens(messagesOf(in), array(in.Get("tools"))), nil
+		},
+		"context": func(in *js.Object) (any, error) {
+			var totals []any
+			for _, count := range countMessages(messagesOf(in), stringsOf(in.Get("previews"))) {
+				totals = append(totals, count.total())
+			}
+			return totals, nil
+		},
+		"previews": func(in *js.Object) (any, error) {
+			return list(PlanPreviews(messagesOf(in), array(in.Get("tools")), in.Get("threshold").(float64))), nil
+		},
+		"threshold": func(in *js.Object) (any, error) {
+			threshold := CompressionThreshold(in.Get("window"), messagesOf(in))
+			return []any{threshold, KeepRecentTokens(threshold)}, nil
+		},
+		"choose": func(in *js.Object) (any, error) {
+			rates := array(in.Get("rates"))
+			choice := ChooseCompression(CompressionInput{
+				Accounting: js.AsObject(in.Get("accounting")), Messages: messagesOf(in), Previews: stringsOf(in.Get("previews")),
+				Window: in.Get("window"), Model: modelOf(in.Get("model")), PendingID: js.AsString(in.Get("pendingId")),
+				Summarizer: modelOf(in.Get("summarizer")), ModelRate: rates[0], SummarizerRate: rates[1], Now: testClock,
+			})
+			if choice == nil {
+				return nil, nil
+			}
+			cache := js.Obj()
+			if choice.Cache.Gap != nil {
+				cache.Set("gapMs", choice.Cache.Gap)
+			}
+			cache.Set("ttlMs", choice.Cache.TTL).Set("warm", choice.Cache.Warm)
+			return js.Obj("cache", cache, "cheapModelOnly", choice.CheapOnly, "tokens", choice.Tokens), nil
+		},
+		"compress": func(in *js.Object) (any, error) {
+			plan := PlanSummary(messagesOf(in), array(in.Get("rows")), in.Get("threadId"), in.Get("keep").(float64))
+			if plan == nil {
+				return nil, nil
+			}
+			choice := Compression{Cache: Cache{Warm: in.Get("warm") == true}, CheapOnly: in.Get("cheapOnly") == true}
+			attempts := []any{}
+			var instruction, hasKept any
+			for _, attempt := range SummaryAttempts(choice, modelOf(in.Get("model")), modelOf(in.Get("summarizer")), in.Get("toolChoice")) {
+				attempts = append(attempts, js.Obj("strategy", attempt.Strategy, "model", attempt.Model.ID, "provider", attempt.Model.Provider))
+				if attempt.Strategy == "warm_prefix" {
+					instruction = plan.Instruction()
+				} else {
+					hasKept = len(plan.Kept) > 0 || plan.User != nil
+				}
+			}
+			out := js.Obj("attempts", attempts, "groupIds", list(plan.SourceGroupIDs), "hasKept", hasKept, "instruction", instruction, "messageIds", list(plan.MessageIDs))
+			if len(attempts) > 0 {
+				out.Set("messages", plan.Messages(array(in.Get("stored")), "new")).Set("parentId", coalesce(plan.ParentID, nil))
+			}
+			return out, nil
+		},
+		"summarize": func(in *js.Object) (any, error) {
+			plan := &SummaryPlan{}
+			if in.Get("kept") == true {
+				plan.User = js.Obj()
+			}
+			return plan.Request(messagesOf(in), js.AsString(in.Get("existing"))), nil
+		},
+		"resources": func(in *js.Object) (any, error) {
+			return orNull(CompressionResources(messagesOf(in), array(in.Get("previous")))), nil
+		},
+		"rate": func(in *js.Object) (any, error) { return InputRate(in), nil },
+		"summaryModel": func(in *js.Object) (any, error) {
+			model := SummaryModel(in.Get("settings"), in.Get("deployment"), Model{})
+			if model == (Model{}) {
+				return nil, nil
+			}
+			return js.Obj("model", model.ID, "provider", model.Provider), nil
+		},
+	})
+}
