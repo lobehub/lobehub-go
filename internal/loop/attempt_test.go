@@ -9,14 +9,14 @@ import (
 )
 
 func TestRetryRequiresPositiveRejection(t *testing.T) {
-	for _, reason := range []string{"context_length_exceeded", "unsupported_feature", "rate_limited", "plan_changed"} {
+	for _, reason := range []string{"context_length_exceeded", "unsupported_feature", "plan_changed"} {
 		for _, test := range []struct {
 			state string
 			run   *v1.RunRecord
 		}{
 			{"unknown", &v1.RunRecord{ErrorClass: "provider_error"}},
 			{"sent", &v1.RunRecord{ErrorClass: "provider_error"}},
-			{"not_sent", &v1.RunRecord{ErrorClass: "transport"}},
+			{"not_sent", &v1.RunRecord{ErrorClass: "sequence"}},
 			{"rejected", &v1.RunRecord{ErrorClass: "provider_error", Response: &v1.ModelMessage{Content: "x"}}},
 			{"not_sent", &v1.RunRecord{ErrorClass: "provider_error", Response: &v1.ModelMessage{Reasoning: "x"}}},
 			{"rejected", &v1.RunRecord{ErrorClass: "provider_error", Response: &v1.ModelMessage{ToolCalls: []*v1.ToolCall{{}}}}},
@@ -30,14 +30,66 @@ func TestRetryRequiresPositiveRejection(t *testing.T) {
 	}
 	var p Policy
 	var delays []time.Duration
-	for _, reason := range []string{"rate_limited", "rate_limited", "rate_limited", "unsupported_feature", "unsupported_feature", "plan_changed", "plan_changed", "context_length_exceeded", "context_length_exceeded", "context_length_exceeded", "wrong"} {
+	for _, reason := range []string{"unsupported_feature", "unsupported_feature", "plan_changed", "plan_changed", "context_length_exceeded", "context_length_exceeded", "context_length_exceeded", "wrong"} {
 		d := p.After(&v1.RunRecord{ErrorClass: "provider_error"}, &v1.RequestEvidence{Disposition: "not_sent", ErrorClass: reason})
 		if d.Retry {
 			delays = append(delays, d.Delay)
 		}
 	}
-	if !slices.Equal(delays, []time.Duration{time.Second, 2 * time.Second, 0, 0, 0, 0}) || p != (Policy{Repairs: 2, Portable: true, Refreshed: true, Backoffs: 2}) {
+	if !slices.Equal(delays, []time.Duration{0, 0, 0, 0}) || p != (Policy{Repairs: 2, Portable: true, Refreshed: true}) {
 		t.Fatal("no retry ceiling", delays, p)
+	}
+}
+func TestTransientFailuresBackOffLikeLegacy(t *testing.T) {
+	seconds := func(n ...int) (out []time.Duration) {
+		for _, v := range n {
+			out = append(out, time.Duration(v)*time.Second)
+		}
+		return out
+	}
+	five := seconds(1, 2, 4, 8, 16)
+	partial := &v1.ModelMessage{Content: "partial", ToolCalls: []*v1.ToolCall{{}}}
+	for _, test := range []struct {
+		name, provider, class, state, evidence, mapping string
+		response                                        *v1.ModelMessage
+		usage                                           *v1.TokenUsage
+		want                                            []time.Duration
+	}{
+		{name: "host verdict", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"retry":true,"status":200}`, want: five},
+		{name: "host refusal", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"retry":false,"status":503}`},
+		{name: "5xx", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":503}`, want: five},
+		{name: "request timeout", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":408}`, want: five},
+		{name: "connection", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{}`, want: five},
+		{name: "after output", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":502}`, response: partial, usage: &v1.TokenUsage{InputTokens: proto.Uint64(9)}, want: five},
+		{name: "unexplained stream error", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":200}`},
+		{name: "invalid", class: "provider_error", state: "rejected", evidence: "provider_error", mapping: `{"status":401}`},
+		{name: "rate limit", class: "provider_error", state: "rejected", evidence: "rate_limited", mapping: `{"status":429}`, want: five},
+		{name: "adapter lost", class: "transport", want: five},
+		{name: "adapter refused", class: "adapter_refused"},
+		{name: "official", provider: "lobehub", class: "provider_error", state: "unknown", evidence: "provider_error", mapping: `{"status":503}`},
+		{name: "official limit", provider: "lobehub", class: "provider_error", state: "rejected", evidence: "rate_limited", mapping: `{"status":429}`},
+		{name: "network empty", provider: "lobehub", class: "provider_error", state: "unknown", evidence: "network_empty", want: seconds(1, 2, 4)},
+		{name: "empty", class: "provider_error", state: "unknown", evidence: "empty", mapping: `{"status":200}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var p Policy
+			var delays []time.Duration
+			for range 8 {
+				var e *v1.RequestEvidence
+				if test.evidence != "" {
+					e = &v1.RequestEvidence{Disposition: test.state, ErrorClass: test.evidence, MappingJson: test.mapping}
+				}
+				if d := p.After(&v1.RunRecord{Provider: test.provider, ErrorClass: test.class, Response: test.response, Usage: test.usage}, e); d.Retry {
+					delays = append(delays, d.Delay)
+				}
+			}
+			if !slices.Equal(delays, test.want) {
+				t.Fatal("wrong schedule", delays)
+			}
+		})
+	}
+	if (&Policy{Backoffs: 20}).delay() != 30*time.Second {
+		t.Fatal("backoff has no ceiling")
 	}
 }
 func TestUsageAuthorityAndPartialCounters(t *testing.T) {

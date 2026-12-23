@@ -3,6 +3,7 @@
 package loop
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -22,10 +23,74 @@ type Decision struct {
 	OmitSampler    string
 }
 
+// The official route is retried by its own relay.
+const officialProvider = "lobehub"
+
+const (
+	transientRetries    = 5
+	networkEmptyRetries = 3
+	transientDelayMax   = 30 * time.Second
+)
+
+func (p *Policy) delay() time.Duration {
+	return min(time.Second<<min(p.Backoffs, 5), transientDelayMax)
+}
+
+// transient returns how often a failure may be repeated unchanged. Partial
+// output does not matter: the next attempt replaces the draft, and the usage of
+// the failed one stays recorded.
+func transient(run *v1.RunRecord, evidence *v1.RequestEvidence) uint32 {
+	limit := uint32(transientRetries)
+	if run.Provider == officialProvider {
+		limit = 0
+	}
+	if run.ErrorClass == "transport" {
+		return limit
+	}
+	if run.ErrorClass != "provider_error" || evidence == nil {
+		return 0
+	}
+	switch evidence.ErrorClass {
+	case "network_empty":
+		return networkEmptyRetries
+	case "rate_limited":
+		return limit
+	case "provider_error":
+		if evidence.Disposition == "unknown" && unavailable(evidence.MappingJson) {
+			return limit
+		}
+	}
+	return 0
+}
+
+// unavailable follows the host's verdict when it gives one. Without it, only a
+// server status or the absence of any response identifies an outage.
+func unavailable(mapping string) bool {
+	var detail struct {
+		Retry  *bool `json:"retry"`
+		Status int   `json:"status"`
+	}
+	if mapping != "" && json.Unmarshal([]byte(mapping), &detail) != nil {
+		return false
+	}
+	if detail.Retry != nil {
+		return *detail.Retry
+	}
+	return detail.Status == 0 || detail.Status == 408 || detail.Status == 425 || detail.Status >= 500
+}
+
 func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision {
-	// A TCP error, early EOF, partial response or usage is not proof of
-	// rejection. Never infer a second billable attempt from an uncertain one.
-	if run == nil || run.ErrorClass == "" || evidence == nil || run.Response.GetContent() != "" || run.Response.GetReasoning() != "" || len(run.Response.GetToolCalls()) > 0 || run.Usage != nil || run.ErrorClass != "provider_error" {
+	if run == nil || run.ErrorClass == "" {
+		return Decision{}
+	}
+	if limit := transient(run, evidence); p.Backoffs < limit {
+		delay := p.delay()
+		p.Backoffs++
+		return Decision{Retry: true, Delay: delay}
+	}
+	// The remaining repairs change the request. They need proof that the
+	// provider refused the original one without producing anything.
+	if evidence == nil || run.Response.GetContent() != "" || run.Response.GetReasoning() != "" || len(run.Response.GetToolCalls()) > 0 || run.Usage != nil || run.ErrorClass != "provider_error" {
 		return Decision{}
 	}
 	if evidence.Disposition != "not_sent" && evidence.Disposition != "rejected" {
@@ -51,12 +116,6 @@ func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision
 		if !p.Portable {
 			p.Portable = true
 			return Decision{Retry: true}
-		}
-	case "rate_limited":
-		if p.Backoffs < 2 {
-			delay := time.Second << p.Backoffs
-			p.Backoffs++
-			return Decision{Retry: true, Delay: delay}
 		}
 	case "plan_changed":
 		if evidence.Disposition == "not_sent" && !p.Refreshed {

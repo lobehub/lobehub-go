@@ -21,7 +21,7 @@ func TestPhysicalAttempts(t *testing.T) {
 		reason   string
 	}{
 		{"overflow", 3, "stop"}, {"portable", 2, "stop"}, {"limit", 2, "stop"}, {"change", 2, "stop"},
-		{"stale", 1, "plan_changed"}, {"unknown", 1, "error"}, {"partial", 1, "error"}, {"metered", 1, "error"}, {"truncated", 1, "error"}, {"unshrinkable", 1, "context_budget"}, {"rejectRepeat", 2, "error"},
+		{"stale", 1, "plan_changed"}, {"unknown", 1, "error"}, {"unavailable", 2, "stop"}, {"dropped", 2, "stop"}, {"refused", 1, "error"}, {"partial", 1, "error"}, {"metered", 1, "error"}, {"truncated", 1, "error"}, {"unshrinkable", 1, "context_budget"}, {"rejectRepeat", 2, "error"},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
@@ -41,7 +41,15 @@ func TestPhysicalAttempts(t *testing.T) {
 				case "portable", "rejectRepeat":
 					return rejection(q, "unsupported_feature", "rejected")
 				case "unknown":
-					return rejection(q, "rate_limited", "unknown")
+					return rejection(q, "unsupported_feature", "unknown")
+				case "unavailable", "dropped", "refused":
+					res := rejection(q, "provider_error", "unknown")
+					res.Evidence.MappingJson = map[string]string{"unavailable": `{"status":503}`, "dropped": `{}`, "refused": `{"retry":false}`}[tc.scenario]
+					if tc.scenario == "dropped" {
+						res.TextDelta = "half an ans"
+						res.Usage = &v1.TokenUsage{TotalTokens: proto.Uint64(12)}
+					}
+					return res
 				case "limit":
 					return rejection(q, "rate_limited", "rejected")
 				case "change", "stale":
@@ -76,6 +84,9 @@ func TestPhysicalAttempts(t *testing.T) {
 			}
 			if tc.scenario == "unknown" && output.ContextJson != "" {
 				t.Fatal("uncertain dispatch replaced confirmed context")
+			}
+			if tc.scenario == "dropped" && (output.OutputText != "answer" || output.Runs[0].AttemptId != h.input[1].AttemptId) {
+				t.Fatal("the new attempt did not replace the interrupted draft", output.OutputText)
 			}
 			ids := map[string]bool{}
 			for i, q := range h.input {

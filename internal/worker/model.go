@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -92,8 +93,8 @@ func modelAttemptID(claimID string, seq uint64) string {
 	return fmt.Sprintf("attempt-%s-%d", claimID, seq)
 }
 
-// An iteration can have several model attempts only when the adapter
-// positively rules out an accepted invocation. Every dispatch is fenced
+// An iteration can have several model attempts: a refused request is repaired,
+// and an outage is retried like the legacy engine does. Every dispatch is fenced
 // before I/O and appears separately in the diagnostic log and cost ledger.
 func (t *turn) model(ctx context.Context) error {
 	j, d := t.j, t.state
@@ -239,9 +240,9 @@ func (t *turn) model(ctx context.Context) error {
 		}
 		// Keep the original inputs ahead of steers accepted while streaming.
 		t.metrics.modelRetries.Add(1)
-		// Recovery at this fence is conservative: never synthesize a replay.
+		// The failed attempt is over, so another worker may continue from here.
 		d.Pending = append(run.Inputs, d.Pending...)
-		if err = t.checkpoint(dispatched); err != nil {
+		if err = t.checkpoint(running); err != nil {
 			return err
 		}
 		j.Reconcile = decision.Refresh
@@ -487,8 +488,12 @@ func (t *turn) streamAttempt(parent context.Context, req *v1.StreamModelRequest,
 			}
 			f := frame.msg
 			if frame.err != nil {
-				if !complete && !errors.Is(frame.err, context.Canceled) {
+				// After a terminal frame the outcome is contradictory, not lost.
+				if !complete && rejection == nil && !miss && !errors.Is(frame.err, context.Canceled) {
 					run.ErrorClass = "transport"
+					if code := connect.CodeOf(frame.err); settled(frame.err) || code == connect.CodeUnauthenticated || code == connect.CodeUnimplemented || code == connect.CodeResourceExhausted {
+						run.ErrorClass = "adapter_refused"
+					}
 				}
 				return evidence
 			}
