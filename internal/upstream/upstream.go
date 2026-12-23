@@ -127,7 +127,7 @@ func (u *Upstream) chat(ctx context.Context, request *engine.Request, ch *channe
 			}
 			ch.call.Route.APIKey = token
 		}
-		converted, err := u.convert(ctx, ch)
+		converted, err := u.convert(ctx, request, ch)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (u *Upstream) chat(ctx context.Context, request *engine.Request, ch *channe
 
 // convert builds the request. One that cannot be built is an error the turn can
 // end with.
-func (u *Upstream) convert(ctx context.Context, ch *channel) (*provider.Request, error) {
+func (u *Upstream) convert(ctx context.Context, request *engine.Request, ch *channel) (*provider.Request, error) {
 	files := u.media.open(ctx)
 	ch.call.Assets = files
 	converted, err := provider.Convert(&ch.call)
@@ -165,6 +165,10 @@ func (u *Upstream) convert(ctx context.Context, ch *channel) (*provider.Request,
 	var unsupported *provider.UnsupportedError
 	if errors.As(err, &missing) || errors.As(err, &unsupported) {
 		return nil, misfit("%v", err)
+	}
+	if err == nil && request.Sent != nil {
+		// Only the body: the address and the headers belong to the deployment.
+		request.Sent(converted.Body)
 	}
 	return converted, err
 }

@@ -179,6 +179,32 @@ func TestCallRepeatsAndReads(t *testing.T) {
 	}
 }
 
+// The trace shows what the vendor got.
+func TestTheBodyIsToldBeforeItLeaves(t *testing.T) {
+	u, w, _ := lonely(t, nil, func(out http.ResponseWriter, r *http.Request) {
+		if r.URL.Host == "one" {
+			refuse(out, 401, "bad key")
+			return
+		}
+		greet(out)
+	})
+	key := js.Obj("apiKey", "sk-one")
+	request := ask(u.route("openai", `{"baseURL":"https://one/v1"}`, key), u.route("openai", `{"baseURL":"https://two/v1"}`, key))
+	var told []string
+	request.Sent = func(body []byte) {
+		if len(told) != len(w.said) {
+			t.Error("told after the request")
+		}
+		told = append(told, string(body))
+	}
+	if _, err := u.Call(t.Context(), request, none); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 2 || told[0] != w.said[0].body || told[1] != w.said[1].body {
+		t.Fatalf("told %q", told)
+	}
+}
+
 func TestSingleAttempt(t *testing.T) {
 	for _, api := range []string{"openai", "anthropic", "githubcopilot"} {
 		u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 429, "busy") })

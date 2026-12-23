@@ -41,7 +41,7 @@ func (u *Upstream) billed(ctx context.Context, request *engine.Request, emit fun
 		if err != nil {
 			return nil, err
 		}
-		converted, err := u.convert(ctx, ch)
+		converted, err := u.convert(ctx, request, ch)
 		if err != nil {
 			return nil, err
 		}

@@ -58,6 +58,8 @@ type Request struct {
 	StartedAt            time.Time
 	// Summary marks a request for a summary.
 	Summary bool
+	// Sent is told the body of every request before it leaves, unless it is nil.
+	Sent func(body []byte)
 }
 
 // Models sends requests to models. The error of a call that failed upstream is
