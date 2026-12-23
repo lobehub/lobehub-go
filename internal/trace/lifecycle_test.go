@@ -415,11 +415,16 @@ func TestAWorkerWithoutItsLeaseWritesNothing(t *testing.T) {
 	failed := make(chan error)
 	refused := func(script *redis.Script, args ...any) {
 		t.Helper()
-		before := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val()
+		record := func() map[string]string {
+			all := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val()
+			delete(all, "writeUntil") // The one that works renews it.
+			return all
+		}
+		before := record()
 		if got, err := slow.run(f.ctx, script, p.id, args...).Int(); err != nil || got != 0 {
 			t.Fatalf("%v %v", got, err)
 		}
-		if after := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val(); !maps.Equal(before, after) {
+		if after := record(); !maps.Equal(before, after) {
 			t.Fatalf("%v, then %v", before, after)
 		}
 	}

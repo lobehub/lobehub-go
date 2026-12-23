@@ -348,6 +348,14 @@ func partOf(step int, output string) engine.Part {
 // closed when it came.
 func (f *fixture) hold(server *s3test.Server, op string, n int) (arrived, release chan struct{}) {
 	arrived, release = make(chan struct{}), make(chan struct{})
+	f.t.Cleanup(func() {
+		// The server does not stop before its requests end.
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 	var mu sync.Mutex
 	server.Break(func(r s3test.Request) *s3test.Fault {
 		mu.Lock()
