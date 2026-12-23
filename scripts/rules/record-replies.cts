@@ -11,7 +11,7 @@ const NUMBERS = [0, 1, 7, 120, 0.1, 0.2, 3.3e-7, 1e9];
 const FIELDS = ['inputCachedTokens', 'inputCacheMissTokens', 'inputWriteCacheTokens', 'inputTextTokens', 'inputImageTokens', 'inputAudioTokens', 'inputVideoTokens', 'inputCitationTokens', 'inputToolTokens', 'outputTextTokens', 'outputImageTokens', 'outputAudioTokens', 'outputReasoningTokens', 'acceptedPredictionTokens', 'rejectedPredictionTokens', 'totalInputTokens', 'totalOutputTokens', 'totalTokens', 'cost'];
 const modelUsage = () => ({ ...Object.fromEntries(some(20, () => [pick(FIELDS), pick(NUMBERS)])), ...maybe({ totalInputTokens: () => int(999), totalTokens: () => int(999), cost: () => pick(NUMBERS), extra: () => 1 }, 0.6) });
 const IDS = ['c0', 'c1', 'c2', 'c3', 'c4'];
-const TOOLS = [['web', 'search'], ['web', 'open'], ['files', 'read'], ['none', 'x']];
+const TOOLS = [['web', 'search'], ['web', 'open'], ['files', 'read'], ['none', 'x'], ['web', 'once']];
 const ARGS = ['{"b":1,"a":2}', '{"a":2,"b":1}', '{"q":"x"}', '{}', ' oops ', 'oops', '', '{"é":1,"e":2,"E":3,"_":4,"-":5,"10":6,"9":7,"f":[{"b":1,"a":2}]}'];
 const call = (id: string) => {
   const [identifier, apiName] = pick(TOOLS);
@@ -27,7 +27,7 @@ const output = (toolsCalling: any[]) => ({
   ...maybe({ finishReason: () => pick(['stop', 'tool_calls', 'abort', '']) }, 0.8), ...maybe({ reasoning: () => maybe({ content: text, signature: () => 'sig' }, 0.7), usage: modelUsage }, 0.6), ...maybe({ executionSite: () => 'client', observationId: () => 'o', traceId: () => 't', speed: () => ({ tps: 12.5, ttft: 3 }), promptCache: () => ({ ttl: '5m' }), usageEstimated: () => true }, 0.3),
 });
 
-const MANIFESTS = { web: { api: [{ name: 'search', maxCallsPerOperation: 3 }, { name: 'open', maxCallsPerOperation: 0 }] }, files: { api: [{ name: 'read' }, { name: 'write', maxCallsPerOperation: 2.5 }] } };
+const MANIFESTS = { web: { api: [{ name: 'search', maxCallsPerOperation: 3 }, { name: 'open', maxCallsPerOperation: 0 }, { name: 'once', maxCallsPerOperation: 1 }] }, files: { api: [{ name: 'read' }, { name: 'write', maxCallsPerOperation: 2.5 }] } };
 const host = (messages: Record<string, unknown>) => ({
   operation: { operationId: 'op', stepIndex: 1, agentId: 'agent' },
   transports: { messages, stream: { publishChunk: async () => {}, publishEvent: async () => {} } },
@@ -48,11 +48,11 @@ const limits = async (input: any) => {
 const stateOf = (guard: any, messages: any[]) => ({ messages, operationToolSet: { manifestMap: MANIFESTS }, toolCallRepeatGuard: guard });
 
 /** One run whose tools answer the same or something new, flat or folded. */
-const simulate = async (turns: number, settings: { calls: () => any[]; news: number; share: number; steady?: boolean }) => {
+const simulate = async (turns: number, settings: { calls: () => any[]; news: number; share: number; steady?: boolean; shown?: number }) => {
   let guard: any;
   const messages: any[] = [{ id: 'u', role: 'user', content: 'go' }];
   for (let turn = 0; turn < turns; turn++) {
-    const input = { state: stateOf(guard, messages.slice(-5)), calls: settings.calls(), finishReason: chance(0.97) ? 'tool_calls' : 'abort' };
+    const input = { state: stateOf(guard, messages.slice(-(settings.shown ?? 5))), calls: settings.calls(), finishReason: chance(0.97) ? 'tool_calls' : 'abort' };
     const result = await limits(JSON.parse(JSON.stringify(input)));
     if (result.stop || result.refused.length > 0 || chance(settings.share)) await record('limits', input, limits);
     if (result.stop) return;
@@ -86,6 +86,9 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
   // A call over its budget next to one that keeps returning the same.
   const [spent, dull] = [{ id: 's', identifier: 'web', apiName: 'open', arguments: '{}' }, { id: 'd', identifier: 'files', apiName: 'read', arguments: '{}' }];
   for (const order of [[spent, dull], [dull, spent], [dull, { ...dull, id: 'e' }]]) await simulate(16, { calls: () => order, news: 0, share: 0.2, steady: true });
+  // What the history no longer shows does not count as seen.
+  for (const shown of [1, 2, 3]) await simulate(30, { calls: () => [pick([dull, { ...dull, id: 'e', arguments: '{"n":1}' }])], news: 0, share: 0.1, steady: true, shown });
+  for (const row of [{ role: 'tool' }, { role: 'assistant', tools: [{}] }, { role: 'assistant', tool_calls: [{}] }, { role: 'assistantGroup', children: [{ tools: [{}] }] }, { role: 'assistant' }]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, row]), origin: { sourceMessageId: 'u' } }, output: output([]) }, finalize);
   const guard = { counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 };
   for (const finishReason of ['tool_calls', 'abort']) for (const rounds of [1, 2]) await record('limits', { state: stateOf({ ...guard, overBudgetRounds: rounds }, []), calls: [{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }], finishReason }, limits);
   // The order localeCompare gives the keys of the arguments.
@@ -106,6 +109,7 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
     const state = { ...stateOf(undefined, messages), usage, cost, origin: maybe({ sourceMessageId: () => pick(['u', 'u', 'gone']) }, 0.9) };
     const contextAccounting = pick([undefined, { total: 5 }]);
     await record('final', { state, output: output(list), attempts: pick([undefined, 1, 3]), contextAccounting, keepReasoning: chance(0.5) }, finalize);
+    if (i % 10 === 0) await record('final', { state: stateOf({ counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 }, []), output: output([{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }]) }, finalize);
     await record('interrupted', { output: output(calls(1)), contextAccounting }, async (input: any) => {
       let update: any = null;
       await persistInterruptedCallLlmResult({ ...input, assistantMessageId: 'a', host: host({ update: async (_: string, value: any) => void (update = value) }) });

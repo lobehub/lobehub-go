@@ -83,9 +83,9 @@ func TestDecisions(t *testing.T) {
 		},
 		"reply": func(in *js.Object) (any, error) {
 			turn := turnOf(in)
-			steps, _, err := AfterReply(turn)
-			if err != nil {
-				return nil, err
+			steps, unknown, err := AfterReply(turn)
+			if err != nil || len(unknown) > 0 {
+				return unknown, err
 			}
 			instructions := []any{}
 			for _, step := range steps {
@@ -107,6 +107,7 @@ func TestDecisions(t *testing.T) {
 			}
 			return out.Set("type", "request_human_approve"), nil
 		},
+		"pendingRows": func(in *js.Object) (any, error) { return list(PendingRows(messagesOf(in))), nil },
 		"abort": func(in *js.Object) (any, error) {
 			calls, rows := PendingAtAbort(array(in.Get("messages")))
 			if len(calls) == 0 {

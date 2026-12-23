@@ -62,6 +62,12 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
       await record('settle', { content: 'x', error: { code, status } }, settle);
       await record('model', { provider: 'p', error: { code, status } }, model);
     }
+  for (const status of [...STATUSES, 501]) for (const message of ['x', 'billing', 'timeout', 'invalid']) {
+    for (const error of [{ status, message, errorType: 'ProviderBizError' }, { status, message }, { exception: { status, message } }, { exception: { statusCode: status, message } }]) await record('model', { provider: 'p', error }, model);
+    for (const error of [{ status, message }, { exception: { status, message } }]) await record('tool', { error, fallback: '' }, (input: any) => normalizeExecutionError(revive(input.error), input.fallback));
+  }
+  for (const message of ['4030 items', '4041 items']) await record('model', { provider: 'p', error: message }, model);
+  for (const content of ['a\nbbbb\nc', 'a\nbbbbb\nc', 'bbbb\nc', 'abc\nbbbbb']) await record('truncate', { content, limit: 4 }, (input: any) => truncateToolResult(input.content, input.limit));
   for (const field of ['status', 'statusCode']) for (const error of [{ [field]: 403 }, { error: { [field]: 403 } }, { errorBody: { error: { [field]: 403 } } }]) await record('settle', { content: 'x', error }, settle);
   for (const error of [{ message: 5 }, { error: { message: 5 } }, { message: 5, error: { message: 'inner' } }, {}]) await record('model', { provider: 'p', error }, model);
   for (const code of CODES) {

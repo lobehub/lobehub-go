@@ -21,7 +21,7 @@ const line = () => pick(['Fix the  \n build', 'Привет, мир', '你好，
 const body = () => (chance(0.4) ? line() : words(pick([20, 80, 200, 400])));
 const usage = () => maybe({ usage: () => ({ totalOutputTokens: pick([0, 50, 300, 900]) }), metadata: () => maybe({ usage: () => ({ totalOutputTokens: 70 }), compressionSummary: () => true, instruction: line }, 0.5) }, 0.3);
 const tool = (id: string) => ({ ...maybe({ id: () => id, apiName: () => pick(['search', 'read', '']), identifier: () => 'web', arguments: () => pick(['{"q":"x"}', words(30)]), type: () => 'builtin' }, 0.95), ...maybe({ thoughtSignature: () => 'c2ln', result: () => maybe({ content: body }, 0.9) }, 0.2) });
-const reasoning = () => pick([line(), { content: line(), signature: 'abc' }, null, {}]);
+const reasoning = () => pick(['', line(), { content: line(), signature: 'abc' }, null, {}]);
 const file = () => ({ id: pick(['f1', 'f2', 'f3']), name: 'a.csv', fileType: 'text/csv', size: 12, url: 'https://x/y', content: pick(['', line(), 'a,b\n'.repeat(1200), 'z'.repeat(4100), 'row '.repeat(1001), 'ab\n'.repeat(1300) + 'q'.repeat(4500) + '\nend', null]), ...maybe({ originalCharCount: () => pick([null, 3, 9000]) }, 0.3) });
 const media = () => some(2, () => ({ id: 'i', url: 'u', ...maybe({ alt: () => 'pic.png' }, 0.8) }));
 const block = () => ({ ...maybe({ content: body, reasoning }, 0.8), ...maybe({ tools: () => some(2, () => tool('t')) }, 0.6), ...usage() });
@@ -143,7 +143,7 @@ const resourceMessage = () => {
 };
 const older = () => pick([null, maybe({ modifiedFiles: () => some(25, () => `/e${int(30)}`), readFiles: () => some(25, () => `/e${int(30)}`), urls: () => ['https://a'], skills: () => pick([['One'], 'x']) })]);
 
-const unit = () => ({ name: pick(['textInput', 'textInput', 'textOutput']), ...pick([{ strategy: 'fixed', rate: 3 }, { strategy: 'tiered', tiers: pick([[{ rate: 1.25, upTo: 1 }, { rate: 2 }], []]) }, { strategy: 'lookup', lookup: { pricingParams: pick([['ttl'], ['size']]), prices: pick([{ '1h': 6, '5m': 4 }, { a: 7 }, {}]) } }, { strategy: 'other' }]) });
+const unit = () => ({ name: pick(['textInput', 'textInput', 'textOutput']), ...pick([{ strategy: 'fixed', rate: 3 }, { strategy: 'tiered', tiers: pick([[{ rate: 1.25, upTo: 1 }, { rate: 2 }], [{ rate: 2 }], []]) }, { strategy: 'lookup', lookup: { pricingParams: pick([['ttl'], ['size']]), prices: pick([{ '1h': 6, '5m': 4 }, { a: 7 }, {}]) } }, { strategy: 'other' }]) });
 const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () => 'p' }, 0.8);
 
 (async () => {
@@ -158,9 +158,11 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
   for (const tokens of [70_999, 71_000, 79_998, 79_999, 80_000, 80_001]) await early({}, {}, tokens);
   for (const total of [79_999, 80_000, 80_100]) for (const system of [0, 100]) for (const toolDefinition of [0, 100]) await early({ accounting: { bySource: { toolDefinition }, system, total } }, {}, 90_000);
   // The smallest history worth compressing, around every bound.
-  for (const window of [10_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const enough of [Math.min(Math.max(window * 0.075, 8000), window / 4)]) for (const step of [-1, 0, 1, 30]) {
-    const older = Array.from({ length: summaries }, (_, i) => ({ id: `g${i}`, role: 'compressedGroup', content: 'word word' }));
-    const messages = [...older, { id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: Math.floor((enough * (summaries ? 1.3 : 1)) / 1.25) + step } }, { id: 'now', role: 'user', content: 'more' }];
+  for (const window of [10_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const counted of [0, summaries]) for (const step of [-2, -1, 0, 1]) {
+    const older = Array.from({ length: summaries }, (_, i) => ({ id: `g${i}`, role: 'compressedGroup', content: words(100) }));
+    const threshold = Math.floor(window * (summaries > 0 ? 0.65 : 0.5));
+    const enough = Math.min(Math.max(Math.floor(threshold * 0.15), 8000), Math.floor(threshold * 0.5));
+    const messages = [...older, { id: 'q', role: 'user', content: words(90) }, { id: 'long', role: 'assistant', content: 'c', usage: { totalOutputTokens: Math.floor(enough / 1.25) - 90 - 100 * counted + step } }, { id: 'now', role: 'user', content: 'more' }];
     await record('choose', { ...idle, window, messages, accounting: { ...idle.accounting, total: window } }, choose);
   }
   for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
@@ -170,11 +172,21 @@ const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () 
   let edge = 4001;
   while (!isShorter(edge)) edge++;
   for (const length of [edge - 1, edge]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'z'.repeat(length) }] }], threshold: 0 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
+  // Rows of one token each: keep picks the cut, and only links between rows move it.
+  for (const link of [{ tool_call_id: 'c' }, { parentId: 'a' }, { tool_call_id: 'c', parentId: 'b' }, { tool_call_id: 'gone', parentId: 'z' }, {}])
+    for (let keep = 0; keep < 14; keep++)
+      await record('cut', { keep, rows: [{ id: 'q', role: 'user', content: 'x' }, { id: 'a', role: 'assistant', content: 'x', tools: [{ id: 'c' }] }, { id: 's', role: 'user', content: 'x' }, { id: 'b', role: 'assistant', content: 'x' }, { id: 'r', role: 'tool', content: 'x', ...link }, { id: 'z', role: 'user', content: 'x' }] }, (input: any) => findCompressionCutIndex(input.rows, input.keep));
   for (const id of ['msg_abc', 'é', '😀', 'x😀y', '\ud83d', 'a'.repeat(30)]) await record('files', { message: { id, imageList: [{ alt: 'a' }, {}], videoList: [{ alt: 'b' }], audioList: [{ alt: 'c' }], fileList: [file(), file()] }, previews: [] }, renderFiles);
+  for (const content of [undefined, null, '', ' ', 'word', line(), 'x'.repeat(60), 'x'.repeat(61), '😀'.repeat(60), '😀'.repeat(61)]) for (const toolNames of [undefined, [], ['a'], ['a', '', 'b']]) for (const keptRecentMessageCount of [0, 1, 3])
+    await record('instruction', { hasPreservedUserMessage: chance(0.5), keptRecentMessageCount, keptTailStart: { role: 'assistant', content, toolNames } }, (input: any) => compressContextPrefixInstruction(input).split(FIXED)[1]);
+  for (const size of [79_999, 80_000]) await record('summarize', { messages: [{ role: 'tool', content: 'old '.repeat(600) }, { role: 'tool', content: 'n'.repeat(size) }], existing: '', kept: false }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1].content);
+  await record('resources', { messages: [], previous: [Object.fromEntries(['modifiedFiles', 'readFiles', 'skills', 'urls'].map((kind) => [kind, Array.from({ length: 25 }, (_, i) => `${kind} ${i}`)]))] }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
   for (const roles of [['user'], ['assistant'], []]) await record('compress', { messages: roles.map((role) => ({ id: 'a', role, content: 'x' })), rows: [{ id: 'a', role: roles[0], content: 'x' }], threadId: null, keep: 0, warm: true, cheapOnly: false, model: MODELS[0], summarizer: null, stored: [] }, compress);
 
   for (let i = 0; i < rounds * 5; i++) {
     const cutRows = [...rowsOf(int(3)), ...rowsOf(int(2))].map((row, n) => ({ ...row, id: `r${n}`, was: row.id, ...(row.role !== 'tool' && chance(0.5) && { content: 'x' }) }));
+    // A message that arrived while the tools ran stands between a call and its result.
+    if (cutRows.length > 2 && chance(0.6)) cutRows.splice(1 + int(cutRows.length - 1), 0, { id: 'steer', role: pick(['user', 'assistant']), content: 'x' });
     const placed = new Map(cutRows.map((row) => [row.was, row.id]));
     for (const row of cutRows) if (row.parentId) row.parentId = chance(0.5) ? placed.get(row.parentId) : undefined;
     const sizes = countContextTokens({ messages: cutRows }).messages.map((m: any) => m.total).reverse();

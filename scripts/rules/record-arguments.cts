@@ -41,6 +41,8 @@ const manifests = () => Object.fromEntries(IDENTIFIERS.slice(0, 3).filter(() => 
   await record('parse', {}, (input: any) => parseToolArgs(input));
   for (const [key, make] of Object.entries(KEYWORDS))
     await record('partitionEmpty', { calls: [{ id: 'a', identifier: 'files', apiName: 'read' }], state: { operationToolSet: { manifestMap: { files: { api: [{ name: 'read', parameters: { [key]: make() } }] } } } } }, (input: any) => partitionEmptyArgumentsCalls(input.calls, input.state));
+  const lane = (id: string, path: string, apiName = 'write') => ({ id, identifier: 'files', apiName, arguments: JSON.stringify({ path }) });
+  await record('lanes', { calls: [lane('c1', '/a'), lane('c2', '/a'), lane('c3', '/b'), lane('c4', '', 'read'), lane('c5', '', 'read'), lane('c6', '/b')], state: { operationToolSet: { manifestMap: { files: { api: [{ name: 'write', serializeBy: 'path' }, { name: 'read', serializeBy: 'path' }] } } } } }, (input: any) => planBatchLanes(input.state, input.calls));
   for (let i = 0; i < rounds * 3; i++) {
     await record('sanitize', { arguments: args() }, (input: any) => sanitizeToolCallArguments(input.arguments));
     if (i % 3 === 0) await record('emptyText', call(), buildEmptyArgsToolContent);

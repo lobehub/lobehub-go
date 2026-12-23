@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,6 +83,18 @@ func TestCompression(t *testing.T) {
 				plan.User = js.Obj()
 			}
 			return get(plan.Request(messagesOf(in), js.AsString(in.Get("existing")))[1], "content"), nil
+		},
+		"instruction": func(in *js.Object) (any, error) {
+			first, tools := js.AsObject(in.Get("keptTailStart")), []any{}
+			for _, name := range array(first.Get("toolNames")) {
+				tools = append(tools, js.Obj("apiName", name))
+			}
+			plan := &SummaryPlan{Kept: slices.Repeat([]any{first.With("tools", tools)}, int(in.Get("keptRecentMessageCount").(float64)))}
+			if in.Get("hasPreservedUserMessage") == true {
+				plan.User = js.Obj("id", "user")
+			}
+			_, ending, _ := strings.Cut(plan.Instruction(), "closing remarks or questions.")
+			return ending, nil
 		},
 		"prompts": func(*js.Object) (any, error) {
 			plan := &SummaryPlan{}

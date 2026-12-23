@@ -3,12 +3,13 @@ const { chance, int, load, maybe, pick, record, rounds, some } = require('./kit.
 
 const { ToolNameResolver, setToolNameMaxLength } = load('packages/context-engine/src/engine/tools/ToolNameResolver.ts');
 const { parseToolNameMaxLength } = load('packages/const/src/plugin.ts');
+const { findCurrentTurnPendingToolMessages } = load('packages/agent-runtime/src/agents/pendingToolMessages.ts');
 const { GeneralChatAgent } = load('packages/agent-runtime/src/agents/GeneralChatAgent.ts');
 const names = new ToolNameResolver();
 
 const LONG = 'a-tool-with-a-very-long-identifier-indeed';
 const IDENTIFIERS = ['files', 'web', 'lobe-remote-device', 'lobe-activator', '中文 工具', 'dotted.name', LONG, 'Files'];
-const APIS = ['read', 'write', 'read', 'search_everything_there_is_to_find', 'api.v1/get', '读取', 'activateTools', 'listOnlineDevices', 'delete'];
+const APIS = ['read', 'write', 'read', 'search_everything_there_is_to_find', 'api.v1/get', '读取', 'activateTools', 'listOnlineDevices', 'delete', 'zip9a0'];
 const TYPES = [undefined, 'builtin', 'default', 'mcp', 'my type', '', null];
 const schema = () => pick([undefined, { type: 'object', required: [] }, { type: 'object', required: ['a'] }]);
 const api = () => ({ name: pick(APIS), ...maybe({ parameters: schema }, 0.6), ...maybe({ humanIntervention: () => pick(['never', 'required', 'always']) }, 0.4) });
@@ -69,7 +70,7 @@ const history = () => {
   const map = { web: { api: [{ name: 'read' }, { name: 'write' }] }, files: { api: [{ name: 'read' }] } };
   for (let set = 1; set < 16; set++)
     for (const unresolvedToolFeedbackRounds of [0, 1, 2])
-      for (const plan of [{ execution: { kind: 'device', deviceId: 'd1' } }, {}]) {
+      for (const plan of set & 4 ? [{ execution: { kind: 'device', deviceId: 'd1' } }, { execution: { kind: 'device-wakeable', deviceId: 'd2' } }, { execution: { kind: 'device-unrouted', reason: 'bound-device-offline' } }, { execution: { kind: 'device-unrouted', reason: 'other' } }, { execution: { kind: 'sandbox' } }, {}] : [{}]) {
         const calls = reasons.filter((_, i) => set & (1 << i)).map((name, i) => ({ id: `c${i}`, type: 'function', function: { name, arguments: '{}' } }));
         const state = { messages: [], plan, unresolvedToolFeedbackRounds, operationToolSet: { manifestMap: map, tools: ['files____read', 'lobe-activator____activateTools'].map((name) => ({ function: { name } })) } };
         await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state, maxLength: 64 }, decide);
@@ -99,6 +100,7 @@ const history = () => {
       const next: any = await decide({ config: {}, context: { phase: pick(['tool_result', 'tools_batch_result']), payload: {} }, state: input });
       return next.type === 'request_human_approve' ? next : null;
     });
+    await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
     await record('abort', { messages }, async (input: any) => {
       const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });
       if (next.type === 'finish') return null;

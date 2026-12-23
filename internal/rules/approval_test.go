@@ -2,6 +2,7 @@ package rules
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -64,6 +65,10 @@ func TestUnknownAuditAsks(t *testing.T) {
 		if err != nil || got != (Approval{want, "newAudit"}) {
 			t.Errorf("%s: %+v, %v", mode, got, err)
 		}
+	}
+	steps, unknown, err := AfterReply(&Turn{Calls: []any{call}, Manifests: manifests, Policy: &Policy{}})
+	if err != nil || len(steps) != 1 || steps[0].Kind != StepAsk || !slices.Equal(unknown, []string{"newAudit"}) {
+		t.Errorf("%+v, %v, %v", steps, unknown, err)
 	}
 }
 
