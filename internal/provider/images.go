@@ -128,6 +128,9 @@ func (c *conversion) resolveImage(uri string) (*inlineImage, error) {
 		}
 		name = "data:" + mime
 	} else if isRemoteURL(uri) {
+		if !isURL(uri) {
+			return nil, undownloaded(errors.New("Fetch failed: Invalid URL"), DownloadLimit, "ProviderBizError")
+		}
 		if c.Assets != nil {
 			asset, found = c.Assets.Asset(uri, Picture)
 		}

@@ -45,6 +45,21 @@ type Options struct {
 	ToolActivationContext *js.Object
 }
 
+// RuntimeOf is the id of the TypeScript runtime that serves a channel. The
+// provider that sells models itself keeps its own, whatever api type a channel
+// of it has.
+func RuntimeOf(provider, apiType string) string {
+	switch {
+	case provider == "lobehub":
+		return provider
+	case apiType == "azureopenai":
+		return "azure"
+	case apiType == "azure":
+		return "azureai"
+	}
+	return apiType
+}
+
 // Route is the selected upstream channel.
 type Route struct {
 	Provider string

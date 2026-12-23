@@ -29,21 +29,6 @@ type channel struct {
 	retries int
 }
 
-// hosted is the provider that sells models itself. Its id stays, whatever api
-// type a channel has.
-const hosted = "lobehub"
-
-// runtimeOf is the id of the TypeScript runtime that serves an api type.
-func runtimeOf(apiType string) string {
-	switch apiType {
-	case "azureopenai":
-		return "azure"
-	case "azure":
-		return "azureai"
-	}
-	return apiType
-}
-
 // prepare builds the call for a route.
 func (u *Upstream) prepare(ctx context.Context, request *engine.Request, route *loopv1.ModelRoute) (*channel, error) {
 	options, err := parseObject(route.GetOptionsJson(), "options_json")
@@ -55,10 +40,6 @@ func (u *Upstream) prepare(ctx context.Context, request *engine.Request, route *
 		return nil, err
 	}
 	api := route.GetApiType()
-	id := route.GetProvider()
-	if id != hosted {
-		id = runtimeOf(api)
-	}
 	payload := request.Payload
 	if own := request.Route.GetModel(); route.GetModel() != "" && route.GetModel() != own && payload.Get("model") == own {
 		payload = payload.With("model", route.GetModel())
@@ -70,7 +51,7 @@ func (u *Upstream) prepare(ctx context.Context, request *engine.Request, route *
 			User: scope.GetUserId(), TopicID: scope.GetTopicId(), SessionID: randomUUID(), ToolActivationContext: request.Activations,
 		},
 		Route: provider.Route{
-			Provider: id, APIType: api, RouterID: route.GetRouterId(), ChannelID: route.GetChannelId(),
+			Provider: provider.RuntimeOf(route.GetProvider(), api), APIType: api, RouterID: route.GetRouterId(), ChannelID: route.GetChannelId(),
 			Options: options, Rewrites: rewrites,
 		},
 		Env:     u.environment,

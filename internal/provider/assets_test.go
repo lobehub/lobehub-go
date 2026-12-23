@@ -2,6 +2,7 @@ package provider
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -55,5 +56,22 @@ func TestLinkBeforeContent(t *testing.T) {
 	var missing *MissingError
 	if !errors.As(err, &missing) || len(missing.Inputs) != 1 || missing.Inputs[0] != "assets[https://files.example/a].head" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A gateway of the user's own is a route of its own: which API a model uses is
+// the gateway's rule, not the one of the OpenAI runtime it forwards to.
+func TestGatewayModelsUseResponses(t *testing.T) {
+	for _, gateway := range []string{"aihubmix", "newapi", "lobebase", "opencodezen"} {
+		for model, path := range map[string]string{
+			"gpt-4o-2024-11-20": "/v1/responses", "o3-mini": "/v1/responses", "gpt-image": "/v1/chat/completions", "qwen-max": "/v1/chat/completions",
+		} {
+			call := mediaCall(gateway, model, "text", nil)
+			call.Route.Options = js.Obj("baseURL", "https://relay.test/v1")
+			sent, err := Convert(call)
+			if err != nil || !strings.HasSuffix(sent.URL, path) {
+				t.Errorf("%s %s: %v %v", gateway, model, sent, err)
+			}
+		}
 	}
 }

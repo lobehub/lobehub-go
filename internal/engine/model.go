@@ -312,6 +312,7 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 		completion, err := t.call(ctx, p, &Request{
 			Turn: t.id, LLMCall: t.Call.ID, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
+			Closing: t.Forced != "",
 		})
 		if err == nil || errors.Is(err, errStopped) {
 			t.keepImages(ctx, completion)
@@ -445,13 +446,12 @@ func (t *turn) retry(ctx context.Context, p *prompt, completion *provider.Comple
 
 // pause waits unless the user stops the turn.
 func (t *turn) pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
+	over := t.After(wait)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-timer.C:
+		case <-over:
 			return nil
 		case <-t.signaled:
 			if err := t.hear(ctx); err != nil {

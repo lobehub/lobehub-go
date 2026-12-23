@@ -101,7 +101,15 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     return pick([`lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:`, 'raw']);
   };
   const assets: Record<string, any> = {};
+  // Addresses that are not a file on a server: no content, no type, not base64, or no URL at all.
+  const ODD = [
+    '', ...['text/x-python', 'image/png', 'IMAGE/JPEG', 'image/svg+xml', 'video/mp4', 'audio/mpeg', ''].map((mime) => `data:${mime};base64,`),
+    'data:;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe', 'data:image/png,%89PNG%0D%0A%1A%0A%00%00', 'data:image/png;name=a b.png;base64,', 'DATA:image/gif;base64,R0lGODlhAQABAA==',
+    'data:,', 'data:', 'data:image/png', 'data:image/pn\u00e9g;base64,', ' data:image/webp;base64,\n', 'data:video/mp4;codecs=x,abc', 'data:text/plain;charset=utf-8,hi%u4f60%zz',
+    'blob:https://files.test/1', 'ftp://files.test/a.png', 'file:///a.png', 'not a url', '/a.png', 'https://', 'http://a b/c.png', 'mm_file://1',
+  ];
   const image = () => {
+    if (chance(0.08)) return pick(ODD);
     const kind = random();
     const media = pick(manifest);
     if (kind < 0.45) {
@@ -134,6 +142,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
         { data: 'xx', type: 'redacted_thinking' },
       ]);
     const other = (type: 'audio' | 'video') => {
+      if (chance(0.1)) return pick(ODD);
       const media = pick(others.filter((item) => item.kind === type));
       if (chance(0.4)) return `data:${media.mimeType};base64,${readFileSync(path.join(blobs, media.blob)).toString('base64')}`;
       const url = `https://files.test/${index}/${Object.keys(assets).length}.${type}`;

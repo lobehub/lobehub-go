@@ -25,6 +25,9 @@ type early struct {
 // or ends the turn when the first one needs a turn of its own. It reports
 // whether a message joined.
 func (t *turn) join(ctx context.Context) (bool, error) {
+	if t.Idle != nil {
+		t.Idle(t.id, nil)
+	}
 	if err := t.hear(ctx); err != nil {
 		return false, err
 	}
@@ -106,7 +109,7 @@ func (t *turn) joined(batch []*loopv1.Steer) (store.UserMessage, object) {
 		ids = append(ids, steer.GetId())
 	}
 	message := store.UserMessage{
-		ID: messageID(ids...), ParentID: t.Parent, Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
+		ID: t.rowID(Row{Role: "user", ID: messageID(ids...)}), ParentID: t.Parent, Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
 	}
 	created := t.nowText()
 	return message, js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,

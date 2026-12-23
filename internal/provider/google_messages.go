@@ -170,7 +170,7 @@ func (c *conversion) googlePart(sent googleModel, part *js.Object) (*js.Object, 
 	if !isURL(uri) {
 		return nil, badInput("currently we don't support the media url: " + uri)
 	}
-	if sent.geminiAtLeast(3, 0) && isRemoteURL(uri) {
+	if scheme := urlScheme(uri); sent.geminiAtLeast(3, 0) && (scheme == "http" || scheme == "https") {
 		if external, inline, err := c.externalFile(uri); !inline {
 			return external, err
 		}
