@@ -86,6 +86,9 @@ func (t *turn) nextCheck() time.Time {
 			}
 		}
 	}
+	if last := t.plan.start.GetLimits().GetStopMs(); last > 0 && (next == 0 || last < next) {
+		next = last
+	}
 	if next == 0 {
 		return time.Time{}
 	}

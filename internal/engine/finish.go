@@ -231,6 +231,9 @@ func (t *turn) commitEnd(ctx context.Context) error {
 	default:
 		return err
 	}
+	if status == "interrupted" && t.Stop != nil && t.Stop.Reason == outOfTime {
+		reason = outOfTime
+	}
 	event, err := t.finished(status, reason)
 	if err != nil {
 		return err

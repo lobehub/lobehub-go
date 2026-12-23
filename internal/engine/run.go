@@ -217,6 +217,9 @@ func (t *turn) live(process context.Context) {
 	var keeper sync.WaitGroup
 	keeper.Go(func() { t.keep(ctx, cancel) })
 	err := t.guarded(ctx)
+	if t.alarm != nil {
+		t.alarm.Stop()
+	}
 	cancel(nil)
 	keeper.Wait()
 	switch {

@@ -1089,3 +1089,84 @@ func TestLongHistoryIsSummarized(t *testing.T) {
 		})
 	}
 }
+
+func child(state string) tool {
+	return func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2", RequestJson: `{"state":` + state + `}`}}})
+	}
+}
+
+func (w *world) childSays(state string) {
+	w.t.Helper()
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{
+		DispatchId: "a1/0", Content: "child says", Success: true, StateJson: state, MetadataJson: `{"mergeState":true}`,
+	}}})
+}
+
+// The result of a child adds to what the row says about it, also when it comes
+// before the call said that it waits.
+func TestTheResultOfAChildAddsToItsRow(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprint(early), func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("", `write {}`), says("done")}
+			w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+				if early {
+					w.childSays(`{"status":"completed"}`)
+					time.Sleep(200 * time.Millisecond)
+				}
+				return child(`{"threadId":"thd","status":"running"}`)(ctx, r, receive)
+			}
+			w.start(w.request())
+			w.engine()
+			if !early {
+				event(w, (*loopv1.TurnEvent).GetParked)
+				w.childSays(`{"status":"completed"}`)
+			}
+			w.finished("done", "done")
+			w.is(`{"threadId":"thd","status":"completed"}`, `SELECT state FROM message_plugins`)
+			w.is(`"op2"`, `SELECT metadata #> '{loopAction,childTurnId}' FROM messages WHERE role = 'tool'`)
+			w.equal(strings.Count(w.sent(1), "child says"), 1)
+		})
+	}
+}
+
+// A supervisor that handed over says nothing after its members.
+func TestAGroupCallThatEndsTheTurn(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = child(`{"onComplete":"finish"}`)
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.childSays(`{"status":"completed"}`)
+	w.finished("done", "done")
+	w.equal(len(w.requests), 1)
+}
+
+func TestAChildIsStoppedWhenItsParentGivesUp(t *testing.T) {
+	for what, reply1 := range map[string]reply{
+		"waits": says("", `remove {}`),
+		"runs":  says("", `write {}`),
+		"thinks": func(ctx context.Context, _ *Request) (*provider.Completion, error) {
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{reply1}
+			w.tools["write"] = func(ctx context.Context, _ *loopv1.ExecuteToolRequest, _ func(*loopv1.ExecuteToolEvent) error) error {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			r := w.request()
+			r.Limits = &loopv1.TurnLimits{StopMs: time.Now().Add(700 * time.Millisecond).UnixMilli()}
+			w.start(r)
+			w.engine()
+			f := event(w, (*loopv1.TurnEvent).GetFinished)
+			w.equal(f.GetStatus()+" "+f.GetReason(), "interrupted timeout")
+			w.is(`{"s":"interrupted","r":"interrupted"}`, `SELECT jsonb_build_object('s', status, 'r', completion_reason) FROM agent_operations WHERE id = 'op'`)
+		})
+	}
+}
