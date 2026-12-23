@@ -3,7 +3,7 @@
  * compare internal/provider with the TypeScript runtime. The same seed gives
  * the same calls.
  *
- *   tsx scripts/generate-calls.mts <api type> <seed> <count> <blob directory> > calls.jsonl
+ *   tsx scripts/generate-calls.mts <call set> <seed> <count> <blob directory> > calls.jsonl
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -42,6 +42,10 @@ const manifest: { blob: string; mimeType: string; sent?: { blob: string; mimeTyp
   JSON.parse(readFileSync(path.join(blobs, 'media.json'), 'utf8'));
 for (const { blob } of manifest) if (!files.includes(blob)) throw new Error(`missing blob ${blob}`);
 
+const others: { blob: string; kind: 'audio' | 'video'; mimeType: string }[] = JSON.parse(
+  readFileSync(path.join(blobs, 'other.json'), 'utf8'),
+);
+
 const TEXTS = [
   'hello', '', '  ', '\n', '你好，世界 🌍', 'a\ud83db', '\udc00', '<b>&"quoted"\\ \u2028\u2029\u0000\u007f',
   '  padded \u00a0', 'line\nline\r\n\ttab', '<runtime_context>x</runtime_context>', '\ufeffbom', 'e\u0301 é',
@@ -56,6 +60,7 @@ const SCHEMAS: any[] = [
   { anyOf: [{ required: ['a'] }, { required: ['b'] }], properties: { a: { $ref: '#/anyOf/0' }, b: { items: { $ref: '#/$defs/x' } } }, type: 'object' },
   { $defs: { x: { oneOf: [{ $ref: '#/oneOf/1' }, { $id: 'n', $ref: '#/oneOf' }] } }, oneOf: [{ type: 'object' }], if: { a: 1 }, else: false, type: 'object' },
   { allOf: [], type: 'object', properties: { n: { default: 1e21, maximum: 0.1, minimum: -0, multipleOf: 1e-7 } } },
+  { properties: { a: { then: { type: 'string' } } }, type: 'object' },
   undefined, null,
   { type: ['object', 'null'], additionalProperties: { type: 'string' }, properties: { e: { const: 'k', enum: ['a', null, 3] }, long: { format: 'uri', type: 'string', minLength: 1 } } },
 ];
@@ -71,6 +76,16 @@ const tool = (name: string) => ({
 
 const makeCall = (index: number, models: readonly string[], routes: readonly any[]) => {
   const route = structuredClone(pick(routes));
+  const model = pick(models);
+  const mapped = chance(0.3) ? pick(models) : undefined;
+  if (openAI && chance(0.8)) route.channelId = 'ch_1';
+  if (openAI && chance(0.8)) route.routerId = 'router_1';
+  /** Opaque model state as the runtime stores it, for this channel or for another one. */
+  const scoped = (kind: string, protocol: string) => {
+    const parts = ['scope', kind, route.provider, mapped ?? model, route.apiType, protocol, route.routerId ?? route.provider, chance(0.8) ? (route.channelId ?? 'none') : 'ch_2'];
+    const fingerprint = createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+    return pick([`lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:state`, `lobe-scoped-state-v1:${kind}:${fingerprint}:`, 'raw']);
+  };
   const assets: Record<string, any> = {};
   const image = () => {
     const kind = random();
@@ -94,7 +109,15 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
         { signature: chance(0.7) ? 'sig' : undefined, thinking: text(), type: 'thinking' },
         { data: 'xx', type: 'redacted_thinking' },
       ]);
-    if (kind < 0.88) return { type: 'video_url', video_url: { url: pick(['https://files.test/v.mp4', 'data:video/mp4;base64,AAAA']) } };
+    const other = (type: 'audio' | 'video') => {
+      const media = pick(others.filter((item) => item.kind === type));
+      if (chance(0.4)) return `data:${media.mimeType};base64,${readFileSync(path.join(blobs, media.blob)).toString('base64')}`;
+      const url = `https://files.test/${index}/${Object.keys(assets).length}.${type}`;
+      assets[url] = { source: { blob: media.blob, mimeType: media.mimeType } };
+      return url;
+    };
+    if (kind < 0.88) return { type: 'video_url', video_url: { url: pick([other('video'), 'data:video/mp4;base64,AAAA']) } };
+    if (openAI && chance(set.audio ? 0.3 : 0.03)) return { audio_url: { url: other('audio') }, type: 'audio_url' };
     return { text: text(), type: 'text' };
   };
   const content = (role: string): any =>
@@ -115,16 +138,31 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
       ids.push(id);
       return {
         function: {
-          arguments: pick(['{}', '{"q":"x","2":1,"1":2}', '', '[{"a":1.50}]', '{bad', 'null', '"s"', '{"n":1e400,"m":12345678901234567890}', '{"u":"\\ud83d"}']),
+          arguments: pick(['{}', '{"q":"x","2":1,"1":2}', '', '[{"a":1.50}]', '{bad', 'null', '"s"', '{"n":1e400,"m":12345678901234567890}', '{"u":"\\ud83d"}', '{"u":"\ud83d"}']),
           name: pick(NAMES),
         },
         id,
-        type: 'function',
+        type: openAI && chance(0.05) ? 'custom' : 'function',
+        ...(openAI && chance(0.1) && { thoughtSignature: scoped('thought_signature', 'chat_completions') }),
+        ...(openAI && chance(0.05) && { namespace: 'ns' }),
       };
     });
-    const reasoning = pick([
+    const reasoning = pick<any>([
       undefined, undefined, { content: 'thought' }, { content: 'thought', signature: 'sig1' },
       { content: '' , signature: 's' }, { content: 'thought', signature: 'sig2', duration: 12 },
+      ...(openAI
+        ? [
+            { content: 'thought', signature: scoped('reasoning', 'responses') },
+            { signature: scoped('reasoning', 'responses') },
+            {
+              content: 'thought',
+              responseItems: Array.from({ length: int(3) }, (_, i) => ({
+                id: `rs_${i}`, summary: [{ text: text(), type: 'summary_text' }], type: 'reasoning',
+                ...(chance(0.6) && { encrypted_content: scoped('reasoning', 'responses') }),
+              })),
+            },
+          ]
+        : []),
     ]);
     messages.push({
       content: content('assistant'),
@@ -136,8 +174,10 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     });
     for (const call of calls)
       if (chance(0.92))
-        messages.push({ content: chance(0.85) ? text() : content('tool'), name: call.function.name, role: 'tool', tool_call_id: call.id });
+        messages.push({ content: chance(0.85) ? text() : content('tool'), name: call.function.name, role: 'tool', tool_call_id: call.id, ...(openAI && chance(0.03) && { responsesOutput: pick(['out', [{ text: 'x', type: 'input_text' }]]) }) });
     if (chance(0.08)) messages.push({ content: content('tool'), role: 'tool', tool_call_id: 'orphan' });
+    if (openAI && chance(0.02)) messages.push({ content: '', responsesTools: [{ name: 'native', type: 'function' }], role: 'system' });
+    if (openAI && chance(0.03)) messages.at(-1).reasoning_content = text();
     if (chance(0.1) && messages.length > 2) {
       const [last] = messages.splice(-1);
       messages.splice(messages.length - 1, 0, last);
@@ -171,9 +211,11 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     }
   }
 
+  if (openAI && chance(0.03)) messages.push({ content: 'x '.repeat(pick([3000, 9000, ...(Number(count) > 1000 ? [120_000, 700_000, 1_050_000] : [])])), role: 'user' });
+
   const payload: any = {
     messages,
-    model: pick(models),
+    model,
     ...(tools && { tools }),
     ...(chance(0.25) && { tool_choice: pick(['auto', 'none', 'required', 'any', { function: { name: NAMES[0] }, type: 'function' }]) }),
     ...(chance(0.6) && { temperature: pick([0, 0.5, 1, 1.3, 2, null]) }),
@@ -188,20 +230,43 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     ...(chance(0.7) && { stream: chance(0.8) }),
     ...(chance(0.3) && { preserveThinking: chance(0.5) }),
   };
-  if (options.toolActivationContext && chance(0.6)) {
+  if (openAI)
+    Object.assign(payload, {
+      ...(chance(0.15) && { apiMode: pick(['responses', 'chatCompletion', 'chat']) }),
+      ...(chance(0.15) && { verbosity: 'low' }),
+      ...(chance(0.15) && { reasoning: pick([{ effort: 'none' }, { effort: 'low', summary: 'detailed' }, {}]) }),
+      ...(chance(0.1) && { text: { verbosity: 'high' } }),
+      ...(chance(0.1) && { response_format: pick<any>([{ type: 'json_object' }, { json_schema: { name: 'n', schema: { type: 'object' }, strict: true }, type: 'json_schema' }]) }),
+      ...(chance(0.1) && { logprobs: true, top_logprobs: 3 }),
+      ...(chance(0.1) && { stream_options: { include_usage: false } }),
+      ...(chance(0.05) && { prompt_cache_key: 'mine' }),
+      ...(chance(0.05) && { stop: ['x'] }),
+      ...(chance(0.05) && { responsesTools: [{ name: 'native', type: 'function' }] }),
+      ...(chance(0.1) && { deploymentName: 'prod-endpoint' }),
+      ...(chance(0.05) && { responseMode: 'stream' }),
+    });
+  if (!openAI && options.toolActivationContext && chance(0.6)) {
     // Every condition of inline tool changes has to hold at once.
     delete payload.enabledSearch;
     delete payload.enabledContextCaching;
     payload.model = pick(models.slice(0, 3));
     route.options = { baseURL: 'https://api.anthropic.com' };
   }
-  if (chance(0.3)) route.options.modelIdMapping = { [payload.model]: pick(models) };
+  if (mapped) route.options.modelIdMapping = { [payload.model]: mapped };
+  if (openAI) {
+    if (chance(0.1)) route.options.chatCompletion = pick<any>([{ useResponse: true }, { useResponse: false }, { useResponseModels: ['gpt-4', 'grok'] }, {}]);
+    if (chance(0.15)) route.options.responsesToolAnchoring = pick(['0', 'additional_tools', 'tool_search', 'x']);
+    if (chance(0.1)) route.options.disableToolStream = true;
+  }
   if (chance(0.3)) route.options.toolResultAnchoring = pick(['on', 'off', 'TRUE', 'x']);
   if (chance(0.3)) route.options.defaultHeaders = pick<any>([{ 'X-A': '1' }, { 'Anthropic-Beta': 'inline-tools-2026-09-15, b' }, { 'User-Agent': 'custom', 'x-b': '2' }]);
   return {
     v: 1, name: `${api}-${index}`, op: 'op_synthetic', seq: index, step: 0, call: 1, kind: 'turn',
     payload, options, route, assets,
-    env: Object.fromEntries(ENV.map((name) => [name, chance(name === 'ANTHROPIC_ENABLE_INLINE_TOOLS' ? 0.6 : 0.3) ? pick(ENV_VALUES[name] ?? ['1', '0']) : null])),
+    env: {
+      ...Object.fromEntries(set.env.map((name) => [name, chance(name === 'ANTHROPIC_ENABLE_INLINE_TOOLS' ? 0.6 : 0.3) ? pick(ENV_VALUES[name] ?? ['1', '0']) : null])),
+      ...set.fixedEnv,
+    },
   };
 };
 
@@ -209,24 +274,94 @@ const ENV_VALUES: Record<string, string[]> = {
   ANTHROPIC_BETA_HEADERS: ['beta-1', 'beta-1, inline-tools-2026-09-15'],
   ANTHROPIC_ENABLE_INLINE_TOOLS: ['1', '1', '0'],
   ANTHROPIC_MAX_USES: ['3', 'x', ' 5 ', '-1', '2.5', ''],
+  AZURE_OPENAI_RESPONSES_TOOL_ANCHORING: ['additional_tools', 'tool_search', '0'],
+  DEEPSEEK_TOOL_ANCHORING: ['on', 'off', 'x'],
+  OPENAI_RESPONSES_TOOL_ANCHORING: ['additional_tools', 'tool_search', 'off', '1'],
+  QWEN_SEARCH_STRATEGY: ['pro'],
+  ZHIPU_SEARCH_ENGINE: ['search_pro'],
 };
-let ENV: string[] = [];
 
 const CLAUDE = [
   'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-sonnet-4-6', 'claude-opus-4-5-20251101',
   'claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-mythos-5-1', 'claude-3-5-sonnet-20241022', 'claude-3-7-sonnet-20250219',
   'claude-3-opus-20240229', 'anthropic/claude-opus-4.8', 'us.anthropic.claude-sonnet-5-5-v1:0', 'claude-sonnet-5', 'logical-model', 'claude-opus-5',
 ];
-const SETS: Record<string, { env: string[]; models: string[]; routes: any[] }> = {
-  anthropic: {
+const GPT = [
+  'gpt-5.6', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-5.5', 'gpt-5.2-pro', 'gpt-5-mini', 'gpt-5', 'gpt-5-chat-latest', 'gpt-5.1-codex', 'openai/gpt-5.6',
+  'codex/gpt-5.6', 'gpt-4o', 'gpt-4', 'gpt-4o-search-preview', 'gpt-35-turbo', 'o1', 'o1-mini', 'o1-pro', 'o3', 'o3-mini', 'o4-mini', 'chat-latest',
+  'computer-use-preview',
+];
+// Models relays serve through the generic adapter.
+const RELAYED = [
+  'deepseek-v4-pro', 'deepseek-flash', 'deepseek-reasoner', 'glm-5.2', 'kimi-k2.6', 'kimi-k3', 'MiniMax-M3', 'claude-opus-4-8', 'claude-sonnet-4-6',
+  'grok-4', 'qwen3.8-max', 'logical-model',
+];
+const VISION = ['LLM_VISION_IMAGE_USE_BASE64', 'LLM_VISION_VIDEO_USE_BASE64'];
+interface CallSet {
+  audio?: boolean;
+  env: string[];
+  /** Variables the TypeScript code reads once, when it is loaded. */
+  fixedEnv?: Record<string, string | null>;
+  models: string[];
+  routes: any[];
+}
+const routes = (apiType: string, addresses: (string | undefined)[], options: any[] = [{}]) =>
+  ['lobehub', 'lobehub', apiType].flatMap((provider) =>
+    addresses.flatMap((baseURL) =>
+      options.map((extra) => ({ apiType, options: { ...(baseURL && { baseURL }), ...extra }, provider })),
+    ),
+  );
+const RELAYS = ['https://relay.test/v1', 'https://relay.test/v1/', ' https://relay.test/x ', undefined];
+const SDK_TYPES = [{}, {}, {}, { sdkType: 'anthropic' }, { sdkType: 'openai' }];
+const MODULE_ENV = { OPENAI_SEARCH_CONTEXT_SIZE: null, OPENAI_SERVICE_TIER_FLEX: null };
+const openAISet: CallSet = {
+  audio: true, env: [...VISION, 'OPENAI_RESPONSES_TOOL_ANCHORING', 'DEEPSEEK_TOOL_ANCHORING'], fixedEnv: MODULE_ENV,
+  models: [...GPT, ...RELAYED], routes: routes('openai', ['https://api.openai.com/v1', ...RELAYS]),
+};
+const SETS: Record<string, CallSet> = {
+  'anthropic': {
     env: ['ANTHROPIC_BETA_HEADERS', 'ANTHROPIC_ENABLE_INLINE_TOOLS', 'ANTHROPIC_MAX_USES'],
     models: CLAUDE,
     routes: ['https://api.anthropic.com', 'https://api.anthropic.com/', 'https://relay.test/v1', 'https://relay.test/x/v1/messages/', ' https://relay.test/y ', undefined].map((baseURL) => ({
       apiType: 'anthropic', provider: 'lobehub', options: { ...(baseURL && { baseURL }) },
     })),
   },
+  'azureopenai': {
+    env: [...VISION, 'AZURE_OPENAI_RESPONSES_TOOL_ANCHORING'], fixedEnv: MODULE_ENV, models: [...GPT, 'prod-gpt-5.4', 'grok-4'],
+    routes: routes('azureopenai', ['https://r.openai.azure.com', 'https://r.openai.azure.com/openai/deployments/x?api-version=1', 'https://r.test/p/'], [{}, {}]),
+  },
+  'deepseek': {
+    env: [...VISION, 'DEEPSEEK_TOOL_ANCHORING', 'ANTHROPIC_MAX_USES', 'ANTHROPIC_ENABLE_INLINE_TOOLS'],
+    models: ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-flash', 'deepseek/deepseek-flash', 'deepseek-reasoner', 'deepseek-chat'],
+    routes: routes('deepseek', ['https://api.deepseek.com/v1', 'https://api.deepseek.com/anthropic', 'https://relay.test/anthropic/', 'https://relay.test/v1/messages', ...RELAYS], SDK_TYPES),
+  },
+  'meta': { env: VISION, models: ['muse-spark', 'gpt-4o'], routes: routes('meta', RELAYS) },
+  'minimax': {
+    env: [...VISION, 'ANTHROPIC_MAX_USES', 'ANTHROPIC_ENABLE_INLINE_TOOLS'], models: ['MiniMax-M3', 'MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M2.7', 'MiniMax-M2', 'unknown'],
+    routes: routes('minimax', ['https://api.minimax.io/anthropic', ...RELAYS], SDK_TYPES),
+  },
+  'moonshot': {
+    env: [...VISION, 'ANTHROPIC_MAX_USES', 'ANTHROPIC_ENABLE_INLINE_TOOLS'],
+    models: ['kimi-k3', 'moonshotai/kimi-k3.1-turbo', 'kimi-k2.7-code', 'kimi-k2.6', 'kimi-k2.5', 'kimi-k2-thinking', 'kimi-k2-0711-preview', 'kimi-latest', 'moonshot-v1-8k'],
+    routes: routes('moonshot', ['https://api.moonshot.cn/anthropic', 'https://relay.test/v1/messages', ...RELAYS], SDK_TYPES),
+  },
+  'openai': openAISet,
+  'openai-flex': { ...openAISet, fixedEnv: { OPENAI_SEARCH_CONTEXT_SIZE: 'low', OPENAI_SERVICE_TIER_FLEX: '1' } },
+  'qwen': {
+    env: [...VISION, 'QWEN_SEARCH_STRATEGY'],
+    models: ['qwen3.8-max', 'qwen3.8-plus', 'qwen3.9-max', 'qwen4-max-preview', 'qwen3-max', 'qwen3-next-thinking', 'qwen-72b-chat', 'qwen-max', 'deepseek-v4-pro', 'glm-5.2', 'qvq-max'],
+    routes: routes('qwen', RELAYS),
+  },
+  'volcengine': { env: VISION, models: ['deepseek-v4-pro', 'glm-5-2', 'doubao-seed-2', 'gpt-6-astra'], routes: routes('volcengine', RELAYS) },
+  'xai': { env: VISION, models: ['grok-4.5', 'grok-3', 'grok-4'], routes: routes('xai', RELAYS) },
+  'xiaomimimo': { audio: true, env: VISION, models: ['mimo-v2-pro', 'mimo-v2.5-pro', 'mimo-v2-flash', 'unknown'], routes: routes('xiaomimimo', RELAYS) },
+  'zhipu': {
+    env: [...VISION, 'ZHIPU_SEARCH_ENGINE'],
+    models: ['glm-5.3', 'glm-5.3-flash', 'glm-5.2', 'glm-4.6', 'glm-4.5', 'glm-4v-plus', 'glm-zero-preview', 'glm-4-alltools', 'glm-6', 'unknown'],
+    routes: routes('zhipu', ['https://api.fireworks.ai/inference/v1', ...RELAYS]),
+  },
 };
 const set = SETS[api];
-if (!set) throw new Error(`unknown api type ${api}`);
-ENV = set.env;
+if (!set) throw new Error(`unknown call set ${api}`);
+const openAI = api !== 'anthropic';
 for (let i = 0; i < Number(count); i++) process.stdout.write(JSON.stringify(makeCall(i, set.models, set.routes)) + '\n');

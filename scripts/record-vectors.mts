@@ -78,6 +78,18 @@ for (let i = 0; i < Math.max(HEADERS.length, Number(count) / 5); i++) {
   emit('base64', { data, mime }, await resolveImageMimeTypeFromBase64(mime, data));
 }
 
+// The estimate that cuts output limits.
+const { estimateTextTokens } = await load('packages/token-estimator/src/text.ts');
+const LETTERS = [
+  ...'abcXYZ019', ...'  \n\t\r\u00a0\ufeff\u2028', ...'.,!?;(){}[]<>:/\\|@#$%^&*+=`~_"-', ...'\'§¿“”…', ...'äÖß\u1e9e', ...'éÇœŸÆ', ...'łŻďŤ', ...'жЯё\u1c80', ...'αΣώ\u00b5\u1fbe',
+  ...'中文、。ーかナｱ한글ㄱ\u1100\ua960\ud7b0\ud7a4\u31c0\u2e80', '😀', '👨\u200d👩', '👍🏽', '🇨🇳', '1\ufe0f\u20e3', '©', '\ud83d', '\ude00', '𠀀',
+];
+for (let i = 0; i < Number(count); i++) {
+  const alphabet = Array.from({ length: 1 + int(6) }, () => pick(LETTERS));
+  const text = Array.from({ length: int(30) }, () => (random() < 0.1 ? ' ' : pick(alphabet))).join('');
+  emit('tokens', text, estimateTextTokens(text));
+}
+
 // Which images fit the request budget.
 for (let i = 0; i < Number(count) / 10; i++) {
   const slots: any[] = [];

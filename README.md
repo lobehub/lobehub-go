@@ -243,7 +243,11 @@ never stops the others. The exit code is 1 when a call failed or is
 unsupported, otherwise 2 when inputs are missing, otherwise 0.
 
 Images over the size limits are not encoded again here. The input has to name
-the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`.
+the bytes LobeHub sent as `sent`. Supported `apiType` values: `anthropic`,
+`openai`, `azureopenai`, `deepseek`, `moonshot`, `minimax`, `zhipu`, `qwen`,
+`xai`, `meta`, `volcengine` and `xiaomimimo`. `route.routerId` and
+`route.channelId` decide whether a stored reasoning signature is sent back, so
+include them when the call had them.
 
 After a change of the OSS revision, record the reference requests again:
 

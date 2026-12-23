@@ -1,6 +1,7 @@
 package js
 
 import (
+	"iter"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -107,4 +108,43 @@ func Number(text string) (float64, bool) {
 	}
 	n, err := strconv.ParseFloat(text, 64)
 	return n, err == nil
+}
+
+// CodePoints yields what iterating a JavaScript string does: code points, with
+// an unpaired surrogate as one value.
+func CodePoints(s string) iter.Seq[rune] {
+	return func(yield func(rune) bool) {
+		for i := 0; i < len(s); {
+			r, size := rune(s[i]), 1
+			if r >= utf8.RuneSelf {
+				var ok bool
+				if r, ok = surrogateAt(s, i); ok {
+					size = 3
+					if low, paired := surrogateAt(s, i+3); paired && r < 0xDC00 && low >= 0xDC00 {
+						r, size = (r-0xD800)<<10+(low-0xDC00)+0x10000, 6
+					}
+				} else {
+					r, size = utf8.DecodeRuneInString(s[i:])
+				}
+			}
+			if !yield(r) {
+				return
+			}
+			i += size
+		}
+	}
+}
+
+// ToString is String(value) for the values a message field holds.
+func ToString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case nil:
+		return "null"
+	}
+	if IsUndefined(value) {
+		return "undefined"
+	}
+	return string(Stringify(value))
 }

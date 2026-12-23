@@ -26,10 +26,14 @@ state.recordDownload = async (url: string) => {
   if (!source) throw new Error(`no asset for ${url}`);
   return new Response(read(source), { headers: { 'content-type': source.mimeType } });
 };
+const STUBS: Record<string, string> = {
+  '@lobechat/business-model-runtime': 'offline-router.cts',
+  '@lobechat/ssrf-safe-fetch': 'offline-fetch.cts',
+};
 registerHooks({
   resolve: (specifier, context, next) =>
-    specifier === '@lobechat/ssrf-safe-fetch'
-      ? { shortCircuit: true, url: new URL('offline-fetch.cts', import.meta.url).href }
+    specifier in STUBS
+      ? { shortCircuit: true, url: new URL(STUBS[specifier], import.meta.url).href }
       : next(specifier, context),
 });
 
@@ -38,7 +42,10 @@ globalThis.fetch = (async (target: any, init: any) => {
   const request = target instanceof Request ? target : undefined;
   const headers: Record<string, string> = {};
   new Headers(init?.headers ?? request?.headers).forEach((value, name) => {
-    if (!name.startsWith('x-stainless-')) headers[name] = value;
+    if (name.startsWith('x-stainless-')) return;
+    // The SDK's own user-agent, not one LobeHub sets.
+    if (name === 'user-agent' && /^\w+\/JS \d/.test(value)) return;
+    headers[name] = value;
   });
   const body = init?.body ?? (request ? await request.text() : undefined);
   captured ??= {
@@ -56,12 +63,29 @@ globalThis.fetch = (async (target: any, init: any) => {
 // The runtime logs the failures this script causes.
 console.log = console.warn = console.error = console.info = console.debug = () => {};
 
+const lines = readFileSync(input, 'utf8').split('\n').filter(Boolean);
+const ENV = new Set<string>();
+const useEnv = (env: Record<string, string | null> = {}) => {
+  for (const name of ENV) delete process.env[name];
+  for (const [name, value] of Object.entries(env)) {
+    ENV.add(name);
+    if (typeof value === 'string') process.env[name] = value;
+    else delete process.env[name];
+  }
+};
+// Some modules read a variable once, so a file of calls has one value for it.
+useEnv(JSON.parse(lines[0]).env);
+
+const { LobeHubAI } = await load('packages/model-runtime/src/providers/lobehub/index.ts');
 const { baseRuntimeMap } = await load(
   'packages/model-runtime/src/core/RouterRuntime/baseRuntimeMap.ts',
 );
 const { ModelRuntime } = await load('packages/model-runtime/src/core/ModelRuntime.ts');
 const { setInlineImageNormalizer } = await load(
   'packages/model-runtime/src/core/contextBuilders/inlineImageBudget.ts',
+);
+const { setRuntimeSignatureScopeSource } = await load(
+  'packages/model-runtime/src/utils/signatureScope.ts',
 );
 const { createHash } = await import('node:crypto');
 setInlineImageNormalizer(async (image: { base64: string; mimeType: string }) => {
@@ -74,26 +98,29 @@ setInlineImageNormalizer(async (image: { base64: string; mimeType: string }) => 
   return { base64: read(asset.sent).toString('base64'), mimeType: asset.sent.mimeType };
 });
 
-const ENV = new Set<string>();
-for (const line of readFileSync(input, 'utf8').split('\n')) {
-  if (!line) continue;
+for (const line of lines) {
   const call = JSON.parse(line);
   assets = call.assets ?? {};
-  for (const name of ENV) delete process.env[name];
-  for (const [name, value] of Object.entries(call.env ?? {})) {
-    ENV.add(name);
-    if (typeof value === 'string') process.env[name] = value;
-    else delete process.env[name];
-  }
+  useEnv(call.env);
   captured = undefined;
   let error: any;
   try {
-    const Runtime = (baseRuntimeMap as any)[call.route.apiType];
-    const runtime = new Runtime({
-      ...call.route.options,
-      apiKey: 'offline',
-      id: call.route.provider,
-    });
+    const { apiType, channelId, options: channel, provider, routerId } = call.route;
+    let runtime: any;
+    if (provider === 'lobehub') {
+      // The real router, with this channel as its only one.
+      state.recordRouters = [
+        {
+          apiType,
+          id: routerId,
+          options: [{ ...channel, apiKey: 'offline', apiType, ...(channelId && { id: channelId }) }],
+        },
+      ];
+      runtime = new LobeHubAI({ apiKey: 'offline' });
+    } else {
+      runtime = new (baseRuntimeMap as any)[apiType]({ ...channel, apiKey: 'offline', id: provider });
+      setRuntimeSignatureScopeSource(runtime, { apiType, channelId, provider, routerId: routerId ?? provider });
+    }
     const activation = call.options?.toolActivationContext;
     await new ModelRuntime(runtime).chat(call.payload, {
       ...call.options,
@@ -107,7 +134,7 @@ for (const line of readFileSync(input, 'utf8').split('\n')) {
       name: call.name,
       ...(captured
         ? { request: captured }
-        : { refused: error?.errorType ?? String(error?.message ?? error) }),
+        : { refused: error?.errorType ?? String(error?.name ?? error) }),
     }) + '\n',
   );
 }

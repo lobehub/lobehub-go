@@ -38,7 +38,7 @@ func TestVectors(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{"json", "bytes", "base64", "omit"} {
+	for _, kind := range []string{"json", "bytes", "base64", "omit", "tokens"} {
 		if seen[kind] == 0 {
 			t.Errorf("no %s vectors", kind)
 		}
@@ -62,6 +62,8 @@ func runVector(kind string, input any) any {
 			return mime
 		}
 		return nil
+	case "tokens":
+		return float64(textTokens(js.AsString(input)))
 	case "omit":
 		var slots []imageSlot
 		var users []int

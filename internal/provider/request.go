@@ -40,6 +40,8 @@ type Options struct {
 type Route struct {
 	Provider string
 	APIType  string
+	// RouterID and ChannelID identify where opaque model state came from.
+	RouterID, ChannelID string
 	// Options are the channel options that change a request: baseURL, sdkType,
 	// modelIdMapping, defaultHeaders, toolResultAnchoring and the like.
 	Options *js.Object
@@ -94,6 +96,9 @@ func (e *RefusedError) Error() string { return e.Type + ": " + e.Message }
 type conversion struct {
 	*Call
 	missing []string
+	// nested marks a vendor that picks its protocol with a router of its own.
+	// The inner router has no channel id, so no stored signature matches.
+	nested bool
 }
 
 func (c *conversion) lack(format string, args ...any) {
@@ -142,11 +147,50 @@ func (c *conversion) convert() (*Request, error) {
 		return nil, errors.New("the call has no payload")
 	}
 	payload, plan := detachActivationPlan(c.Payload)
+	if c.Route.Provider == "lobehub" {
+		if err := routeAudio(c.Route.APIType, payload); err != nil {
+			return nil, err
+		}
+	}
 	switch c.Route.APIType {
 	case "anthropic":
 		return c.anthropicMessages(anthropicRuntime, payload, plan)
+	case "openai":
+		return c.openAI(openAI, payload, plan)
+	case "azureopenai":
+		return c.azureOpenAI(payload, plan)
+	case "deepseek":
+		return c.dualProtocol("deepseek", deepSeekOpenAI, deepSeekAnthropic, true, payload, plan)
+	case "moonshot":
+		return c.dualProtocol("moonshot", moonshotOpenAI, moonshotAnthropic, false, payload, plan)
+	case "minimax":
+		return c.dualProtocol("minimax", miniMaxOpenAI, miniMaxAnthropic, false, payload, plan)
+	case "zhipu":
+		return c.openAI(zhipu, payload, plan)
+	case "qwen":
+		return c.openAI(qwen, payload, plan)
+	case "xai":
+		return c.openAI(xai, payload, plan)
+	case "meta":
+		return c.openAI(meta, payload, plan)
+	case "volcengine":
+		return c.openAI(volcengine, payload, plan)
+	case "xiaomimimo":
+		return c.openAI(xiaomi, payload, plan)
 	}
 	return nil, &UnsupportedError{What: "api type " + c.Route.APIType}
+}
+
+// routeAudio is the router's check that a channel takes raw audio.
+func routeAudio(apiType string, payload *js.Object) error {
+	switch apiType {
+	case "google", "openai", "vertexai", "xiaomimimo":
+		return nil
+	}
+	if !hasAudio(payload) {
+		return nil
+	}
+	return &RefusedError{Type: "TypeError", Message: "No provider route supports raw audio input for model " + js.AsString(payload.Get("model"))}
 }
 
 // detachActivationPlan takes the tool activation plan off the messages, as

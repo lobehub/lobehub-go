@@ -29,8 +29,6 @@ func parseAnchoring(value string) (on, set bool) {
 	return false, false
 }
 
-func channelAnchoring(value any) (on, set bool) { return parseAnchoring(js.AsString(value)) }
-
 // officialAnchoring is resolveToolResultAnchoring: without an override only the
 // vendor's own endpoint anchors.
 func officialAnchoring(base, override string, hosts ...string) bool {

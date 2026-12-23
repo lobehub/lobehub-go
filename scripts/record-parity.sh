@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(cd "$1" && pwd)
 seed=${2:-1}
-count=${3:-120}
+count=${3:-60}
 blobs=internal/offline/testdata/blobs
 out=${4:-internal/offline/testdata}
 tsx() { "$root/node_modules/.bin/tsx" --tsconfig "$root/tsconfig.json" "$@"; }
@@ -16,7 +16,15 @@ vectors=internal/provider/testdata
 if [ "$#" -ge 4 ]; then vectors=$out; fi
 mkdir -p "$vectors"
 tsx scripts/record-vectors.mts "$root" "$seed" "$((count * 5))" > "$vectors/vectors.jsonl"
-for api in ${PARITY_APIS:-anthropic}; do
-  tsx scripts/generate-calls.mts "$api" "$seed" "$count" "$blobs" > "$out/$api.calls.jsonl"
-  tsx scripts/record-requests.mts "$root" "$out/$api.calls.jsonl" "$blobs" > "$out/$api.requests.jsonl"
+record() {
+  tsx scripts/generate-calls.mts "$1" "$seed" "$count" "$blobs" > "$out/$1.calls.jsonl"
+  tsx scripts/record-requests.mts "$root" "$out/$1.calls.jsonl" "$blobs" > "$out/$1.requests.jsonl"
+}
+# Four at a time.
+running=0
+for api in ${PARITY_APIS:-anthropic openai openai-flex azureopenai deepseek moonshot minimax zhipu qwen xai meta volcengine xiaomimimo}; do
+  record "$api" &
+  running=$((running + 1))
+  if [ "$running" -eq 4 ]; then wait; running=0; fi
 done
+wait
