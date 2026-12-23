@@ -56,7 +56,7 @@ func (h *Hub) openTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	s := h.online[c.target()]
+	s := h.online.best(c.target())
 	if s == nil || s.socket == nil || h.terminals[c.TerminalID] != nil || len(h.terminals) >= 1024 {
 		h.mu.Unlock()
 		http.Error(w, "terminal unavailable", 409)
@@ -96,7 +96,7 @@ func (h *Hub) attachTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	t := h.terminals[r.PathValue("id")]
-	if t == nil || h.online[t.device.Target] != t.device || time.Now().After(t.until) || t.sockets[index] != nil ||
+	if t == nil || !h.online.has(t.device) || time.Now().After(t.until) || t.sockets[index] != nil ||
 		!authenticated(r, []string{t.deviceToken, t.clientToken}[index]) {
 		h.mu.Unlock()
 		http.Error(w, "unauthorized", 401)
@@ -179,7 +179,7 @@ func (h *Hub) readTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	t := h.terminals[c.TerminalID]
-	valid := t != nil && t.device.Target == c.target() && h.online[c.target()] == t.device
+	valid := t != nil && t.device.Target == c.target() && h.online.has(t.device)
 	h.mu.Unlock()
 	if !valid {
 		http.Error(w, "not found", 404)

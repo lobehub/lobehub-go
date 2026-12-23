@@ -17,9 +17,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/redis/go-redis/v9"
+
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/ledger"
-	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -48,7 +49,7 @@ type Hub struct {
 	cancel               context.CancelFunc
 	wg                   sync.WaitGroup
 	mu                   sync.Mutex
-	online               map[Target]*session
+	online               connections
 	native               map[string]*session
 	pending              map[pendingDispatch]*dispatchWait
 	late                 chan struct{}
@@ -92,12 +93,13 @@ func (w *dispatchWait) stop(result Result) {
 	w.finish(result)
 }
 
-func (h *Hub) current(s *session, _ bool) bool {
-	return s != nil && s.ctx.Err() == nil && h.sessionCurrent(s)
+func (h *Hub) current(s *session, renew bool) bool {
+	return s != nil && s.ctx.Err() == nil && h.sessionCurrent(s, renew)
 }
 
 type session struct {
 	Info
+	link      link
 	id        string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -149,7 +151,7 @@ func New(cfg Config) (*Hub, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, db: db, ctx: ctx, cancel: cancel, http: &http.Client{CheckRedirect: noRedirect, Timeout: handshakeTimeout},
-		online: make(map[Target]*session), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
+		online: make(connections), native: make(map[string]*session), pending: make(map[pendingDispatch]*dispatchWait), terminals: make(map[string]*terminal)}
 	h.turns = ledger.New(db, ledger.Config{Deployment: cfg.DeploymentID})
 	h.late = make(chan struct{}, 1)
 	h.wg.Go(h.deliverLate)
@@ -214,37 +216,40 @@ func (h *Hub) RedisConnections() (total, idle uint64) {
 func (h *Hub) Stats() Stats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return Stats{uint64(len(h.online)), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load()}
+	return Stats{uint64(h.online.count()), uint64(len(h.terminals)), h.dispatches.Load(), h.receipts.Load()}
 }
 
 func (h *Hub) Devices() []Info {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	all := make([]Info, 0, len(h.online))
-	for _, s := range h.online {
-		item := s.Info
-		item.Capabilities = nil
-		all = append(all, item)
+	for _, sessions := range h.online {
+		for _, s := range sessions {
+			item := s.Info
+			item.Capabilities = nil
+			all = append(all, item)
+		}
 	}
 	return all
 }
 
-func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage) (*session, error) {
+func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabilities json.RawMessage, from link) (*session, error) {
+	from = from.of(t)
 	if len(capabilities) > 16384 || len(platform) > 64 {
 		return nil, errors.New("oversize capabilities")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	old := h.online[t]
-	if h.ctx.Err() != nil || old == nil && len(h.online) >= maxSessions {
+	old := h.online[t][from.ID]
+	if h.ctx.Err() != nil || old == nil && h.online.count() >= maxSessions {
 		return nil, errors.New("session limit")
 	}
-	epoch, err := h.sessionEpoch(t)
+	epoch, err := h.sessionEpoch(t, from)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(h.ctx)
-	s := &session{Info: Info{Target: t, RouteVersion: h.cfg.RouteVersion, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities},
+	s := &session{Info: Info{Target: t, RouteVersion: h.cfg.RouteVersion, Online: true, SessionEpoch: epoch, Platform: platform, ConnectedAt: time.Now().UnixMilli(), CapabilitiesHash: digest(capabilities), Capabilities: capabilities}, link: from,
 		id: rand.Text(), ctx: ctx, cancel: cancel, socket: ws, until: time.Now().Add(lease)}
 	if old != nil {
 		h.remove(old)
@@ -253,7 +258,7 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 			h.wg.Go(func() { _ = old.socket.Close(websocket.StatusNormalClosure, "Replaced by new connection") })
 		}
 	}
-	h.online[t] = s
+	h.online.add(s)
 	if ws == nil {
 		h.native[s.id] = s
 		s.signal = make(chan struct{}, 1)
@@ -262,10 +267,10 @@ func (h *Hub) register(t Target, ws *websocket.Conn, platform string, capabiliti
 }
 
 func (h *Hub) remove(s *session) {
-	if h.online[s.Target] != s {
+	if !h.online.has(s) {
 		return
 	}
-	delete(h.online, s.Target)
+	h.online.remove(s)
 	delete(h.native, s.id)
 	s.cancel()
 	for _, term := range h.terminals {

@@ -9,8 +9,9 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/lobehub/lobehub-go/internal/durable"
 )
 
 // Only dispatch evidence and the projected response are retained. Do not
@@ -18,7 +19,9 @@ import (
 type record struct {
 	Revision uint64
 	Request
-	Digest        string
+	Digest string
+	// Connection is the link that got the call. Only it can still be running it.
+	Connection    string `json:"connection,omitempty"`
 	SessionDigest string `json:"sessionDigest,omitempty"`
 	Outcome       Result
 	Receipt       string
@@ -53,6 +56,9 @@ func (h *Hub) keys(t Target) deviceKeys {
 	prefix := h.partition(durable.Partition(id))
 	return deviceKeys{prefix + id, prefix}
 }
+
+// session holds the epoch of the latest session of a link while it is alive.
+func (k deviceKeys) session(l link) string     { return k.base + ":session:" + digest([]byte(l.ID)) }
 func (k deviceKeys) dispatch(id string) string { return k.base + ":dispatch:" + digest([]byte(id)) }
 func (k deviceKeys) call(op, tool string) string {
 	return k.base + ":call:" + digest([]byte(op+"\x00"+tool))
@@ -74,26 +80,37 @@ redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
 if redis.call('ZCARD', KEYS[2]) > 0 then return 0 end
 local epoch = redis.call('HINCRBY', KEYS[1], 'epoch', 1)
 redis.call('HSET', KEYS[1], 'route', ARGV[1])
+redis.call('SET', KEYS[3], epoch, 'PX', ARGV[2])
 return epoch
 `)
 
-func (h *Hub) sessionEpoch(t Target) (uint64, error) {
+func (h *Hub) sessionEpoch(t Target, l link) (uint64, error) {
 	k := h.keys(t)
-	epoch, err := sessionScript.Run(h.ctx, h.db, []string{k.base, k.base + ":sending"}, h.cfg.RouteVersion).Uint64()
+	key := k.session(l)
+	epoch, err := sessionScript.Run(h.ctx, h.db, []string{k.base, key + ":sending", key}, h.cfg.RouteVersion, sessionTTL.Milliseconds()).Uint64()
 	if err != nil || epoch == 0 || epoch > 1<<53-1 {
 		return 0, errConflict
 	}
 	return epoch, nil
 }
 
+// sessionTTL outlives the lease that a silent connection loses first.
+const sessionTTL = 2 * lease
+
+// currentEpoch needs the key of the device and the one of the session.
 const currentEpoch = `
 if redis.call('HGET', KEYS[1], 'route') ~= ARGV[1] or
-   redis.call('HGET', KEYS[1], 'epoch') ~= ARGV[2] then return 0 end
+   redis.call('GET', KEYS[2]) ~= ARGV[2] then return 0 end
 `
 
+var checkSession = redis.NewScript(currentEpoch + `
+if ARGV[3] ~= '0' then redis.call('PEXPIRE', KEYS[2], ARGV[3]) end
+return 1
+`)
+
 var deliveryFence = redis.NewScript(redisNow + currentEpoch + `
-redis.call('ZADD', KEYS[2], now + ARGV[4], ARGV[3])
-redis.call('PEXPIRE', KEYS[2], ARGV[4])
+redis.call('ZADD', KEYS[3], now + ARGV[4], ARGV[3])
+redis.call('PEXPIRE', KEYS[3], ARGV[4])
 return 1
 `)
 
@@ -102,17 +119,23 @@ func (h *Hub) fence(ctx context.Context, s *session) (func(), bool) {
 		return nil, false
 	}
 	k := h.keys(s.Target)
+	key := k.session(s.link)
 	token := rand.Text()
-	matched, err := deliveryFence.Run(ctx, h.db, []string{k.base, k.base + ":sending"}, s.RouteVersion, s.SessionEpoch, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Int()
+	matched, err := deliveryFence.Run(ctx, h.db, []string{k.base, key, key + ":sending"}, s.RouteVersion, s.SessionEpoch, token, (handshakeTimeout + 2*durable.Timeout).Milliseconds()).Int()
 	if err != nil || matched != 1 {
 		return nil, false
 	}
-	return func() { _ = h.db.ZRem(h.ctx, k.base+":sending", token).Err() }, true
+	return func() { _ = h.db.ZRem(h.ctx, key+":sending", token).Err() }, true
 }
 
-func (h *Hub) sessionCurrent(s *session) bool {
-	epoch, err := h.db.HGet(s.ctx, h.keys(s.Target).base, "epoch").Uint64()
-	return err == nil && epoch == s.SessionEpoch
+func (h *Hub) sessionCurrent(s *session, renew bool) bool {
+	var ttl int64
+	if renew {
+		ttl = sessionTTL.Milliseconds()
+	}
+	k := h.keys(s.Target)
+	ok, err := checkSession.Run(s.ctx, h.db, []string{k.base, k.session(s.link)}, s.RouteVersion, s.SessionEpoch, ttl).Int()
+	return err == nil && ok == 1
 }
 
 // Reservation, both identities and the reconnect index share one hash slot.
@@ -120,18 +143,18 @@ func (h *Hub) sessionCurrent(s *session) bool {
 var reserveDispatch = redis.NewScript(redisNow + currentEpoch + `
 local deadline = tonumber(ARGV[3])
 if deadline <= now or deadline > now + 86400000 then return {0} end
-local prior = redis.call('GET', KEYS[2])
+local prior = redis.call('GET', KEYS[3])
 if prior then return {2, prior} end
-if redis.call('EXISTS', KEYS[3]) == 1 then return {0} end
+if redis.call('EXISTS', KEYS[4]) == 1 then return {0} end
 local expires = deadline + 86400000
-redis.call('ZADD', KEYS[4], expires, KEYS[2])
-if redis.call('PTTL', KEYS[4]) < expires - now then redis.call('PEXPIREAT', KEYS[4], expires) end
-redis.call('SET', KEYS[3], KEYS[2], 'PXAT', expires)
-redis.call('SET', KEYS[2], ARGV[4], 'PXAT', expires)
+redis.call('ZADD', KEYS[5], expires, KEYS[3])
+if redis.call('PTTL', KEYS[5]) < expires - now then redis.call('PEXPIREAT', KEYS[5], expires) end
+redis.call('SET', KEYS[4], KEYS[3], 'PXAT', expires)
+redis.call('SET', KEYS[3], ARGV[4], 'PXAT', expires)
 return {1}
 `)
 
-func (h *Hub) reserve(req Request) (record, bool, error) {
+func (h *Hub) reserve(s *session, req Request) (record, bool, error) {
 	if !req.valid() {
 		return record{}, false, errConflict
 	}
@@ -139,14 +162,14 @@ func (h *Hub) reserve(req Request) (record, bool, error) {
 	if err != nil {
 		return record{}, false, err
 	}
-	rec := record{Request: req, Digest: digest(raw), Outcome: Result{Status: "unknown"}}
+	rec := record{Request: req, Digest: digest(raw), Connection: s.link.ID, Outcome: Result{Status: "unknown"}}
 	rec.Arguments, rec.CandidateIDs = nil, nil
 	raw, err = json.Marshal(rec)
 	if err != nil {
 		return record{}, false, err
 	}
 	k := h.keys(req.Target)
-	values, err := reserveDispatch.Run(h.ctx, h.db, []string{k.base, k.dispatch(req.DispatchID), k.call(req.OperationID, req.ToolCallID), k.base + ":pending"}, max(1, req.RouteVersion), req.SessionEpoch, req.DeadlineMS, raw).Slice()
+	values, err := reserveDispatch.Run(h.ctx, h.db, []string{k.base, k.session(s.link), k.dispatch(req.DispatchID), k.call(req.OperationID, req.ToolCallID), k.base + ":pending"}, max(1, req.RouteVersion), req.SessionEpoch, req.DeadlineMS, raw).Slice()
 	if err != nil {
 		return record{}, false, err
 	}
@@ -291,7 +314,7 @@ func (h *Hub) unresolved(s *session) ([]Request, error) {
 		if !ok || json.Unmarshal([]byte(value), &rec) != nil || rec.Target != s.Target || k.dispatch(rec.DispatchID) != ids[i] {
 			return nil, errConflict
 		}
-		if rec.SessionEpoch < s.SessionEpoch && rec.Outcome.Status != "completed" {
+		if rec.Connection == s.link.ID && rec.SessionEpoch < s.SessionEpoch && rec.Outcome.Status != "completed" {
 			// No arguments, URLs, credentials or executable offers on reconnect.
 			out = append(out, Request{Target: rec.Target, DispatchID: rec.DispatchID, OperationID: rec.OperationID, ActionID: rec.ActionID, ToolCallID: rec.ToolCallID, DeadlineMS: rec.DeadlineMS})
 		}

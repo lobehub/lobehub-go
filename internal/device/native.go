@@ -22,7 +22,7 @@ type task struct {
 func (h *Hub) offer(s *session, r Request, kind string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if s.ctx.Err() != nil || h.online[s.Target] != s || len(s.queue) >= 128 {
+	if s.ctx.Err() != nil || !h.online.has(s) || len(s.queue) >= 128 {
 		return false
 	}
 	s.serial++
@@ -49,7 +49,7 @@ func (h *Hub) newSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unsupported protocol", 400)
 		return
 	}
-	s, err := h.register(c.target(), nil, body.Platform, body.Capabilities)
+	s, err := h.register(c.target(), nil, body.Platform, body.Capabilities, link{})
 	if err != nil {
 		http.Error(w, "session unavailable", 503)
 		return
@@ -87,7 +87,7 @@ func (h *Hub) nativeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	current := h.online[s.Target] == s
+	current := h.online.has(s)
 	if current {
 		s.until = time.Now().Add(lease)
 	}

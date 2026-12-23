@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
 	"github.com/lobehub/lobehub-go/internal/bridge"
 )
 
@@ -53,7 +54,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		_ = send(h.ctx, ws, map[string]string{"type": "auth_failed", "reason": "invalid device ticket"})
 		return
 	}
-	s, err := h.register(t, ws, q.Get("platform"), msg.Capabilities)
+	s, err := h.register(t, ws, q.Get("platform"), msg.Capabilities, link{q.Get("connectionId"), q.Get("channel")})
 	if err != nil {
 		return
 	}
@@ -184,7 +185,10 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 		return response{Error: "invalid_target"}
 	}
 	h.mu.Lock()
-	current := h.online[r.Target]
+	current := h.online.best(r.Target)
+	if named := h.online.at(r.Target, r.SessionEpoch); named != nil {
+		current = named
+	}
 	h.mu.Unlock()
 	if p.Type == "lookup" {
 		if current == nil || !h.current(current, false) {
@@ -222,12 +226,13 @@ func (h *Hub) handle(ctx context.Context, p packet) response {
 			// may be no reply after an executor aborts a pending request.
 			h.mu.Lock()
 			wait := h.pending[pendingDispatch{rec.Target, rec.SessionEpoch, rec.DispatchID}]
+			current = h.online.at(rec.Target, rec.SessionEpoch)
 			h.mu.Unlock()
 			if wait != nil {
 				wait.stop(rec.Outcome)
 			}
 		}
-		if p.Type == "cancel" && current != nil && h.current(current, false) && current.SessionEpoch == rec.SessionEpoch && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
+		if p.Type == "cancel" && current != nil && h.current(current, false) && (rec.Outcome.Status == "pending" || rec.Outcome.Status == "unknown") {
 			// Cancellation is best effort. Only an executor receipt may
 			// establish whether a process actually stopped.
 			if current.socket != nil {
@@ -254,7 +259,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 		return response{Error: StaleSession}
 	}
 	h.mu.Lock()
-	if h.online[s.Target] != s || s.ctx.Err() != nil {
+	if !h.online.has(s) || s.ctx.Err() != nil {
 		h.mu.Unlock()
 		return response{Error: StaleSession}
 	}
@@ -272,7 +277,7 @@ func (h *Hub) dispatch(ctx context.Context, s *session, r Request) response {
 	h.mu.Unlock()
 	defer func() { h.mu.Lock(); delete(h.pending, key); h.mu.Unlock() }()
 
-	rec, fresh, err := h.reserve(r)
+	rec, fresh, err := h.reserve(s, r)
 	if err != nil {
 		return response{Error: "unavailable_or_conflict"}
 	}
