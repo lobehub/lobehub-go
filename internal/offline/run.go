@@ -1,0 +1,249 @@
+package offline
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/provider"
+)
+
+// Statuses of a result.
+const (
+	Sent        = "sent"        // the capture service has the request
+	Missing     = "missing"     // the input lacks something the request depends on
+	Refused     = "refused"     // LobeHub refuses the call too, before sending anything
+	Unsupported = "unsupported" // this route is not ported yet
+	Failed      = "failed"      // bad input, or the capture service did not take it
+)
+
+// Result is one line of the output file. The request itself is written by the
+// capture service, which receives the original bytes.
+type Result struct {
+	V       int             `json:"v"`
+	Engine  string          `json:"engine"`
+	Line    int             `json:"line"`
+	Commit  string          `json:"commit,omitempty"`
+	Op      string          `json:"op,omitempty"`
+	Seq     int64           `json:"seq"`
+	Step    int64           `json:"step"`
+	Call    int64           `json:"call"`
+	Kind    string          `json:"kind,omitempty"`
+	Route   json.RawMessage `json:"route,omitempty"`
+	Status  string          `json:"status"`
+	Request *SentRequest    `json:"sent,omitempty"`
+	Missing []string        `json:"missing"`
+	Error   *Failure        `json:"error,omitempty"`
+}
+
+// SentRequest identifies the request the capture service should hold.
+type SentRequest struct {
+	// URL is the upstream address the request was built for.
+	URL    string `json:"url"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+// Failure explains a result without a request.
+type Failure struct {
+	Type    string `json:"type,omitempty"`
+	Message string `json:"message"`
+}
+
+// Config sets up a run.
+type Config struct {
+	// Capture is the base address of the capture service. It is the only host
+	// a run connects to.
+	Capture *url.URL
+	// RootCAs trusts the certificate of the capture service.
+	RootCAs *x509.CertPool
+	Blobs   string
+	Catalog *provider.Catalog
+	// Version is used for lines that do not name LobeHub's version.
+	Version     string
+	Concurrency int
+}
+
+// Run converts and sends every call in input order of the output. A failing
+// call never stops the others; the error reports trouble with the files.
+func Run(ctx context.Context, config Config, in io.Reader, out io.Writer) (map[string]int, error) {
+	client := config.client()
+	pending := make(chan chan Result, max(1, config.Concurrency)-1)
+	readErr := make(chan error, 1)
+	go func() {
+		defer close(pending)
+		reader := bufio.NewReaderSize(in, 1<<20)
+		for number := 1; ; number++ {
+			line, err := reader.ReadString('\n')
+			if strings.TrimSpace(line) != "" {
+				done := make(chan Result, 1)
+				pending <- done
+				go func() { done <- config.replay(ctx, client, line, number) }()
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					readErr <- err
+				}
+				return
+			}
+		}
+	}()
+	counts := map[string]int{}
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	var writeErr error
+	for done := range pending {
+		result := <-done
+		counts[result.Status]++
+		if err := encoder.Encode(result); err != nil && writeErr == nil {
+			writeErr = err
+		}
+	}
+	select {
+	case err := <-readErr:
+		return counts, err
+	default:
+		return counts, writeErr
+	}
+}
+
+func (config Config) client() *http.Client {
+	host := config.Capture.Host
+	if config.Capture.Port() == "" {
+		port := "443"
+		if config.Capture.Scheme == "http" {
+			port = "80"
+		}
+		host = net.JoinHostPort(config.Capture.Hostname(), port)
+	}
+	var dialer net.Dialer
+	return &http.Client{
+		Timeout: time.Minute,
+		// Without a proxy or redirects, no request can leave for another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if address != host {
+					return nil, fmt.Errorf("refusing to connect to %s", address)
+				}
+				return dialer.DialContext(ctx, network, address)
+			},
+			DisableCompression:  true,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConnsPerHost: max(1, config.Concurrency),
+			TLSClientConfig:     &tls.Config{RootCAs: config.RootCAs},
+		},
+	}
+}
+
+func (config Config) replay(ctx context.Context, client *http.Client, line string, number int) (result Result) {
+	result = Result{V: 1, Engine: "go", Line: number, Missing: []string{}}
+	fail := func(status, kind, message string) {
+		result.Status, result.Error = status, &Failure{Type: kind, Message: message}
+	}
+	defer func() {
+		if cause := recover(); cause != nil {
+			fail(Failed, "panic", fmt.Sprint(cause))
+		}
+	}()
+	in, err := ParseInput(line, config.Blobs)
+	if in != nil {
+		result.Commit, result.Op, result.Kind = in.Commit, in.Op, in.Kind
+		result.Seq, result.Step, result.Call = in.Seq, in.Step, in.Call
+		result.Route = in.route
+	}
+	if err != nil {
+		fail(Failed, "input", err.Error())
+		return result
+	}
+	call := &in.Request
+	call.Catalog = config.Catalog
+	if call.Version == "" {
+		call.Version = config.Version
+	}
+	request, err := provider.Convert(call)
+	var (
+		missing     *provider.MissingError
+		refused     *provider.RefusedError
+		unsupported *provider.UnsupportedError
+	)
+	switch {
+	case errors.As(err, &missing):
+		result.Status, result.Missing = Missing, missing.Inputs
+	case errors.As(err, &refused):
+		fail(Refused, refused.Type, refused.Message)
+	case errors.As(err, &unsupported):
+		fail(Unsupported, "", unsupported.What)
+	case err != nil:
+		fail(Failed, "convert", err.Error())
+	default:
+		if err := config.send(ctx, client, in.ID(), request); err != nil {
+			fail(Failed, "capture", err.Error())
+			return result
+		}
+		digest := sha256.Sum256(request.Body)
+		result.Status = Sent
+		result.Request = &SentRequest{URL: request.URL, Bytes: len(request.Body), SHA256: hex.EncodeToString(digest[:])}
+	}
+	return result
+}
+
+// captureURL places the upstream address behind the capture service.
+func captureURL(capture *url.URL, id, target string) (string, error) {
+	_, rest, ok := strings.Cut(target, "://")
+	if !ok || strings.HasPrefix(rest, "/") {
+		return "", fmt.Errorf("cannot capture %q", target)
+	}
+	return strings.TrimSuffix(capture.String(), "/") + "/go/" + id + "/" + rest, nil
+}
+
+func (config Config) send(ctx context.Context, client *http.Client, id string, request *provider.Request) error {
+	target, err := captureURL(config.Capture, id, request.URL)
+	if err != nil {
+		return err
+	}
+	r, err := http.NewRequestWithContext(ctx, request.Method, target, bytes.NewReader(request.Body))
+	if err != nil {
+		return err
+	}
+	// Go adds its own user-agent unless the field is set.
+	r.Header["User-Agent"] = []string{""}
+	for _, header := range request.Headers {
+		r.Header.Set(header.Name, header.Value)
+	}
+	response, err := client.Do(r)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	if response.StatusCode != http.StatusBadRequest {
+		return fmt.Errorf("the capture service answered %d, want 400", response.StatusCode)
+	}
+	return nil
+}
+
+// recordedRoute keeps the parts of the route the comparison groups by.
+func recordedRoute(route *js.Object) json.RawMessage {
+	out := js.Obj()
+	for _, key := range []string{"provider", "routerId", "pool", "channelId", "apiType", "model", "authKind"} {
+		if value := route.Get(key); !js.IsUndefined(value) {
+			out.Set(key, value)
+		}
+	}
+	return json.RawMessage(js.Stringify(out))
+}
