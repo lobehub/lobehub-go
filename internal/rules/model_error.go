@@ -12,7 +12,9 @@ import (
 	"github.com/lobehub/lobehub-go/internal/js"
 )
 
-// Exception is a JavaScript Error: its own fields with `name` and `message`.
+// Exception is a JavaScript Error: its own fields with `name` and `message`, and
+// `stack` if there is one. A name other than JavaScript's own counts as assigned,
+// and is stored in its place among the fields.
 // The rules read less from one than from a plain error object.
 type Exception struct{ Fields *js.Object }
 
@@ -33,14 +35,21 @@ type ModelFailure struct {
 //go:embed error_codes.json
 var errorCodesJSON string
 
-type errorCodes struct{ retryable, aliases *js.Object }
+type errorCodes struct{ specs, aliases *js.Object }
+
+// spec returns what LobeHub knows about an error type, or nil, and the current
+// name of an old type.
+func (c errorCodes) spec(kind string) (string, *js.Object) {
+	kind = js.String(coalesce(c.aliases.Get(kind), kind))
+	return kind, js.AsObject(c.specs.Get(kind))
+}
 
 var loadErrorCodes = sync.OnceValue(func() errorCodes {
 	table, err := js.Parse(errorCodesJSON)
 	if err != nil {
 		panic(err)
 	}
-	return errorCodes{js.AsObject(get(table, "retryable")), js.AsObject(get(table, "aliases"))}
+	return errorCodes{js.AsObject(get(table, "specs")), js.AsObject(get(table, "aliases"))}
 })
 
 var (
@@ -136,16 +145,14 @@ func (s errorSignal) isFinal() bool {
 		}
 	}
 	if s.kind != "" {
-		codes := loadErrorCodes()
-		kind := js.String(coalesce(codes.aliases.Get(s.kind), s.kind))
-		retryable := codes.retryable.Get(kind)
+		kind, spec := loadErrorCodes().spec(s.kind)
 		switch {
 		case kind == "Unauthorized":
 			return true
 		case slices.Contains(openErrorTypes, kind):
 			return false
-		case !js.IsUndefined(retryable):
-			return retryable == false
+		case spec != nil:
+			return spec.Get("retryable") == false
 		}
 	}
 	switch {
