@@ -77,6 +77,7 @@ func (t *turn) model(ctx context.Context) error {
 		return err
 	}
 	t.inflightInputs, d.Pending = run.Inputs, nil
+	t.shown = plan.Tools
 	t.view.text(j.Attempt, "")
 	if j.Scope != "visitor" {
 		t.publishStart(ctx, &outbound{j.Attempt + "-start", event(j, "stream_start", map[string]any{"attemptId": j.Attempt, "assistantMessage": map[string]any{"id": j.Assistant, "role": "assistant", "parentId": j.Source, "model": req.Model, "provider": req.Provider, "createdAt": now}}, now)})

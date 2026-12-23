@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -43,7 +44,11 @@ func (t *turn) deviceCall(ctx context.Context, input *v1.InvokeToolRequest, def 
 	client := device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
 	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
 	if info.Online {
-		req := device.Request{Target: info.Target, Authority: info.Authority, RouteVersion: info.RouteVersion, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: json.RawMessage(input.Call.ArgumentsJson), DeadlineMS: input.DeadlineMs}
+		args := json.RawMessage(input.Call.ArgumentsJson)
+		if strings.TrimSpace(input.Call.ArgumentsJson) == "" {
+			args = json.RawMessage("{}")
+		}
+		req := device.Request{Target: info.Target, Authority: info.Authority, RouteVersion: info.RouteVersion, SessionEpoch: info.SessionEpoch, CapabilitiesHash: info.CapabilitiesHash, OperationID: input.TurnId, ToolCallID: input.Call.Id, ActionID: input.ActionId, DispatchID: input.DispatchId, ToolName: def.ApiName, Identifier: def.Namespace, Arguments: args, DeadlineMS: input.DeadlineMs}
 		res, err := client.Dispatch(ctx, req)
 		if err != nil && ctx.Err() == nil {
 			res, err = client.Probe(ctx, req)

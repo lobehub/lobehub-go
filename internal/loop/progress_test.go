@@ -26,3 +26,25 @@ func TestLimitedCallsStopEarlier(t *testing.T) {
 		}
 	}
 }
+
+// A setting can replace an ordered tool while its call waits for a decision.
+func TestReplacedToolReleasesItsPlace(t *testing.T) {
+	defs := map[string]*v1.ToolDefinition{"write": {Name: "write", Version: 2, Executor: "adapter", Ordered: true}}
+	action := func(id string, index uint32, version uint64, status string) *v1.Action {
+		return &v1.Action{Executor: "adapter", Status: status, Proposal: &v1.Proposal{ActionId: id, AttemptId: "run", DefinitionVersion: version, DeadlineMs: 10, Call: &v1.ToolCall{Id: id, Name: "write", Index: index}}}
+	}
+	next := action("next", 1, 2, "approved")
+	for status, want := range map[string]int{"pending": 1, "claimed": 0} {
+		got, err := Batch([]*v1.Action{action("old", 0, 1, status), next}, defs, 1, 4)
+		if err != nil || len(got) != want {
+			t.Errorf("%s: %v %v", status, got, err)
+		}
+	}
+	if _, err := Batch([]*v1.Action{action("old", 0, 1, "unknown"), next}, defs, 1, 4); err != ErrDependency {
+		t.Error("passed a write whose effect is unknown", err)
+	}
+	// The approved call itself is returned so that the model can be told.
+	if got, err := Batch([]*v1.Action{action("old", 0, 1, "approved")}, defs, 1, 4); err != nil || len(got) != 1 {
+		t.Error(got, err)
+	}
+}

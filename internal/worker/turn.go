@@ -49,6 +49,8 @@ type turn struct {
 	saved          progress
 	delivered      map[string]uint64
 	grants         map[string]string
+	expiry         map[string]int64
+	shown          []*v1.ToolDefinition
 	early          *earlyTools
 	actionIndex    map[string]int
 	devices        map[string]deviceBinding
@@ -392,7 +394,12 @@ func (t *turn) action(a *v1.Action) {
 			actions[i].DecisionContent = a.DecisionContent
 			t.saved.changed(i)
 		}
-		if a.Version > actions[i].Version {
+		if old := actions[i]; a.Version > old.Version {
+			// The host closes a call that was already answered here. The model
+			// has nothing new to read.
+			if old.Status == "expired" && a.Status == old.Status && a.DecisionContent == old.DecisionContent && t.delivered[a.Proposal.ActionId] >= old.Version {
+				t.delivered[a.Proposal.ActionId] = a.Version
+			}
 			actions[i] = a
 			if a.Status != "claimed" {
 				delete(t.devices, a.Proposal.ActionId)
