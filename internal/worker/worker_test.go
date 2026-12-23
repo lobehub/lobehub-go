@@ -26,7 +26,7 @@ import (
 )
 
 type hostStub struct {
-	rpc.UnimplementedTurnServiceHandler
+	rpc.UnimplementedLeaseServiceHandler
 	rpc.UnimplementedAdapterServiceHandler
 	t           *testing.T
 	token       string
@@ -100,7 +100,7 @@ func fixture(t *testing.T) (*hostStub, Config, string) {
 	t.Helper()
 	h := &hostStub{t: t, token: strings.Repeat("a", 32)}
 	mux := http.NewServeMux()
-	mux.Handle(rpc.NewTurnServiceHandler(h))
+	mux.Handle(rpc.NewLeaseServiceHandler(h))
 	mux.Handle(rpc.NewAdapterServiceHandler(h))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -163,8 +163,8 @@ func wake() *v1.WakeRequest {
 func dispatchPlan() *v1.Plan {
 	return &v1.Plan{Generation: 1, Route: &v1.Route{Model: "model", Provider: "provider", ContextWindow: 40000, Capabilities: []string{"text"}}, Budget: &v1.Budget{MaxRuns: 4}, Versions: &v1.Versions{Route: 1}}
 }
-func admission(w *v1.WakeRequest, plan *v1.Plan) *v1.StartRequest {
-	return &v1.StartRequest{Wake: w, Plan: plan, Digest: "input-" + w.TurnId}
+func admission(w *v1.WakeRequest, plan *v1.Plan) *v1.LaunchRequest {
+	return &v1.LaunchRequest{Wake: w, Plan: plan, Digest: "input-" + w.TurnId}
 }
 
 func TestDispatchToBrowser(t *testing.T) {

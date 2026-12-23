@@ -23,8 +23,8 @@ const _ = connect.IsAtLeastVersion1_13_0
 const (
 	// DispatchServiceName is the fully-qualified name of the DispatchService service.
 	DispatchServiceName = "lobehub.loop.v1.DispatchService"
-	// TurnServiceName is the fully-qualified name of the TurnService service.
-	TurnServiceName = "lobehub.loop.v1.TurnService"
+	// LeaseServiceName is the fully-qualified name of the LeaseService service.
+	LeaseServiceName = "lobehub.loop.v1.LeaseService"
 )
 
 // These constants are the fully-qualified names of the RPCs defined in this package. They're
@@ -50,25 +50,25 @@ const (
 	DispatchServiceDueProcedure = "/lobehub.loop.v1.DispatchService/Due"
 	// DispatchServiceWakeProcedure is the fully-qualified name of the DispatchService's Wake RPC.
 	DispatchServiceWakeProcedure = "/lobehub.loop.v1.DispatchService/Wake"
-	// TurnServiceAcquireProcedure is the fully-qualified name of the TurnService's Acquire RPC.
-	TurnServiceAcquireProcedure = "/lobehub.loop.v1.TurnService/Acquire"
-	// TurnServiceSyncProcedure is the fully-qualified name of the TurnService's Sync RPC.
-	TurnServiceSyncProcedure = "/lobehub.loop.v1.TurnService/Sync"
-	// TurnServiceSaveProgressProcedure is the fully-qualified name of the TurnService's SaveProgress
+	// LeaseServiceAcquireProcedure is the fully-qualified name of the LeaseService's Acquire RPC.
+	LeaseServiceAcquireProcedure = "/lobehub.loop.v1.LeaseService/Acquire"
+	// LeaseServiceSyncProcedure is the fully-qualified name of the LeaseService's Sync RPC.
+	LeaseServiceSyncProcedure = "/lobehub.loop.v1.LeaseService/Sync"
+	// LeaseServiceSaveProgressProcedure is the fully-qualified name of the LeaseService's SaveProgress
 	// RPC.
-	TurnServiceSaveProgressProcedure = "/lobehub.loop.v1.TurnService/SaveProgress"
-	// TurnServiceAdoptFollowUpsProcedure is the fully-qualified name of the TurnService's
+	LeaseServiceSaveProgressProcedure = "/lobehub.loop.v1.LeaseService/SaveProgress"
+	// LeaseServiceAdoptFollowUpsProcedure is the fully-qualified name of the LeaseService's
 	// AdoptFollowUps RPC.
-	TurnServiceAdoptFollowUpsProcedure = "/lobehub.loop.v1.TurnService/AdoptFollowUps"
-	// TurnServiceParkProcedure is the fully-qualified name of the TurnService's Park RPC.
-	TurnServiceParkProcedure = "/lobehub.loop.v1.TurnService/Park"
-	// TurnServiceCommitProcedure is the fully-qualified name of the TurnService's Commit RPC.
-	TurnServiceCommitProcedure = "/lobehub.loop.v1.TurnService/Commit"
+	LeaseServiceAdoptFollowUpsProcedure = "/lobehub.loop.v1.LeaseService/AdoptFollowUps"
+	// LeaseServiceParkProcedure is the fully-qualified name of the LeaseService's Park RPC.
+	LeaseServiceParkProcedure = "/lobehub.loop.v1.LeaseService/Park"
+	// LeaseServiceCommitProcedure is the fully-qualified name of the LeaseService's Commit RPC.
+	LeaseServiceCommitProcedure = "/lobehub.loop.v1.LeaseService/Commit"
 )
 
 // DispatchServiceClient is a client for the lobehub.loop.v1.DispatchService service.
 type DispatchServiceClient interface {
-	Start(context.Context, *connect.Request[v1.StartRequest]) (*connect.Response[v1.WakeResponse], error)
+	Start(context.Context, *connect.Request[v1.LaunchRequest]) (*connect.Response[v1.WakeResponse], error)
 	Append(context.Context, *connect.Request[v1.AppendRequest]) (*connect.Response[v1.AppendResponse], error)
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
 	Schedule(context.Context, *connect.Request[v1.ScheduleRequest]) (*connect.Response[v1.Scheduled], error)
@@ -88,7 +88,7 @@ func NewDispatchServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 	baseURL = strings.TrimRight(baseURL, "/")
 	dispatchServiceMethods := v1.File_lobehub_loop_v1_dispatch_proto.Services().ByName("DispatchService").Methods()
 	return &dispatchServiceClient{
-		start: connect.NewClient[v1.StartRequest, v1.WakeResponse](
+		start: connect.NewClient[v1.LaunchRequest, v1.WakeResponse](
 			httpClient,
 			baseURL+DispatchServiceStartProcedure,
 			connect.WithSchema(dispatchServiceMethods.ByName("Start")),
@@ -135,7 +135,7 @@ func NewDispatchServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 
 // dispatchServiceClient implements DispatchServiceClient.
 type dispatchServiceClient struct {
-	start    *connect.Client[v1.StartRequest, v1.WakeResponse]
+	start    *connect.Client[v1.LaunchRequest, v1.WakeResponse]
 	append   *connect.Client[v1.AppendRequest, v1.AppendResponse]
 	inspect  *connect.Client[v1.InspectRequest, v1.InspectResponse]
 	schedule *connect.Client[v1.ScheduleRequest, v1.Scheduled]
@@ -145,7 +145,7 @@ type dispatchServiceClient struct {
 }
 
 // Start calls lobehub.loop.v1.DispatchService.Start.
-func (c *dispatchServiceClient) Start(ctx context.Context, req *connect.Request[v1.StartRequest]) (*connect.Response[v1.WakeResponse], error) {
+func (c *dispatchServiceClient) Start(ctx context.Context, req *connect.Request[v1.LaunchRequest]) (*connect.Response[v1.WakeResponse], error) {
 	return c.start.CallUnary(ctx, req)
 }
 
@@ -181,7 +181,7 @@ func (c *dispatchServiceClient) Wake(ctx context.Context, req *connect.Request[v
 
 // DispatchServiceHandler is an implementation of the lobehub.loop.v1.DispatchService service.
 type DispatchServiceHandler interface {
-	Start(context.Context, *connect.Request[v1.StartRequest]) (*connect.Response[v1.WakeResponse], error)
+	Start(context.Context, *connect.Request[v1.LaunchRequest]) (*connect.Response[v1.WakeResponse], error)
 	Append(context.Context, *connect.Request[v1.AppendRequest]) (*connect.Response[v1.AppendResponse], error)
 	Inspect(context.Context, *connect.Request[v1.InspectRequest]) (*connect.Response[v1.InspectResponse], error)
 	Schedule(context.Context, *connect.Request[v1.ScheduleRequest]) (*connect.Response[v1.Scheduled], error)
@@ -264,7 +264,7 @@ func NewDispatchServiceHandler(svc DispatchServiceHandler, opts ...connect.Handl
 // UnimplementedDispatchServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedDispatchServiceHandler struct{}
 
-func (UnimplementedDispatchServiceHandler) Start(context.Context, *connect.Request[v1.StartRequest]) (*connect.Response[v1.WakeResponse], error) {
+func (UnimplementedDispatchServiceHandler) Start(context.Context, *connect.Request[v1.LaunchRequest]) (*connect.Response[v1.WakeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.DispatchService.Start is not implemented"))
 }
 
@@ -292,8 +292,8 @@ func (UnimplementedDispatchServiceHandler) Wake(context.Context, *connect.Reques
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.DispatchService.Wake is not implemented"))
 }
 
-// TurnServiceClient is a client for the lobehub.loop.v1.TurnService service.
-type TurnServiceClient interface {
+// LeaseServiceClient is a client for the lobehub.loop.v1.LeaseService service.
+type LeaseServiceClient interface {
 	Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error)
 	Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error)
 	SaveProgress(context.Context, *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error)
@@ -302,58 +302,58 @@ type TurnServiceClient interface {
 	Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error)
 }
 
-// NewTurnServiceClient constructs a client for the lobehub.loop.v1.TurnService service. By default,
-// it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and
-// sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC()
-// or connect.WithGRPCWeb() options.
+// NewLeaseServiceClient constructs a client for the lobehub.loop.v1.LeaseService service. By
+// default, it uses the Connect protocol with the binary Protobuf Codec, asks for gzipped responses,
+// and sends uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the
+// connect.WithGRPC() or connect.WithGRPCWeb() options.
 //
 // The URL supplied here should be the base URL for the Connect or gRPC server (for example,
 // http://api.acme.com or https://acme.com/grpc).
-func NewTurnServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) TurnServiceClient {
+func NewLeaseServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) LeaseServiceClient {
 	baseURL = strings.TrimRight(baseURL, "/")
-	turnServiceMethods := v1.File_lobehub_loop_v1_dispatch_proto.Services().ByName("TurnService").Methods()
-	return &turnServiceClient{
+	leaseServiceMethods := v1.File_lobehub_loop_v1_dispatch_proto.Services().ByName("LeaseService").Methods()
+	return &leaseServiceClient{
 		acquire: connect.NewClient[v1.AcquireRequest, v1.AcquireResponse](
 			httpClient,
-			baseURL+TurnServiceAcquireProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("Acquire")),
+			baseURL+LeaseServiceAcquireProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("Acquire")),
 			connect.WithClientOptions(opts...),
 		),
 		sync: connect.NewClient[v1.SyncRequest, v1.SyncResponse](
 			httpClient,
-			baseURL+TurnServiceSyncProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("Sync")),
+			baseURL+LeaseServiceSyncProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("Sync")),
 			connect.WithClientOptions(opts...),
 		),
 		saveProgress: connect.NewClient[v1.SaveProgressRequest, v1.SaveProgressResponse](
 			httpClient,
-			baseURL+TurnServiceSaveProgressProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("SaveProgress")),
+			baseURL+LeaseServiceSaveProgressProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("SaveProgress")),
 			connect.WithClientOptions(opts...),
 		),
 		adoptFollowUps: connect.NewClient[v1.AdoptFollowUpsRequest, v1.AdoptFollowUpsResponse](
 			httpClient,
-			baseURL+TurnServiceAdoptFollowUpsProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("AdoptFollowUps")),
+			baseURL+LeaseServiceAdoptFollowUpsProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("AdoptFollowUps")),
 			connect.WithClientOptions(opts...),
 		),
 		park: connect.NewClient[v1.ParkRequest, v1.ParkResponse](
 			httpClient,
-			baseURL+TurnServiceParkProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("Park")),
+			baseURL+LeaseServiceParkProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("Park")),
 			connect.WithClientOptions(opts...),
 		),
 		commit: connect.NewClient[v1.CommitRequest, v1.CommitResponse](
 			httpClient,
-			baseURL+TurnServiceCommitProcedure,
-			connect.WithSchema(turnServiceMethods.ByName("Commit")),
+			baseURL+LeaseServiceCommitProcedure,
+			connect.WithSchema(leaseServiceMethods.ByName("Commit")),
 			connect.WithClientOptions(opts...),
 		),
 	}
 }
 
-// turnServiceClient implements TurnServiceClient.
-type turnServiceClient struct {
+// leaseServiceClient implements LeaseServiceClient.
+type leaseServiceClient struct {
 	acquire        *connect.Client[v1.AcquireRequest, v1.AcquireResponse]
 	sync           *connect.Client[v1.SyncRequest, v1.SyncResponse]
 	saveProgress   *connect.Client[v1.SaveProgressRequest, v1.SaveProgressResponse]
@@ -362,38 +362,38 @@ type turnServiceClient struct {
 	commit         *connect.Client[v1.CommitRequest, v1.CommitResponse]
 }
 
-// Acquire calls lobehub.loop.v1.TurnService.Acquire.
-func (c *turnServiceClient) Acquire(ctx context.Context, req *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
+// Acquire calls lobehub.loop.v1.LeaseService.Acquire.
+func (c *leaseServiceClient) Acquire(ctx context.Context, req *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
 	return c.acquire.CallUnary(ctx, req)
 }
 
-// Sync calls lobehub.loop.v1.TurnService.Sync.
-func (c *turnServiceClient) Sync(ctx context.Context, req *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
+// Sync calls lobehub.loop.v1.LeaseService.Sync.
+func (c *leaseServiceClient) Sync(ctx context.Context, req *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
 	return c.sync.CallUnary(ctx, req)
 }
 
-// SaveProgress calls lobehub.loop.v1.TurnService.SaveProgress.
-func (c *turnServiceClient) SaveProgress(ctx context.Context, req *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error) {
+// SaveProgress calls lobehub.loop.v1.LeaseService.SaveProgress.
+func (c *leaseServiceClient) SaveProgress(ctx context.Context, req *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error) {
 	return c.saveProgress.CallUnary(ctx, req)
 }
 
-// AdoptFollowUps calls lobehub.loop.v1.TurnService.AdoptFollowUps.
-func (c *turnServiceClient) AdoptFollowUps(ctx context.Context, req *connect.Request[v1.AdoptFollowUpsRequest]) (*connect.Response[v1.AdoptFollowUpsResponse], error) {
+// AdoptFollowUps calls lobehub.loop.v1.LeaseService.AdoptFollowUps.
+func (c *leaseServiceClient) AdoptFollowUps(ctx context.Context, req *connect.Request[v1.AdoptFollowUpsRequest]) (*connect.Response[v1.AdoptFollowUpsResponse], error) {
 	return c.adoptFollowUps.CallUnary(ctx, req)
 }
 
-// Park calls lobehub.loop.v1.TurnService.Park.
-func (c *turnServiceClient) Park(ctx context.Context, req *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
+// Park calls lobehub.loop.v1.LeaseService.Park.
+func (c *leaseServiceClient) Park(ctx context.Context, req *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
 	return c.park.CallUnary(ctx, req)
 }
 
-// Commit calls lobehub.loop.v1.TurnService.Commit.
-func (c *turnServiceClient) Commit(ctx context.Context, req *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error) {
+// Commit calls lobehub.loop.v1.LeaseService.Commit.
+func (c *leaseServiceClient) Commit(ctx context.Context, req *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error) {
 	return c.commit.CallUnary(ctx, req)
 }
 
-// TurnServiceHandler is an implementation of the lobehub.loop.v1.TurnService service.
-type TurnServiceHandler interface {
+// LeaseServiceHandler is an implementation of the lobehub.loop.v1.LeaseService service.
+type LeaseServiceHandler interface {
 	Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error)
 	Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error)
 	SaveProgress(context.Context, *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error)
@@ -402,92 +402,92 @@ type TurnServiceHandler interface {
 	Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error)
 }
 
-// NewTurnServiceHandler builds an HTTP handler from the service implementation. It returns the path
-// on which to mount the handler and the handler itself.
+// NewLeaseServiceHandler builds an HTTP handler from the service implementation. It returns the
+// path on which to mount the handler and the handler itself.
 //
 // By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
 // and JSON codecs. They also support gzip compression.
-func NewTurnServiceHandler(svc TurnServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	turnServiceMethods := v1.File_lobehub_loop_v1_dispatch_proto.Services().ByName("TurnService").Methods()
-	turnServiceAcquireHandler := connect.NewUnaryHandler(
-		TurnServiceAcquireProcedure,
+func NewLeaseServiceHandler(svc LeaseServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
+	leaseServiceMethods := v1.File_lobehub_loop_v1_dispatch_proto.Services().ByName("LeaseService").Methods()
+	leaseServiceAcquireHandler := connect.NewUnaryHandler(
+		LeaseServiceAcquireProcedure,
 		svc.Acquire,
-		connect.WithSchema(turnServiceMethods.ByName("Acquire")),
+		connect.WithSchema(leaseServiceMethods.ByName("Acquire")),
 		connect.WithHandlerOptions(opts...),
 	)
-	turnServiceSyncHandler := connect.NewUnaryHandler(
-		TurnServiceSyncProcedure,
+	leaseServiceSyncHandler := connect.NewUnaryHandler(
+		LeaseServiceSyncProcedure,
 		svc.Sync,
-		connect.WithSchema(turnServiceMethods.ByName("Sync")),
+		connect.WithSchema(leaseServiceMethods.ByName("Sync")),
 		connect.WithHandlerOptions(opts...),
 	)
-	turnServiceSaveProgressHandler := connect.NewUnaryHandler(
-		TurnServiceSaveProgressProcedure,
+	leaseServiceSaveProgressHandler := connect.NewUnaryHandler(
+		LeaseServiceSaveProgressProcedure,
 		svc.SaveProgress,
-		connect.WithSchema(turnServiceMethods.ByName("SaveProgress")),
+		connect.WithSchema(leaseServiceMethods.ByName("SaveProgress")),
 		connect.WithHandlerOptions(opts...),
 	)
-	turnServiceAdoptFollowUpsHandler := connect.NewUnaryHandler(
-		TurnServiceAdoptFollowUpsProcedure,
+	leaseServiceAdoptFollowUpsHandler := connect.NewUnaryHandler(
+		LeaseServiceAdoptFollowUpsProcedure,
 		svc.AdoptFollowUps,
-		connect.WithSchema(turnServiceMethods.ByName("AdoptFollowUps")),
+		connect.WithSchema(leaseServiceMethods.ByName("AdoptFollowUps")),
 		connect.WithHandlerOptions(opts...),
 	)
-	turnServiceParkHandler := connect.NewUnaryHandler(
-		TurnServiceParkProcedure,
+	leaseServiceParkHandler := connect.NewUnaryHandler(
+		LeaseServiceParkProcedure,
 		svc.Park,
-		connect.WithSchema(turnServiceMethods.ByName("Park")),
+		connect.WithSchema(leaseServiceMethods.ByName("Park")),
 		connect.WithHandlerOptions(opts...),
 	)
-	turnServiceCommitHandler := connect.NewUnaryHandler(
-		TurnServiceCommitProcedure,
+	leaseServiceCommitHandler := connect.NewUnaryHandler(
+		LeaseServiceCommitProcedure,
 		svc.Commit,
-		connect.WithSchema(turnServiceMethods.ByName("Commit")),
+		connect.WithSchema(leaseServiceMethods.ByName("Commit")),
 		connect.WithHandlerOptions(opts...),
 	)
-	return "/lobehub.loop.v1.TurnService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return "/lobehub.loop.v1.LeaseService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case TurnServiceAcquireProcedure:
-			turnServiceAcquireHandler.ServeHTTP(w, r)
-		case TurnServiceSyncProcedure:
-			turnServiceSyncHandler.ServeHTTP(w, r)
-		case TurnServiceSaveProgressProcedure:
-			turnServiceSaveProgressHandler.ServeHTTP(w, r)
-		case TurnServiceAdoptFollowUpsProcedure:
-			turnServiceAdoptFollowUpsHandler.ServeHTTP(w, r)
-		case TurnServiceParkProcedure:
-			turnServiceParkHandler.ServeHTTP(w, r)
-		case TurnServiceCommitProcedure:
-			turnServiceCommitHandler.ServeHTTP(w, r)
+		case LeaseServiceAcquireProcedure:
+			leaseServiceAcquireHandler.ServeHTTP(w, r)
+		case LeaseServiceSyncProcedure:
+			leaseServiceSyncHandler.ServeHTTP(w, r)
+		case LeaseServiceSaveProgressProcedure:
+			leaseServiceSaveProgressHandler.ServeHTTP(w, r)
+		case LeaseServiceAdoptFollowUpsProcedure:
+			leaseServiceAdoptFollowUpsHandler.ServeHTTP(w, r)
+		case LeaseServiceParkProcedure:
+			leaseServiceParkHandler.ServeHTTP(w, r)
+		case LeaseServiceCommitProcedure:
+			leaseServiceCommitHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
 	})
 }
 
-// UnimplementedTurnServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedTurnServiceHandler struct{}
+// UnimplementedLeaseServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedLeaseServiceHandler struct{}
 
-func (UnimplementedTurnServiceHandler) Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Acquire is not implemented"))
+func (UnimplementedLeaseServiceHandler) Acquire(context.Context, *connect.Request[v1.AcquireRequest]) (*connect.Response[v1.AcquireResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.Acquire is not implemented"))
 }
 
-func (UnimplementedTurnServiceHandler) Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Sync is not implemented"))
+func (UnimplementedLeaseServiceHandler) Sync(context.Context, *connect.Request[v1.SyncRequest]) (*connect.Response[v1.SyncResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.Sync is not implemented"))
 }
 
-func (UnimplementedTurnServiceHandler) SaveProgress(context.Context, *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.SaveProgress is not implemented"))
+func (UnimplementedLeaseServiceHandler) SaveProgress(context.Context, *connect.Request[v1.SaveProgressRequest]) (*connect.Response[v1.SaveProgressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.SaveProgress is not implemented"))
 }
 
-func (UnimplementedTurnServiceHandler) AdoptFollowUps(context.Context, *connect.Request[v1.AdoptFollowUpsRequest]) (*connect.Response[v1.AdoptFollowUpsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.AdoptFollowUps is not implemented"))
+func (UnimplementedLeaseServiceHandler) AdoptFollowUps(context.Context, *connect.Request[v1.AdoptFollowUpsRequest]) (*connect.Response[v1.AdoptFollowUpsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.AdoptFollowUps is not implemented"))
 }
 
-func (UnimplementedTurnServiceHandler) Park(context.Context, *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Park is not implemented"))
+func (UnimplementedLeaseServiceHandler) Park(context.Context, *connect.Request[v1.ParkRequest]) (*connect.Response[v1.ParkResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.Park is not implemented"))
 }
 
-func (UnimplementedTurnServiceHandler) Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.TurnService.Commit is not implemented"))
+func (UnimplementedLeaseServiceHandler) Commit(context.Context, *connect.Request[v1.CommitRequest]) (*connect.Response[v1.CommitResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("lobehub.loop.v1.LeaseService.Commit is not implemented"))
 }
