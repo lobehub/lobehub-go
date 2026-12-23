@@ -184,16 +184,18 @@ func (t *turn) finish(ctx context.Context) error {
 		for _, one := range left {
 			t.End.Steers = append(t.End.Steers, one.Body)
 		}
-		if err = t.prepare(); err != nil {
+		before := t.Trace
+		if err = t.prepare(t.ended()...); err != nil {
 			return err
 		}
 		if err = t.claim.Seal(ctx, t.change); err != nil {
+			t.Trace = before
 			if errors.Is(err, ledger.ErrAhead) {
 				return nil
 			}
 			return err
 		}
-		t.freshChange()
+		t.saved()
 	}
 	return t.commitEnd(ctx)
 }
@@ -203,6 +205,7 @@ func (t *turn) isChild() bool { return t.plan.start.GetScope().GetParentTurnId()
 func (t *turn) commitEnd(ctx context.Context) error {
 	e := t.End
 	totals := t.totals(objectOrNil(e.Interruption))
+	totals.TraceS3Key = t.tracePath()
 	last := store.End{
 		Totals: totals, CommitID: e.Commit, Status: e.Status, CompletionReason: e.Reason, FinishReason: e.FinishReason, Error: rawOf(e.Error),
 		Model: t.model().ID, Provider: t.model().Provider, ForceFinish: t.Forced != "", Approvals: t.Approvals, WaitingMs: t.Waited, At: time.UnixMilli(e.At),

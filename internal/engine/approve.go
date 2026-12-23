@@ -29,8 +29,12 @@ func (t *turn) askPeople(s *step) {
 			rows = append(rows, t.openRow(at, obj(call), js.Obj("pluginIntervention", question(batch, i, t.id, index))))
 			s.Cards = append(s.Cards, &card{place: at, Asked: true})
 		}
+		t.askedPeople(s.Calls)
 		t.write(write{Tools: rows, Parent: t.Round.Answer})
 		return
+	}
+	if slices.ContainsFunc(s.Cards, func(c *card) bool { return !c.Asked }) {
+		t.askedPeople(s.Calls)
 	}
 	for i, c := range s.Cards {
 		if c.Asked {
@@ -124,6 +128,7 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		t.end(end{Status: "interrupted", Reason: "interrupted", Interruption: js.Obj("canResume", false, "interruptedAt", t.nowText(), "reason", "human_rejected")})
 		return true, nil
 	}
+	t.allowed(run.Calls, run.Runs)
 	t.begin()
 	var more []step
 	if len(run.Calls) > 0 {

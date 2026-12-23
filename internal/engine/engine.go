@@ -127,6 +127,7 @@ type Config struct {
 	Access    Access
 	Snapshots Snapshots
 	Viewer    Viewer
+	Recorder  Recorder
 	Names     rules.ToolNames
 	Log       *slog.Logger
 	Now       func() time.Time

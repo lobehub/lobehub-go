@@ -23,12 +23,15 @@ type summary struct {
 	Metadata object   `json:"metadata,omitempty"`
 	// Tried counts the ways that failed.
 	Tried int `json:"tried,omitempty"`
+	// Failed are the strategies of these.
+	Failed []any `json:"failed,omitempty"`
 }
 
 // compress writes a summary that takes the place of older messages. A failure
 // does not end the turn: the request goes out as it was.
 func (t *turn) compress(ctx context.Context) error {
 	t.begin()
+	t.openStep(llmStep)
 	messages := t.talk.Messages()
 	keep := rules.KeepRecentTokens(rules.CompressionThreshold(t.window(), messages))
 	plan := rules.PlanSummary(messages, t.talk.Flat(), threadOf(t), keep)
@@ -46,6 +49,7 @@ func (t *turn) compress(ctx context.Context) error {
 		}
 	}
 	s := t.Summary
+	cause := errors.New("some of the history may not be read any more")
 	attempts := rules.SummaryAttempts(*t.Compress, t.model(), t.summarizer(), obj(t.plan.materials.Get("payload")).Get("toolChoice"))
 	for s.Tried < len(attempts) {
 		way := attempts[s.Tried]
@@ -65,12 +69,15 @@ func (t *turn) compress(ctx context.Context) error {
 		if !failedAttempt(err) {
 			return err
 		}
+		s.Failed = append(s.Failed, way.Strategy)
 		t.log.Warn("a summary failed", "strategy", way.Strategy, "error", err)
 		s.Tried++
+		cause = err
 		if err = t.save(ctx, false); err != nil {
 			return err
 		}
 	}
+	t.happened(llmStep, js.Obj("error", errorOf(cause), "type", "compression_error"))
 	t.write(write{Ungroup: s.ID})
 	return t.compressed(ctx, t.Parent)
 }
@@ -205,13 +212,18 @@ func (t *turn) summarize(ctx context.Context, plan *rules.SummaryPlan, way rules
 		return nil, err
 	}
 	request.StartedAt = t.Now()
-	t.Call = &llmCall{ID: t.NewID(), Started: request.StartedAt.UnixMilli()}
+	t.Call = &llmCall{ID: t.NewID(), Started: request.StartedAt.UnixMilli(), Epoch: t.claim.Epoch, Model: way.Model}
 	request.LLMCall = t.Call.ID
 	if err := t.commit(ctx); err != nil {
 		t.Call = nil
 		return nil, err
 	}
-	completion, err := t.call(ctx, nil, request)
+	completion, err := t.call(ctx, nil, t.timed(request))
+	if err == nil {
+		t.asked("completed", completion, nil, "strategy", way.Strategy)
+	} else {
+		t.asked("failed", completion, err, "strategy", way.Strategy)
+	}
 	t.Call = nil
 	if err != nil && completion != nil && !errors.Is(err, errStopped) {
 		t.log.Warn("a summary broke off", "error", err)
@@ -227,6 +239,7 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 	}
 	scope := t.plan.start.GetScope()
 	group := js.Obj("content", completion.Content, "id", s.ID, "metadata", js.Coalesce(objectOrNil(s.Metadata), nil), "threadId", threadOf(t), "topicId", scope.GetTopicId())
+	t.summed(s, way, completion.Usage)
 	t.rebase(t.talk.Compress(group, s.Rows, s.Groups))
 	t.Found = nil
 	t.write(write{Summarized: &summaryText{ID: s.ID, Text: completion.Content, Sources: texts(s.Groups)}})
@@ -237,6 +250,12 @@ func (t *turn) finishSummary(ctx context.Context, s *summary, way rules.Attempt,
 
 // compressed goes on with the request.
 func (t *turn) compressed(ctx context.Context, parent string) error {
+	result := js.Obj("groupId", "", "parentMessageId", parent, "skipped", true)
+	if t.before != nil {
+		result = js.Obj("groupId", t.Summary.ID, "parentMessageId", parent)
+	}
+	t.closeStep(llmStep)
+	t.ledTo("compression_result", result)
 	t.Next, t.Compress, t.Summary, t.Summarized, t.Begun, t.Parent = asking, nil, nil, true, false, parent
 	return t.save(ctx, false)
 }

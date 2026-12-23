@@ -229,6 +229,7 @@ func (t *turn) refuse(s *step) {
 		rows = append(rows, t.openRow(at, call, row))
 		r.Next = at.Row
 		t.countTool(call, 0, false, 0)
+		t.ran(call, result, nil)
 		t.showResult(call, result, 0, 0)
 	}
 	s.Done = true
@@ -306,6 +307,7 @@ func (t *turn) endRound(ctx context.Context) error {
 		t.end(end{Status: "done", Reason: "done"})
 		return nil
 	}
+	t.rounded()
 	if t.overBudget() {
 		return nil
 	}

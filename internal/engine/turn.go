@@ -41,6 +41,13 @@ type turn struct {
 	writes []write
 	// told is shown after the next change of the database.
 	told []Update
+	// record keeps the trace, or is nil. The others are what it needs until the
+	// next save: the conversation before a compression, the last result of a
+	// call, and when the request in flight was sent.
+	record Record
+	before []any
+	last   object
+	clock  *clock
 	// trial is set when the request is only measured.
 	trial *trial
 	// signaled receives when a signal arrived.
@@ -81,6 +88,9 @@ func (t *turn) load(ctx context.Context) error {
 		return unreadable(err)
 	}
 	t.plan.route = start.GetRoute()
+	if t.Recorder != nil {
+		t.record = t.Recorder.Open(start)
+	}
 	if saved := t.claim.Parts[planPart]; saved != nil {
 		if err := unmarshal(saved, &t.amend); err != nil {
 			return unreadable(err)
@@ -208,6 +218,8 @@ func (t *turn) resume(ctx context.Context) error {
 	if err := t.flush(ctx); err != nil {
 		return err
 	}
+	// Nobody knows what became of a request that the last worker made.
+	t.asked("unknown", nil, nil)
 	if t.claim.Crashes >= ledger.MaxCrashes && t.Next != ending {
 		t.abandon()
 		return nil

@@ -90,6 +90,8 @@ type state struct {
 	// Rows is the number of saved rows, Fixes of changes to older ones.
 	Rows  int `json:"rows"`
 	Fixes int `json:"fixes,omitempty"`
+
+	Trace traced `json:"trace,omitzero"`
 }
 
 type stopped struct {
@@ -102,6 +104,11 @@ type stopped struct {
 type llmCall struct {
 	ID      string `json:"id"`
 	Started int64  `json:"started"`
+
+	Epoch uint64      `json:"epoch"`
+	Model rules.Model `json:"model"`
+	// Told is set once the trace has its outcome.
+	Told bool `json:"told,omitempty"`
 }
 
 // write is a change to the database that was decided. It is saved with the
@@ -196,6 +203,7 @@ func (t *turn) put(row object) {
 		at = slices.IndexFunc(t.talk.Rows, func(r any) bool { return obj(r).Get("id") == row.Get("id") })
 	}
 	t.change.Set[rowPart(at)] = js.Stringify(row)
+	t.touched(at, str(row.Get("id")))
 }
 
 // settleRow changes a tool row, which can belong to an earlier turn.
@@ -207,6 +215,7 @@ func (t *turn) settleRow(id string, change object) {
 		}
 	}
 	t.talk.Settle(id, change)
+	t.touched(-1, id)
 	t.change.Set[fmt.Sprintf("%s%08d", fixPrefix, t.Fixes)] = js.Stringify(js.Obj("id", id, "change", change))
 	t.Fixes++
 }
@@ -232,8 +241,20 @@ func (t *turn) write(w write) { t.writes = append(t.writes, w) }
 
 func (t *turn) freshChange() { t.change = ledger.Change{Set: map[string][]byte{}} }
 
-// prepare completes the change with the state itself.
-func (t *turn) prepare() error {
+// saved follows a successful save.
+func (t *turn) saved() {
+	if t.record != nil {
+		t.record.Saved(!t.claim.Untraced)
+	}
+	t.freshChange()
+}
+
+// prepare completes the change with the state itself. Last is recorded only
+// when it is saved.
+func (t *turn) prepare(last ...Part) error {
+	if t.record != nil {
+		t.change.Trace = t.record.Pending(last...)
+	}
 	encoded, err := marshal(&t.state)
 	if err != nil {
 		return err
@@ -263,7 +284,7 @@ func (t *turn) save(ctx context.Context, current bool) error {
 	if len(t.change.Events) > 0 {
 		nudge(t.outbox)
 	}
-	t.freshChange()
+	t.saved()
 	return t.flush(ctx)
 }
 

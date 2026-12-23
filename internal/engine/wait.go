@@ -59,16 +59,18 @@ func (t *turn) wait(ctx context.Context, status string) error {
 		t.write(write{Drop: t.Answer})
 		t.Answer = ""
 	}
-	if err := t.prepare(); err != nil {
+	before := t.Trace
+	if err := t.prepare(t.pausing()...); err != nil {
 		return err
 	}
 	if err := t.claim.Enter(ctx, t.Waiting.ID, t.nextCheck(), t.change); err != nil {
+		t.Trace = before
 		if errors.Is(err, ledger.ErrAhead) {
 			return nil
 		}
 		return err
 	}
-	t.freshChange()
+	t.saved()
 	if err := t.flush(ctx); err != nil {
 		return err
 	}
