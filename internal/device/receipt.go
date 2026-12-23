@@ -2,19 +2,26 @@ package device
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"reflect"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/ledger"
 )
 
+// validateResult checks a late result, which LobeHub takes in this shape only.
 // A synchronous reply can request a completion watch. That intermediate
 // observation must never overwrite a faster final callback.
 func validateResult(raw json.RawMessage) (bool, bool) {
 	var body map[string]json.RawMessage
-	if len(raw) > maxWire-8192 || json.Unmarshal(raw, &body) != nil {
+	if len(raw) > maxWire || json.Unmarshal(raw, &body) != nil {
 		return false, false
 	}
 	if success := string(body["success"]); success != "true" && success != "false" {
@@ -56,16 +63,31 @@ func sameReceipt(a, b json.RawMessage) bool {
 	return true
 }
 
+// readReply takes every object that a device replies with. The caller fills in
+// what an old device leaves out; without its reply the call would time out.
+func readReply(raw json.RawMessage) (watch, ok bool) {
+	var body map[string]json.RawMessage
+	if len(raw) > maxWire || json.Unmarshal(raw, &body) != nil || body == nil {
+		return false, false
+	}
+	var state map[string]json.RawMessage
+	_ = json.Unmarshal(body["state"], &state)
+	return string(state["completionWatch"]) == "true", true
+}
+
 func (h *Hub) receive(s *session, m envelope) {
-	watch, ok := validateResult(m.Result)
+	watch, ok := readReply(m.Result)
 	if !ok || !validID(m.RequestID) {
 		return
 	}
 	var result Result
+	var epoch uint64
 	err := h.update(s.Target, m.RequestID, func(r *record) error {
-		if r.Target != s.Target || r.SessionEpoch != s.SessionEpoch || !r.validDelegation(m.Result, watch) {
+		// A device that lost its connection answers over the next one.
+		if r.Target != s.Target || r.SessionEpoch > s.SessionEpoch || !r.validDelegation(m.Result, watch) {
 			return errConflict
 		}
+		epoch = r.SessionEpoch
 		if r.Outcome.Status == "unknown" {
 			r.Outcome = Result{Status: "completed", Result: m.Result}
 			r.Direct = !watch
@@ -79,7 +101,7 @@ func (h *Hub) receive(s *session, m envelope) {
 	if err != nil {
 		return
 	}
-	h.resolve(pendingDispatch{s.Target, s.SessionEpoch, m.RequestID}, result)
+	h.resolve(pendingDispatch{s.Target, epoch, m.RequestID}, result)
 }
 
 func (h *Hub) resolve(key pendingDispatch, result Result) {
@@ -154,7 +176,8 @@ func (h *Hub) complete(s *session, m envelope) string {
 	return h.deliverNow(r)
 }
 
-func (h *Hub) deliver(r record, body json.RawMessage) string {
+// post sends a late result to LobeHub.
+func (h *Hub) post(r record, body json.RawMessage) string {
 	payload, err := json.Marshal(struct {
 		Target
 		Engine      string          `json:"engine"`
@@ -189,6 +212,41 @@ func (h *Hub) deliver(r record, body json.RawMessage) string {
 	default:
 		if res.StatusCode < 200 || res.StatusCode >= 300 {
 			return "retry"
+		}
+	}
+	return state
+}
+
+// wake has the turn of a call look at its result, which stays here. It returns
+// false for a turn that this engine does not run.
+func (h *Hub) wake(r record) (bool, error) {
+	signal := &loopv1.SignalRequest{TurnId: r.OperationID, SignalId: "device:" + r.DispatchID, Kind: &loopv1.SignalRequest_ToolInput{
+		ToolInput: &loopv1.ToolInput{DispatchId: r.DispatchID, AnswerJson: "{}"},
+	}}
+	body, err := proto.Marshal(signal)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, handshakeTimeout)
+	defer cancel()
+	receipt, err := h.turns.Signal(ctx, ledger.Signal{Turn: signal.TurnId, ID: signal.SignalId, Kind: ledger.Input, Subject: r.DispatchID, Body: body})
+	if receipt.Status == ledger.Closing {
+		err = errors.New("the turn is about to end")
+	}
+	return receipt.Status != ledger.Missing, err
+}
+
+// deliver tells whoever waits for a call that its result is here: the turn, or
+// LobeHub for the calls of the previous Worker.
+func (h *Hub) deliver(r record, body json.RawMessage) string {
+	state := "delivered"
+	known, err := h.wake(r)
+	if err != nil {
+		return "retry"
+	}
+	if !known {
+		if state = h.post(r, body); state != "delivered" && state != "rejected" {
+			return state
 		}
 	}
 	first := false

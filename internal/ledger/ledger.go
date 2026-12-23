@@ -120,10 +120,10 @@ func (l *Ledger) key(turn, name string) string {
 
 func (l *Ledger) keys(turn string) []string {
 	p := durable.Partition(turn)
-	return []string{
+	return append([]string{
 		l.key(turn, "head"), l.key(turn, "parts"), l.key(turn, "inbox"), l.key(turn, "steers"), l.key(turn, "events"),
 		l.index(p, "due"), l.index(p, "turns"), l.index(p, "outbox"), fleet.Key(l.cfg.Deployment, turn),
-	}
+	}, TraceKeys(l.cfg.Deployment, turn)...)
 }
 
 func (l *Ledger) channel() string { return "loop:signal:" + digest(l.cfg.Deployment) }

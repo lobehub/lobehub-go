@@ -389,3 +389,20 @@ func TestProbesAndMetrics(t *testing.T) {
 		t.Fatal("still ready")
 	}
 }
+
+func TestTracesThatNobodyWrites(t *testing.T) {
+	w := newWorld(t)
+	dog := w.watchdog(Traces(w.db, w.dep))
+	set := ledger.TraceIndex(w.dep, durable.Partition("op_go_1"))[4]
+	ended := func(ago time.Duration) {
+		w.ok(w.db.ZAdd(w.ctx, set, redis.Z{Member: "op_go_1", Score: float64(time.Now().Add(-ago).UnixMilli())}).Err())
+	}
+	ended(time.Minute)
+	if alerts := scan(dog); strings.Contains(alerts, "overdue") || dog.gauges["traces_waiting"] != 1 || dog.counters["traces_requeued_total"] != 1 {
+		t.Fatal(alerts, dog.gauges, dog.counters)
+	}
+	ended(10 * time.Minute)
+	if alerts := scan(dog); !strings.Contains(alerts, "overdue") || dog.counters["traces_requeued_total"] != 1 {
+		t.Fatal(alerts, dog.counters)
+	}
+}

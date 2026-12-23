@@ -42,6 +42,13 @@ type turn struct {
 	writes []write
 	// told is shown after the next change of the database.
 	told []Update
+	// record keeps the trace, or is nil. The others are what it needs until the
+	// next save: the conversation before a compression, the last result of a
+	// call, and when the request in flight was sent.
+	record Record
+	before []any
+	last   object
+	clock  *clock
 	// trial is set when the request is only measured.
 	trial *trial
 	// alarm wakes the turn when its parent does not wait any longer.
@@ -54,8 +61,10 @@ type turn struct {
 var (
 	// errHandedOver ends the work on a turn that goes on elsewhere.
 	errHandedOver = errors.New("the turn was handed over")
-	// errStopped interrupts a step because the user stopped the turn.
-	errStopped = errors.New("the turn was stopped")
+	// ErrStopped interrupts a step because the user stopped the turn. It is also
+	// the cause of the context of a device call that has to end on the device.
+	// After any other cause, another worker asks for the call again.
+	ErrStopped = errors.New("the turn was stopped")
 	// errChanged interrupts a step whose request has to be built again.
 	errChanged = errors.New("the plan changed")
 )
@@ -86,6 +95,9 @@ func (t *turn) load(ctx context.Context) error {
 	t.plan.route = start.GetRoute()
 	if last := start.GetLimits().GetStopMs(); last > 0 {
 		t.alarm = time.AfterFunc(time.UnixMilli(last).Sub(t.Now()), func() { nudge(t.signaled) })
+	}
+	if t.Recorder != nil {
+		t.record = t.Recorder.Open(start)
 	}
 	if saved := t.claim.Parts[planPart]; saved != nil {
 		if err := unmarshal(saved, &t.amend); err != nil {
@@ -150,7 +162,7 @@ func (t *turn) run(ctx context.Context) error {
 		var failed *failure
 		var ended *store.EndedError
 		switch {
-		case err == nil, errors.Is(err, errStopped), errors.Is(err, errChanged):
+		case err == nil, errors.Is(err, ErrStopped), errors.Is(err, errChanged):
 		case t.claim.Phase == ledger.Sealed:
 			return err
 		case errors.As(err, &failed):
@@ -214,6 +226,8 @@ func (t *turn) resume(ctx context.Context) error {
 	if err := t.flush(ctx); err != nil {
 		return err
 	}
+	// Nobody knows what became of a request that the last worker made.
+	t.asked("unknown", nil, nil)
 	if t.claim.Crashes >= ledger.MaxCrashes && t.Next != ending {
 		if t.claim.Parts[ledger.LostPart] != nil {
 			if err := t.salvage(ctx); err != nil {
@@ -397,7 +411,7 @@ func (t *turn) commit(ctx context.Context) error {
 			return err
 		}
 		if t.Stop != nil {
-			return errStopped
+			return ErrStopped
 		}
 		if t.plan != plan {
 			return errChanged

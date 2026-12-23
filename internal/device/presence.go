@@ -129,6 +129,24 @@ func ValidSkillArguments(api string, args, capabilities json.RawMessage) bool {
 	return json.Unmarshal(args, &v) == nil && v.Command != "" && v.Archives != nil && len(v.Archives) <= 32
 }
 
+// Bounded reports whether the arguments of a local tool name the directory it
+// may touch. Without one the device decides, as it does for calls that come
+// through the previous gateway. Whoever needs a boundary has to send it.
+func Bounded(args json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return false
+	}
+	for name := range fields {
+		if strings.EqualFold(name, directoryKey) {
+			return true
+		}
+	}
+	return false
+}
+
+const directoryKey = "__loopDirectory"
+
 // ValidLocalArguments is checked on the claimed arguments and at handoff
 // to the current session. Only the endpoint can validate physical paths.
 func ValidLocalArguments(api string, args, capabilities json.RawMessage) bool {
@@ -136,7 +154,7 @@ func ValidLocalArguments(api string, args, capabilities json.RawMessage) bool {
 	if len(args) > 256<<10 || json.Unmarshal(args, &fields) != nil || fields == nil {
 		return false
 	}
-	const key = "__loopDirectory"
+	const key = directoryKey
 	for k := range fields {
 		if k != key && strings.EqualFold(k, key) {
 			return false

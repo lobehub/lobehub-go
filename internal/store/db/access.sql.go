@@ -69,6 +69,87 @@ func (q *Queries) ReadAccess(ctx context.Context, arg ReadAccessParams) (ReadAcc
 	return i, err
 }
 
+const readConnectors = `-- name: ReadConnectors :many
+SELECT coalesce(c.agent_id = $1::text OR c.metadata ->> 'mountedByAgentId' = $1::text, false)::boolean AS bound,
+  (c.agent_id IS NULL AND (c.visibility = 'private' OR $2::text IS NOT NULL AND c.workspace_id IS NULL))::boolean AS own,
+  (coalesce(c.mcp_server_url, '') <> '' OR coalesce(c.mcp_connection_type, '') IN ('stdio', 'cloud'))::boolean AS callable,
+  coalesce(p.permission, '')::text AS permission
+FROM user_connectors c
+LEFT JOIN user_connector_tools p ON p.user_connector_id = c.id AND p.tool_name = $3
+  AND p.workspace_id IS NOT DISTINCT FROM c.workspace_id AND (c.workspace_id IS NOT NULL OR p.user_id = $4::text)
+  AND coalesce(p.metadata ->> 'unavailable', '') <> 'true'
+WHERE c.identifier = $5
+  AND coalesce(c.metadata ->> 'agentEval', '') = ''
+  AND (c.agent_id = $1::text OR c.agent_id IS NULL AND coalesce(c.metadata ->> 'mountedByAgentId', '') IN ($1::text, ''))
+  AND CASE WHEN $2::text IS NULL
+    THEN c.user_id = $4::text AND c.workspace_id IS NULL
+    ELSE c.workspace_id = $2 AND c.visibility = 'public'
+      -- A private agent also has the private connectors of its owner, as long
+      -- as nobody else reads the conversation.
+      OR c.user_id = $4::text AND (c.workspace_id = $2 AND c.visibility = 'private' OR c.workspace_id IS NULL)
+        AND EXISTS (SELECT 1 FROM agents a
+          WHERE a.id = $1::text AND a.workspace_id = $2 AND a.user_id = $4::text AND a.visibility = 'private')
+        AND EXISTS (SELECT 1 FROM topics t
+          WHERE t.id = $6 AND t.agent_id = $1::text AND t.user_id = $4::text AND t.workspace_id = $2
+            AND t.group_id IS NULL AND t.sender_id IS NULL AND (t.trigger IS NULL OR t.trigger NOT IN ('channel', 'agent_share', 'bot')))
+        AND NOT EXISTS (SELECT 1 FROM topic_shares s WHERE s.topic_id = $6 AND s.visibility <> 'private')
+    END
+ORDER BY c.agent_id IS NOT NULL DESC, bound DESC,
+  CASE WHEN $2::text IS NULL THEN 0 WHEN c.workspace_id IS NULL THEN 1 WHEN c.visibility = 'private' THEN 2 ELSE 0 END DESC,
+  c.id
+`
+
+type ReadConnectorsParams struct {
+	AgentID     string
+	WorkspaceID *string
+	ApiName     string
+	UserID      string
+	Identifier  string
+	TopicID     string
+}
+
+type ReadConnectorsRow struct {
+	Bound      bool
+	Own        bool
+	Callable   bool
+	Permission string
+}
+
+// The connectors that a run could take a tool from, the best first, and what
+// its user set for the tool. Follows `connectorRunScope` and
+// `connectorRunRank`.
+func (q *Queries) ReadConnectors(ctx context.Context, arg ReadConnectorsParams) ([]ReadConnectorsRow, error) {
+	rows, err := q.db.Query(ctx, readConnectors,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.ApiName,
+		arg.UserID,
+		arg.Identifier,
+		arg.TopicID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadConnectorsRow
+	for rows.Next() {
+		var i ReadConnectorsRow
+		if err := rows.Scan(
+			&i.Bound,
+			&i.Own,
+			&i.Callable,
+			&i.Permission,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readDevice = `-- name: ReadDevice :one
 SELECT user_id, workspace_id FROM devices
 WHERE device_id = $1
@@ -94,6 +175,51 @@ func (q *Queries) ReadDevice(ctx context.Context, arg ReadDeviceParams) (ReadDev
 	row := q.db.QueryRow(ctx, readDevice, arg.DeviceID, arg.UserID, arg.WorkspaceID)
 	var i ReadDeviceRow
 	err := row.Scan(&i.UserID, &i.WorkspaceID)
+	return i, err
+}
+
+const readToolPolicy = `-- name: ReadToolPolicy :one
+SELECT a.plugins, a.visibility, a.agency_config, coalesce(a.chat_config ->> 'toolMode', '')::text AS tool_mode,
+  coalesce(t.metadata ->> 'boundDeviceId', '')::text AS pinned,
+  (SELECT s.preference -> 'agentDeviceOverrides' -> a.id FROM workspace_user_settings s
+    WHERE s.workspace_id = $1::text AND s.user_id = $2)::jsonb AS override
+FROM agents a JOIN topics t ON t.id = $3
+WHERE a.id = $4
+`
+
+type ReadToolPolicyParams struct {
+	WorkspaceID *string
+	UserID      string
+	TopicID     string
+	AgentID     string
+}
+
+type ReadToolPolicyRow struct {
+	Plugins      []byte
+	Visibility   string
+	AgencyConfig []byte
+	ToolMode     string
+	Pinned       string
+	Override     []byte
+}
+
+// What the user may have changed about the tools of a run since it started.
+func (q *Queries) ReadToolPolicy(ctx context.Context, arg ReadToolPolicyParams) (ReadToolPolicyRow, error) {
+	row := q.db.QueryRow(ctx, readToolPolicy,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.TopicID,
+		arg.AgentID,
+	)
+	var i ReadToolPolicyRow
+	err := row.Scan(
+		&i.Plugins,
+		&i.Visibility,
+		&i.AgencyConfig,
+		&i.ToolMode,
+		&i.Pinned,
+		&i.Override,
+	)
 	return i, err
 }
 

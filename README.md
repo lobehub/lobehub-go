@@ -40,6 +40,7 @@ each process with only its own secrets. Never expose them in client config.
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
+| `LOOP_DEVICE_GATEWAY_INTERNAL_URL` | Worker | Private base of the gateway that serves devices. Without it the host makes the calls of devices |
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
 | `LOOP_DEVICE_GRANT_TOKEN` | Host, device gateway | Optional independent credential to check shared Workspace terminal grants |
@@ -81,6 +82,31 @@ database and backups as sensitive application data. They can contain
 uncommitted messages and tool results. A worker publishes a terminal event
 after the host acknowledges settlement. The separate gateway keeps a
 bounded replay window. A gap requires a fresh authorized host view.
+
+## The engine with its own database access
+
+`cmd/engine` will replace `cmd/worker` and the adapter. It asks the models
+itself and writes conversations to LobeHub's PostgreSQL. LobeHub Server keeps
+the input of a turn and the tools. The variables above apply, except for the
+ones of the adapter, `LOOP_SERVICE_TOKEN_PREVIOUS` and `LOOP_SHUTDOWN_GRACE`:
+after SIGTERM answers are finished however long they take, and tools get 10
+minutes. In addition there are:
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `LOOP_DATABASE_URL`, else `DATABASE_URL` | Engine, watchdog | LobeHub's database. Use an account of its own with the rights in [grants.sql](internal/store/grants.sql) |
+| `LOOP_RELEASE` | Engine | Equal for all replicas of one rollout. Turns that a replica leaves behind avoid its release for a while |
+| `LOOP_LOBEHUB_VERSION` | Engine | Version of LobeHub Server, which some providers are told |
+| `LOOP_HOSTED` | Engine | `1` for a deployment that serves strangers |
+| `LOOP_TRACE_S3_*` | Engine | Private bucket for the recordings of running turns: `ENDPOINT`, `REGION`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` and optionally `ENABLE_PATH_STYLE`. Recordings expire, so the bucket must hold nothing else |
+| `LOOP_TRACE_R2_*` | Engine | The same settings for the bucket where LobeHub has always kept its traces. Finished ones are written there and never removed |
+| `LOOP_WATCHDOG_ADDR` | Watchdog | Listen address, defaults to `:8082` |
+| `LOOP_WATCHDOG_METRICS_TOKEN` | Watchdog, monitoring | Optional read-only credential for its metrics |
+
+Without both trace buckets nothing is recorded, and one alone fails the start.
+`cmd/watchdog` puts turns that nobody works on back into the queue, ends those
+that cannot go on, and logs an alert for every condition that needs a person.
+Run at least two replicas of it.
 
 ## Durable execution
 

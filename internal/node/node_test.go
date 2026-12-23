@@ -79,6 +79,9 @@ func (l *lobehub) ExecuteTool(_ context.Context, r *connect.Request[loopv1.Execu
 	if r.Msg.GetApiName() == "check_context_sources" {
 		return out.Send(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{StateJson: `{"revoked":[]}`, Success: true}}})
 	}
+	if r.Msg.GetApiName() == "sign_device_run" {
+		return connect.NewError(connect.CodeInternal, nil)
+	}
 	l.mu.Lock()
 	l.calls = append(l.calls, r.Msg)
 	l.mu.Unlock()
@@ -182,6 +185,7 @@ type worker struct {
 	*Node
 	url    string
 	client loopv1connect.TurnServiceClient
+	kill   func()
 	done   chan struct{}
 }
 
@@ -191,7 +195,7 @@ func (l *lobehub) worker() *worker {
 	ok(l.t, err)
 	server := httptest.NewServer(n.Handler())
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &worker{Node: n, url: server.URL, done: make(chan struct{})}
+	w := &worker{Node: n, url: server.URL, kill: cancel, done: make(chan struct{})}
 	go func() { defer close(w.done); n.Run(ctx) }()
 	l.t.Cleanup(func() { cancel(); <-w.done; server.Close(); ok(l.t, n.Close()) })
 	w.client = loopv1connect.NewTurnServiceClient(server.Client(), server.URL, connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
@@ -338,7 +342,7 @@ func TestAccount(t *testing.T) {
 	l := newLobehub(t)
 	worker := testdb.Connect(t, l.config.DatabaseURL)
 	for _, statement := range []string{
-		`SELECT key_vaults FROM user_settings`, `SELECT id FROM users`, `SELECT user_id FROM ai_providers`, `DELETE FROM topics`,
+		`SELECT key_vaults FROM user_settings`, `SELECT id FROM users`, `SELECT user_id FROM ai_providers`, `SELECT credentials FROM user_connectors`, `DELETE FROM topics`,
 		`DELETE FROM agent_operations`, `INSERT INTO agents (id, slug, user_id) VALUES ('x', 'x', 'u')`, `UPDATE agents SET slug = 'x'`, `CREATE TABLE mine ()`,
 	} {
 		if _, err := worker.Exec(t.Context(), statement); err == nil || !strings.Contains(err.Error(), "42501") {
@@ -433,6 +437,7 @@ func TestConfig(t *testing.T) {
 		"short token":    func(c *Config) { c.ServiceToken = "a" },
 		"one token":      func(c *Config) { c.GatewayToken = c.ServiceToken },
 		"shared metrics": func(c *Config) { c.MetricsToken = c.ServiceToken },
+		"device gateway": func(c *Config) { c.DeviceURL = "wss://gate" },
 		"no slots":       func(c *Config) { c.Slots = 0 },
 		"release":        func(c *Config) { c.Release = "a|b" },
 	} {

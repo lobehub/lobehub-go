@@ -235,6 +235,19 @@ func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
 	if _, err := f.Dispatch(f.ctx, edited); err == nil {
 		t.Fatal("changed parameters")
 	}
+	// Another Worker knows the call, not the session it was sent over.
+	open := r
+	open.SessionEpoch, open.RouteVersion = 0, 0
+	if res, err := f.Probe(f.ctx, open); err != nil || res.Status != "pending" {
+		t.Fatal(res, err)
+	}
+	if _, err := f.Dispatch(f.ctx, open); err == nil {
+		t.Fatal("dispatched without a session")
+	}
+	open.ActionID = "other"
+	if _, err := f.Probe(f.ctx, open); err == nil {
+		t.Fatal("probe answered for another action")
+	}
 	edited = r
 	edited.DispatchID = "second"
 	if _, err := f.Dispatch(f.ctx, edited); err == nil {

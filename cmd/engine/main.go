@@ -33,6 +33,7 @@ func run() error {
 		DatabaseURL: cmp.Or(os.Getenv("LOOP_DATABASE_URL"), os.Getenv("DATABASE_URL")),
 		HostURL:     os.Getenv("LOOP_HOST_URL"), ServiceToken: os.Getenv("LOOP_SERVICE_TOKEN"),
 		GatewayURL: os.Getenv("LOOP_GATEWAY_INTERNAL_URL"), GatewayToken: os.Getenv("LOOP_GATEWAY_SERVICE_TOKEN"),
+		DeviceURL:    os.Getenv("LOOP_DEVICE_GATEWAY_INTERNAL_URL"),
 		MetricsToken: os.Getenv("LOOP_WORKER_METRICS_TOKEN"), Release: os.Getenv("LOOP_RELEASE"),
 		Version: os.Getenv("LOOP_LOBEHUB_VERSION"), Hosted: os.Getenv("LOOP_HOSTED") == "1", Slots: slots, Env: os.LookupEnv,
 	})
@@ -41,6 +42,12 @@ func run() error {
 	}
 	if os.Getenv("LOOP_RELEASE") == "" {
 		slog.Warn("LOOP_RELEASE is not set: turns do not avoid the release that is being replaced")
+	}
+	if os.Getenv("LOOP_DEVICE_GATEWAY_INTERNAL_URL") == "" {
+		slog.Info("LOOP_DEVICE_GATEWAY_INTERNAL_URL is not set: LobeHub Server makes the calls of devices")
+	}
+	if os.Getenv("LOOP_TRACE_S3_BUCKET") == "" {
+		slog.Info("LOOP_TRACE_S3_BUCKET is not set: turns are not recorded")
 	}
 	// Signals and views of long turns keep coming while this process drains.
 	server := &http.Server{

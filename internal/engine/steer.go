@@ -32,7 +32,7 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if t.Stop != nil {
-		return false, errStopped
+		return false, ErrStopped
 	}
 	received, err := t.steers(ctx)
 	if err != nil {
@@ -75,6 +75,7 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 		t.change.Adopt = append(t.change.Adopt, steer.GetId())
 	}
 	t.Parent = message.ID
+	t.ledTo("user_input", js.Obj("parentMessageId", message.ID))
 	return true, nil
 }
 

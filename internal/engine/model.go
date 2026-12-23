@@ -42,6 +42,9 @@ func (t *turn) ask(ctx context.Context) error {
 			return err
 		}
 	}
+	if t.openStep(modelStep) {
+		t.Trace.Round++
+	}
 	messages := t.talk.Messages()
 	p, compress, err := t.build(ctx, messages, false)
 	if err != nil {
@@ -49,6 +52,7 @@ func (t *turn) ask(ctx context.Context) error {
 	}
 	if compress != nil {
 		t.Next, t.Compress, t.Begun = compressing, compress, false
+		t.condensed(messages)
 		return t.save(ctx, false)
 	}
 	completion, err := t.request(ctx, p)
@@ -161,6 +165,7 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 			if t.trial != nil {
 				t.trial.compress = true
 			}
+			t.assembled(input, built, nil)
 			return nil, compress, nil
 		}
 	}
@@ -195,6 +200,9 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 	p := &prompt{payload: t.payload(built.Messages, offer, params), activations: activations, offer: offer, accounting: accounting, replays: replays}
 	for _, id := range list(built.Snapshot.Get("sourceIds")) {
 		p.sources = append(p.sources, str(id))
+	}
+	if !summary {
+		t.assembled(input, built, p.payload)
 	}
 	return p, nil, nil
 }
@@ -303,26 +311,28 @@ func (t *turn) request(ctx context.Context, p *prompt) (*provider.Completion, er
 			return nil, err
 		}
 		started := t.Now()
-		t.Call = &llmCall{ID: t.NewID(), Started: started.UnixMilli()}
+		t.Call = &llmCall{ID: t.NewID(), Started: started.UnixMilli(), Epoch: t.claim.Epoch, Model: t.model()}
 		if err := t.commit(ctx); err != nil {
 			t.Call = nil
 			return nil, err
 		}
 		t.show("stream_start", js.Obj("assistantMessage", t.seed(), "model", t.model().ID, "provider", t.model().Provider))
-		completion, err := t.call(ctx, p, &Request{
+		completion, err := t.call(ctx, p, t.timed(&Request{
 			Turn: t.id, LLMCall: t.Call.ID, Step: t.Steps, Start: t.plan.start, Route: t.plan.route, Payload: p.payload, Activations: p.activations,
 			Attempt: t.Failed + 1, MaxAttempts: rules.MaxModelAttempts(t.model().Provider), StartedAt: started,
 			Closing: t.Forced != "",
-		})
-		if err == nil || errors.Is(err, errStopped) {
+		}))
+		if err == nil || errors.Is(err, ErrStopped) {
 			t.keepImages(ctx, completion)
 		}
 		if err == nil {
 			t.Failed++
+			t.asked("completed", completion, nil)
 			return completion, nil
 		}
-		if errors.Is(err, errStopped) {
+		if errors.Is(err, ErrStopped) {
 			t.Failed++
+			t.asked("failed", completion, nil, "stopped", true)
 			t.interrupted(p, completion, started)
 			return nil, err
 		}
@@ -369,9 +379,11 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
 	check := time.NewTicker(accessTime)
 	defer check.Stop()
+	clock := t.clock
 	go func() {
 		var calls []*js.Object
 		completion, err := t.Models.Call(ctx, request, func(event provider.Event) error {
+			clock.first.CompareAndSwap(0, t.millis())
 			if t.Viewer == nil || request.Summary {
 				return nil
 			}
@@ -400,7 +412,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 				continue
 			}
 			if t.Stop != nil {
-				cancel(errStopped)
+				cancel(ErrStopped)
 			}
 		case <-check.C:
 			if reason, err := t.Access.Allowed(ctx, t.plan.start); err == nil && reason != "" {
@@ -427,6 +439,7 @@ func (t *turn) retry(ctx context.Context, p *prompt, completion *provider.Comple
 	}
 	value := failureValue(failed, completion != nil)
 	t.Failed++
+	t.asked("failed", completion, err)
 	delay, again := rules.ModelRetryDelay(t.model().Provider, value, t.Failed)
 	if !again {
 		t.countCall(nil, t.Failed)
@@ -436,8 +449,10 @@ func (t *turn) retry(ctx context.Context, p *prompt, completion *provider.Comple
 		return t.handOver(ctx)
 	}
 	known := rules.ClassifyModelError(value)
-	t.show("stream_retry", js.Obj("attempt", float64(t.Failed+1), "delayMs", float64(delay), "errorType", known.Code, "kind", "retry",
-		"maxAttempts", float64(rules.MaxModelAttempts(t.model().Provider))))
+	next := js.Obj("attempt", float64(t.Failed+1), "delayMs", float64(delay), "errorType", known.Code, "kind", "retry",
+		"maxAttempts", float64(rules.MaxModelAttempts(t.model().Provider)))
+	t.show("stream_retry", next)
+	t.happened(modelStep, js.Obj("data", next, "type", "stream_retry"))
 	if err = t.save(ctx, false); err != nil {
 		return err
 	}
@@ -458,7 +473,7 @@ func (t *turn) pause(ctx context.Context, wait time.Duration) error {
 				return err
 			}
 			if t.Stop != nil {
-				return errStopped
+				return ErrStopped
 			}
 		}
 	}
@@ -584,6 +599,7 @@ func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Com
 	for _, call := range limits.Refused {
 		refused = append(refused, refusal{ID: call.ID, Stale: call.Stale, Limit: call.Limit})
 	}
+	t.replied(out, completion, refused)
 	t.Round = &round{
 		Answer: t.Answer, Sent: js.Array(out.ToolCalls), Calls: js.Array(out.Calls), Refused: refused, Offered: p.offer.Names(),
 	}
@@ -632,7 +648,9 @@ func (t *turn) interrupted(p *prompt, completion *provider.Completion, started t
 	if completion == nil {
 		return
 	}
-	if message := rules.InterruptedMessage(t.output(p, completion, started), p.accounting); message != nil {
+	out := t.output(p, completion, started)
+	t.happened(modelStep, llmResult(out, out.ToolCalls))
+	if message := rules.InterruptedMessage(out, p.accounting); message != nil {
 		t.keepAnswer(message, nil)
 		t.Parent, t.Answer = t.Answer, ""
 	}
