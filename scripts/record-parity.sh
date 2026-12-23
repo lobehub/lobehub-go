@@ -21,6 +21,7 @@ tsx scripts/record-vectors.mts "$root" "$seed" "$((count * 5))" > "$vectors/vect
 if [ "$#" -lt 4 ]; then
   tsx scripts/record-costs.mts "$root" "$seed" 1 > "$vectors/costs.jsonl"
   tsx scripts/record-signatures.mts "$root" > "$vectors/signatures.jsonl"
+  tsx scripts/record-copilot.mts "$root" > "$vectors/copilot.jsonl"
 else
   EVERY_MODEL=1 tsx scripts/record-costs.mts "$root" "$seed" 12 > "$vectors/costs.jsonl"
 fi
