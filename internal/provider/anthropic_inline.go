@@ -135,12 +135,13 @@ func anchorAdditions(body *js.Object, additions []any) *js.Object {
 	updates := map[int][]any{}
 	for _, item := range additions {
 		addition := js.AsObject(item)
+		after := acceptedToolUseID(js.AsString(addition.Get("afterToolCallId")))
 		index, matches := 0, 0
 		for i := range messages {
 			blocks, _ := js.AsArray(at(i).Get("content"))
 			if at(i).Get("role") == "user" && slices.ContainsFunc(blocks, func(block any) bool {
 				b := js.AsObject(block)
-				return b.Get("type") == "tool_result" && b.Get("tool_use_id") == addition.Get("afterToolCallId")
+				return b.Get("type") == "tool_result" && b.Get("tool_use_id") == after
 			}) {
 				index = i
 				matches++

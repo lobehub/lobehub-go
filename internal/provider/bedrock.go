@@ -63,7 +63,9 @@ func (c *conversion) bedrockMessages(payload *js.Object, model string) (*js.Obje
 		system = []any{js.Obj("cache_control", cache, "text", prompt, "type", "text")}
 	}
 	conversation := filter(messages, func(message any) bool { return js.AsObject(message).Get("role") != "system" })
-	history, err := c.anthropicHistory(replayClaudeThinking(conversation), caching, bedrockImageBudget)
+	upstream := c.mappedModel(model)
+	conversation = withAcceptedToolUseIDs(replayClaudeThinking(conversation), model, upstream)
+	history, err := c.anthropicHistory(conversation, caching, bedrockImageBudget)
 	if err != nil {
 		// Nothing here gives the error a LobeHub type.
 		var refused *RefusedError
@@ -72,7 +74,6 @@ func (c *conversion) bedrockMessages(payload *js.Object, model string) (*js.Obje
 		}
 		return nil, err
 	}
-	upstream := c.mappedModel(model)
 	tools := js.Undefined
 	if list := anthropicTools(payload.Get("tools"), caching); list != nil {
 		tools = list
