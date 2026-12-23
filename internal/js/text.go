@@ -2,6 +2,7 @@ package js
 
 import (
 	"iter"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -142,6 +143,15 @@ func ToString(value any) string {
 		return v
 	case nil:
 		return "null"
+	case float64:
+		switch {
+		case math.IsNaN(v):
+			return "NaN"
+		case math.IsInf(v, 1):
+			return "Infinity"
+		case math.IsInf(v, -1):
+			return "-Infinity"
+		}
 	}
 	if IsUndefined(value) {
 		return "undefined"
