@@ -145,6 +145,9 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 		return nil, nil, buildFailed(ctx, err)
 	}
 	accounting := rules.RequestTokens(built.Messages, offer.Tools)
+	if t.trial != nil {
+		t.trial.accounting, t.trial.output = accounting, t.payload(built.Messages, offer, params).Get("max_tokens")
+	}
 	if !summary && !t.Summarized && plan.start.GetCompression().GetEnabled() {
 		// The answer that waits must not count as the last reply.
 		summary := plan.start.GetCompression().GetSummaryRoute()
@@ -155,8 +158,14 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 			ModelRate:  rules.InputRate(card.Get("pricing")), SummarizerRate: rules.InputRate(summaryCard.Get("pricing")),
 			Now: float64(t.millis()),
 		}); compress != nil {
+			if t.trial != nil {
+				t.trial.compress = true
+			}
 			return nil, compress, nil
 		}
+	}
+	if t.trial != nil {
+		return nil, nil, nil
 	}
 	if !summary {
 		if built, err = t.commitReplay(ctx, input, env, built); err != nil {

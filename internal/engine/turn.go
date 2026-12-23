@@ -12,6 +12,7 @@ import (
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
 	"github.com/lobehub/lobehub-go/internal/transcript"
 )
@@ -40,6 +41,8 @@ type turn struct {
 	writes []write
 	// told is shown after the next change of the database.
 	told []Update
+	// trial is set when the request is only measured.
+	trial *trial
 	// signaled receives when a signal arrived.
 	signaled chan struct{}
 	log      *slog.Logger
@@ -58,7 +61,15 @@ var (
 // error read: an object, or a rules.Exception.
 type failure struct{ value any }
 
-func (f *failure) Error() string { return fmt.Sprintf("%v", f.value) }
+func (f *failure) Error() string {
+	switch value := f.value.(type) {
+	case rules.Exception:
+		return str(value.Fields.Get("message"))
+	case object:
+		return str(value.Get("message"))
+	}
+	return "the turn failed"
+}
 
 // load reads the turn from its saved parts. A plan that cannot be read fails
 // the turn: another worker would read the same.
@@ -167,6 +178,9 @@ func (t *turn) resume(ctx context.Context) error {
 		t.row, err = t.Store.Claim(ctx, t.id, int64(t.claim.Epoch))
 		return err
 	}); err != nil {
+		if late, broken := t.late(ctx, err); late || broken != nil {
+			return broken
+		}
 		t.row = store.Turn{ID: t.id}
 		if !errors.Is(err, store.ErrGone) && !errors.As(err, &t.over) {
 			return err
@@ -202,6 +216,25 @@ func (t *turn) resume(ctx context.Context) error {
 		return t.park(ctx)
 	}
 	return t.mayGoOn(ctx)
+}
+
+// late drops a turn whose operation ran or ended before this record of it
+// existed: the request to start it was repeated after everything was over. It
+// has nothing to report, unless somebody wrote to it since.
+func (t *turn) late(ctx context.Context, found error) (bool, error) {
+	var over *store.EndedError
+	if t.claim.Epoch != 1 || !errors.Is(found, store.ErrFenced) && !errors.As(found, &over) {
+		return false, nil
+	}
+	steers, err := t.claim.Steers(ctx)
+	if err != nil || over != nil && len(steers) > 0 {
+		return false, err
+	}
+	if err = t.ledger.Drop(ctx, t.id); err != nil {
+		return false, err
+	}
+	t.log.Info("a turn that was over is not run again", "found", found)
+	return true, errSettled
 }
 
 // abandon gives up a turn that keeps losing its workers.

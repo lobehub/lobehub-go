@@ -31,7 +31,8 @@ const (
 	// stopTime is how long a stopped call may take to say what it did.
 	stopTime = 3 * time.Second
 
-	unknownOutcome = "The connection to the tool was lost before its result arrived. Its outcome is unknown. Do not repeat the tool automatically."
+	// UnknownOutcome is the text of a call whose result never arrived.
+	UnknownOutcome = "The connection to the tool was lost before its result arrived. Its outcome is unknown. Do not repeat the tool automatically."
 )
 
 // run is one call of a step.
@@ -459,7 +460,7 @@ func (t *turn) took(ctx context.Context, s *step, o outcome, seen *rules.Discove
 	}
 	kind := js.Obj("message", message, "type", "dispatch_failed")
 	if lost {
-		message = unknownOutcome
+		message = UnknownOutcome
 		kind = js.Obj("code", "OUTCOME_UNKNOWN", "kind", rules.ToolStop, "message", message)
 	}
 	return t.settle(ctx, s, o.at, &loopv1.ToolResult{Content: message, ErrorJson: string(js.Stringify(kind))}, seen)

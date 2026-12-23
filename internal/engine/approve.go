@@ -48,12 +48,13 @@ func question(batch string, item int, operation string, step int) object {
 }
 
 // decide applies what people answered about the cards of step at. It reports
-// false when nobody did yet.
+// false when nobody did yet. Decisions made together are carried out together:
+// the first ones wait.
 func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	s := &t.Round.Steps[at]
 	bodies := t.Decisions
 	t.Decisions = nil
-	answered := map[*card]*loopv1.SignalRequest{}
+	answered, from := map[*card]*loopv1.SignalRequest{}, map[*card][]byte{}
 	for _, body := range bodies {
 		signal, err := readSignal(body)
 		if err != nil {
@@ -61,20 +62,24 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		}
 		decision := signal.GetDecision()
 		for _, c := range s.Cards {
-			if (decision.GetToolMessageId() == c.Row || decision.GetToolMessageId() == "" && decision.GetActionId() == c.Action) && answered[c] == nil {
-				answered[c] = signal
+			if decision.GetToolMessageId() == c.Row || decision.GetToolMessageId() == "" && decision.GetActionId() == c.Action {
+				// A second one only gets here when the first was given up.
+				answered[c], from[c] = signal, body
 			}
 		}
 	}
+	early := []*card{}
+	for _, c := range s.Cards {
+		if signal := answered[c]; signal != nil && countBatch(answered, signal.GetDecision().GetResolutionId()) < int(signal.GetDecision().GetBatchSize()) {
+			early = append(early, c)
+		}
+	}
+	for _, c := range early {
+		t.Decisions = append(t.Decisions, from[c])
+		delete(answered, c)
+	}
 	if len(answered) == 0 {
 		return false, nil
-	}
-	for _, signal := range answered {
-		if missing := max(1, int(signal.GetDecision().GetBatchSize())) - countBatch(answered, signal.GetDecision().GetResolutionId()); missing > 0 {
-			// Decisions made together are carried out together.
-			t.Decisions = bodies
-			return false, nil
-		}
 	}
 
 	s.Done = true

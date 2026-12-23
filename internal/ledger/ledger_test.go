@@ -723,3 +723,55 @@ func TestCatalogIsStoredOnce(t *testing.T) {
 		t.Fatalf("%q %v", raw, err)
 	}
 }
+
+func TestDecisionsMadeTogether(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w1", "")
+	f.start(l, "t")
+	decide := func(id, card, batch string, size int) Signal {
+		return Signal{Turn: "t", ID: id, Kind: Decision, Subject: card, Body: []byte(id), Batch: batch, Size: size}
+	}
+	f.signal(l, decide("1a", "a", "one", 2), Accepted, "")
+	// Somebody else decided the second call before.
+	f.signal(l, decide("2b", "b", "", 0), Accepted, "")
+	f.signal(l, decide("1b", "b", "one", 2), Conflict, "decision:b")
+	// The batch cannot be completed, so the first call is open again.
+	f.signal(l, decide("3a", "a", "three", 2), Accepted, "")
+	f.signal(l, decide("1c", "c", "one", 2), Conflict, "batch")
+	f.signal(l, decide("3c", "c", "three", 2), Accepted, "")
+	// This one is complete and stays.
+	f.signal(l, decide("4a", "a", "", 0), Conflict, "decision:a")
+	f.signal(l, decide("3a", "a", "three", 2), Duplicate, "")
+}
+
+func TestAnEventCanLetOthersGoFirst(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w1", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	f.ok(c.Save(f.ctx, Change{Events: [][]byte{[]byte("notice"), []byte("resumed"), []byte("finished")}}))
+	take := func() *Event {
+		t.Helper()
+		f.ok(f.db.ZAdd(f.ctx, l.index(durable.Partition("t"), "outbox"), redis.Z{Score: 1, Member: "t"}).Err())
+		e, err := l.NextEvent(f.ctx, time.Minute)
+		f.ok(err)
+		return e
+	}
+	f.ok(take().Later(f.ctx, time.Hour))
+	for _, want := range []string{"resumed", "finished", "notice"} {
+		e := take()
+		if string(e.Body) != want || e.Tries != 1 {
+			t.Fatalf("got %s after %d, want %s", e.Body, e.Tries, want)
+		}
+		if want == "notice" {
+			f.ok(e.Later(f.ctx, time.Hour))
+			if e, _ = l.NextEvent(f.ctx, time.Minute); e != nil {
+				t.Fatal("a lone event does not wait")
+			}
+			if e = take(); e.Tries != 2 {
+				t.Fatal("tries of a lone event", e.Tries)
+			}
+		}
+		f.ok(e.Confirm(f.ctx))
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
@@ -25,7 +26,7 @@ const (
 
 	deliverers = 4
 	// deliverTime is how long the host may take for one event.
-	deliverTime = 30 * time.Second
+	deliverTime = time.Minute
 	mostDelay   = time.Minute
 )
 
@@ -307,6 +308,12 @@ func (e *Engine) deliver(ctx context.Context) bool {
 			err = e.Viewer.Settle(attempt, message)
 		}
 		cancel()
+		switch connect.CodeOf(err) {
+		case connect.CodeNotFound, connect.CodePermissionDenied, connect.CodeInvalidArgument:
+			// Repeating it changes nothing, and would hold up what follows.
+			e.Log.Error("the host refused an event", "turn", event.Turn, "event", message.GetEventId(), "error", err)
+			err = nil
+		}
 	}
 	if err == nil {
 		err = event.Confirm(ctx)
@@ -318,7 +325,12 @@ func (e *Engine) deliver(ctx context.Context) bool {
 		}
 		e.Log.Log(ctx, level, "an event was not delivered", "turn", event.Turn, "event", message.GetEventId(), "tries", event.Tries, "error", err)
 		wait := min(time.Second<<min(event.Tries-1, 6), mostDelay)
-		if err = event.Delay(context.WithoutCancel(ctx), wait); err != nil {
+		delay := event.Delay
+		if message.GetApprovalRequested() != nil || message.GetToolCancelled() != nil {
+			// The others keep their order without these.
+			delay = event.Later
+		}
+		if err = delay(context.WithoutCancel(ctx), wait); err != nil {
 			return false
 		}
 	}

@@ -55,6 +55,7 @@ type world struct {
 	// look is asked while something is shown.
 	look      func(Update)
 	settled   []*loopv1.TurnEvent
+	refuses   func(*loopv1.TurnEvent) error
 	unsettled error
 
 	// cut ends the worker before or after its nth change of the database.
@@ -78,6 +79,7 @@ func newWorld(t *testing.T) *world {
 	if url == "" {
 		t.Skip("LOOP_TEST_DATABASE_URL is not set")
 	}
+	t.Parallel()
 	w := &world{t: t, dep: "engine-" + strings.ToLower(rand.Text()), tools: map[string]tool{}, snapshots: map[string]object{}}
 	var err error
 	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
@@ -179,6 +181,11 @@ func (w *world) ExecuteTool(ctx context.Context, r *loopv1.ExecuteToolRequest, r
 func (w *world) OnTurnEvent(_ context.Context, event *loopv1.TurnEvent) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.refuses != nil {
+		if err := w.refuses(event); err != nil {
+			return err
+		}
+	}
 	// An event can arrive again under its ID.
 	if !slices.ContainsFunc(w.events, func(e *loopv1.TurnEvent) bool { return e.GetEventId() == event.GetEventId() }) {
 		w.events = append(w.events, event)
@@ -384,6 +391,9 @@ func (w *world) signal(id string, s *loopv1.SignalRequest) {
 		kind.Kind, kind.Subject = ledger.Early, k.FinishEarly.GetEntryId()
 	case *loopv1.SignalRequest_Decision:
 		kind.Kind, kind.Subject = ledger.Decision, k.Decision.GetToolMessageId()
+		if size := int(k.Decision.GetBatchSize()); size > 1 {
+			kind.Batch, kind.Size = k.Decision.GetResolutionId(), size
+		}
 	case *loopv1.SignalRequest_ToolResult:
 		kind.Kind, kind.Subject = ledger.Result, k.ToolResult.GetDispatchId()
 	default:
@@ -836,7 +846,6 @@ func TestPowerCuts(t *testing.T) {
 	t.Log(changes, events)
 	for cut := 1; cut <= changes; cut++ {
 		t.Run(fmt.Sprint(cut), func(t *testing.T) {
-			t.Parallel()
 			got, _, seen := scenario(t, cut)
 			if got != want {
 				t.Fatalf("got  %s\nwant %s", got, want)
@@ -882,6 +891,67 @@ func TestSeveralDecisionsAtOnce(t *testing.T) {
 	w.finished("done", "done")
 	w.equal(len(w.calls), 2)
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +3\ntool: removed\ntool: User reject this tool calling without reason\ntool: removed")
+}
+
+// Another window decided one call of a batch. The rest of it is open again, and
+// does not hold up what was decided.
+func TestABatchThatWasGivenUp(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`), says("done")}
+	w.tools["remove"] = gives("removed")
+	w.start(w.request())
+	w.engine()
+	cards := event(w, (*loopv1.TurnEvent).GetApprovalRequested).GetToolMessageIds()
+	decide := func(id, card, kind string, size uint32) {
+		w.signal(id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{Kind: kind, ToolMessageId: card, ResolutionId: "r" + id[:1], BatchSize: size}}})
+	}
+	decide("a1", cards[0], "reject_continue", 2)
+	decide("b1", cards[1], "approve", 0)
+	w.until("the first call", func() bool { return len(w.calls) == 1 })
+	decide("c1", cards[0], "approve", 0)
+	w.finished("done", "done")
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +2\ntool: removed\ntool: removed")
+}
+
+// The request to start a turn was repeated after the turn was over.
+func TestALateStartRunsNothing(t *testing.T) {
+	for name, change := range map[string]string{
+		"ended": `UPDATE agent_operations SET status = 'interrupted'`,
+		"ran":   `UPDATE agent_operations SET metadata = '{"loop":{"generation":1,"epoch":3}}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.exec(change)
+			w.start(w.request())
+			w.engine()
+			w.until("an empty ledger", func() bool {
+				view, err := w.ledger("").Inspect(context.Background(), "op")
+				return err == nil && view == nil && len(w.shown) > 0
+			})
+			w.equal(len(w.requests)+len(w.events), 0)
+			w.equal(w.kinds(), "left")
+		})
+	}
+}
+
+// An event the host never takes does not hold up the others.
+func TestTheHostRefusesAnEvent(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `remove {"path":"a"}`)}
+	w.refuses = func(e *loopv1.TurnEvent) error {
+		switch {
+		case e.GetApprovalRequested() != nil:
+			return connect.NewError(connect.CodeUnavailable, errors.New("no mail today"))
+		case e.GetParked() != nil:
+			return connect.NewError(connect.CodeNotFound, errors.New("gone"))
+		}
+		return nil
+	}
+	w.start(w.request())
+	w.engine()
+	w.until("a waiting turn", func() bool { return len(w.shown) > 0 && w.shown[len(w.shown)-1].Kind == "left" })
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
 }
 
 func TestATurnThatAnswersAnEarlierOne(t *testing.T) {

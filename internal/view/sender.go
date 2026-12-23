@@ -242,6 +242,9 @@ func (s *sender) encode(i *item) json.RawMessage {
 // run sends until the turn left. It reports whether the end arrived.
 func (s *sender) run() (ended bool) {
 	if s.hub.Open == nil {
+		for !s.gone() {
+			<-s.wake
+		}
 		return false
 	}
 	var (

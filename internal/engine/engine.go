@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"time"
 
@@ -128,7 +129,8 @@ type Config struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 	NewID     func() string
-	Mark      func() string
+	// Mark returns 24 random hexadecimal digits.
+	Mark func() string
 }
 
 // Engine runs the turns that the ledger hands out.
@@ -141,6 +143,11 @@ type Engine struct {
 func New(l *ledger.Ledger, c Config) *Engine {
 	c.Now = orFunc(c.Now, time.Now)
 	c.NewID = orFunc(c.NewID, rand.Text)
+	c.Mark = orFunc(c.Mark, func() string {
+		var mark [12]byte
+		_, _ = rand.Read(mark[:])
+		return hex.EncodeToString(mark[:])
+	})
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}

@@ -35,8 +35,14 @@ type Signal struct {
 	// Subject is the steer, entry, action or dispatch the signal is about.
 	Subject string
 	Body    []byte
+	// Meaning tells whether two signals say the same. It is the body unless
+	// that holds more, such as the time it was sent.
+	Meaning []byte
 	// Queued is the length of the public queue, for a steer.
 	Queued int
+	// Batch names decisions that count together, once Size of them arrived.
+	Batch string
+	Size  int
 	// Client asks for a tool, Grant proves that it got one.
 	Client, Grant string
 }
@@ -66,9 +72,12 @@ func (l *Ledger) Signal(ctx context.Context, s Signal) (Receipt, error) {
 		proof = s.Client
 	}
 	// The same decision or result can arrive under another ID.
-	sum := digest(string(s.Kind) + "\x00" + s.Subject + "\x00" + string(s.Body))
+	if s.Meaning == nil {
+		s.Meaning = s.Body
+	}
+	sum := digest(string(s.Kind) + "\x00" + s.Subject + "\x00" + string(s.Meaning))
 	status, rest, err := l.run(ctx, signalScript, s.Turn, s.ID, sum, s.Body, string(s.Kind), s.Subject,
-		s.Queued, SteerLimit, proof, random(), l.channel())
+		s.Queued, SteerLimit, proof, random(), l.channel(), s.Batch, s.Size)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -164,8 +173,10 @@ func (l *Ledger) bodies(ctx context.Context, turn string, seqs []uint64) ([]Rece
 type View struct {
 	Phase           string
 	Epoch, Accepted uint64
-	Steers          []Received
-	Parts           map[string]string
+	// Worker has the turn, unless it is empty.
+	Worker string
+	Steers []Received
+	Parts  map[string]string
 }
 
 // Inspect reads a turn for somebody who does not own it. nil means that no
@@ -175,7 +186,7 @@ func (l *Ledger) Inspect(ctx context.Context, turn string, fields ...string) (*V
 	defer cancel()
 	var head, parts *redis.SliceCmd
 	_, err := l.db.TxPipelined(ctx, func(p redis.Pipeliner) error {
-		head = p.HMGet(ctx, l.key(turn, "head"), "phase", "epoch", "accepted")
+		head = p.HMGet(ctx, l.key(turn, "head"), "phase", "epoch", "accepted", "worker")
 		if len(fields) > 0 {
 			parts = p.HMGet(ctx, l.key(turn, "parts"), fields...)
 		}
@@ -188,7 +199,7 @@ func (l *Ledger) Inspect(ctx context.Context, turn string, fields ...string) (*V
 	if row[0] == nil {
 		return nil, nil
 	}
-	v := &View{Phase: text(row[0]), Epoch: uint64(number(row[1])), Accepted: uint64(number(row[2])), Parts: map[string]string{}}
+	v := &View{Phase: text(row[0]), Epoch: uint64(number(row[1])), Accepted: uint64(number(row[2])), Worker: text(row[3]), Parts: map[string]string{}}
 	if parts != nil {
 		for i, value := range parts.Val() {
 			if value != nil {
