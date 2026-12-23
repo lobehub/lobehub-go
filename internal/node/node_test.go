@@ -145,6 +145,16 @@ func newLobehub(t *testing.T) *lobehub {
 		'{"runningOperation":{"operationId":"op_go_1"},"loopBranch":{"id":"b","activeTurnId":"op_go_1","generation":1,"historyRev":4,"tailMessageId":"q"}}')`)
 	l.exec(`INSERT INTO messages (id, role, content, user_id, topic_id) VALUES ('q', 'user', 'hi', 'u', 'tpc'), ('a1', 'assistant', '...', 'u', 'tpc')`)
 	l.exec(`INSERT INTO agent_operations (id, user_id, agent_id, topic_id, status, started_at, metadata) VALUES ('op_go_1', 'u', 'agt', 'tpc', 'running', now(), '{"loop":{"generation":1}}')`)
+	// Count the statements that write each table. One statement that writes
+	// two tables counts twice.
+	l.exec(`CREATE TABLE writes (place text, kind text);
+		CREATE FUNCTION count_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+			$$ BEGIN EXECUTE format('INSERT INTO %I.writes VALUES ($1, $2)', TG_TABLE_SCHEMA) USING TG_TABLE_NAME, TG_OP; RETURN NULL; END $$;
+		DO $$ DECLARE place text; BEGIN
+			FOR place IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'writes' LOOP
+				EXECUTE format('CREATE TRIGGER count_write AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH STATEMENT EXECUTE FUNCTION count_write()', place);
+			END LOOP;
+		END $$`)
 	return l
 }
 
@@ -306,6 +316,10 @@ func TestATurnFromEndToEnd(t *testing.T) {
 	if got := l.read(`SELECT status || ' ' || llm_calls || ' ' || tool_calls FROM agent_operations`); got != "done 2 1" {
 		t.Fatal(got)
 	}
+	// LobeHub writes four rows more when it takes the message in.
+	if got := l.read(`SELECT string_agg(place || ' ' || n, ', ' ORDER BY place) FROM (SELECT place, count(*) AS n FROM writes GROUP BY place) w`); got != "agent_operations 4, message_plugins 2, messages 5, topics 2" {
+		t.Error("writes: " + got)
+	}
 	var second struct{ Messages []struct{ Role string } }
 	ok(t, json.Unmarshal([]byte(l.bodies[1]), &second))
 	if len(l.bodies) != 2 || second.Messages[len(second.Messages)-1].Role != "tool" || l.agents[0] != "lobehub/2.1.0 Bearer sk-test" {
@@ -315,6 +329,20 @@ func TestATurnFromEndToEnd(t *testing.T) {
 	for _, kind := range []string{"stream_start", "tool_start", "tool_end", "stream_chunk", "agent_runtime_end"} {
 		if !strings.Contains(seen, kind) {
 			t.Fatalf("no %s in %s", kind, seen)
+		}
+	}
+}
+
+// A worker's account reaches no more than grants.sql says.
+func TestAccount(t *testing.T) {
+	l := newLobehub(t)
+	worker := testdb.Connect(t, l.config.DatabaseURL)
+	for _, statement := range []string{
+		`SELECT key_vaults FROM user_settings`, `SELECT id FROM users`, `SELECT user_id FROM ai_providers`, `DELETE FROM topics`,
+		`DELETE FROM agent_operations`, `INSERT INTO agents (id, slug, user_id) VALUES ('x', 'x', 'u')`, `UPDATE agents SET slug = 'x'`, `CREATE TABLE mine ()`,
+	} {
+		if _, err := worker.Exec(t.Context(), statement); err == nil || !strings.Contains(err.Error(), "42501") {
+			t.Errorf("%s: %v", statement, err)
 		}
 	}
 }

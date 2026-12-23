@@ -144,9 +144,10 @@ func openAnswer(ctx context.Context, q *db.Queries, t Turn, a NewAnswer, meta []
 	})
 }
 
-// SaveAnswer writes a finished answer, the refused calls that came with it and
-// the progress of the turn, and refreshes the usage of the topic.
-func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p Progress, refused []NewTool) error {
+// SaveAnswer writes a finished answer and the refused calls that came with it.
+// With progress it also saves that and refreshes the usage of the topic. Leave
+// it out when Park, Finish or another answer follows, which do the same.
+func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p *Progress, refused []NewTool) error {
 	params, err := answerParams(t, a)
 	if err != nil {
 		return err
@@ -162,7 +163,10 @@ func (s *Store) SaveAnswer(ctx context.Context, t Turn, a Answer, p Progress, re
 		if err := openTools(ctx, q, t, a.ID, rows); err != nil {
 			return err
 		}
-		if err := saveProgress(ctx, q, t, p); err != nil {
+		if p == nil {
+			return nil
+		}
+		if err := saveProgress(ctx, q, t, *p); err != nil {
 			return err
 		}
 		return refreshTopicUsage(ctx, q, t)

@@ -147,7 +147,7 @@ func (w *write) apply(ctx context.Context, db Store, turn store.Turn) error {
 	case w.Drop != "":
 		return db.DropAnswer(ctx, turn, w.Drop)
 	case w.Answer != nil:
-		return db.SaveAnswer(ctx, turn, *w.Answer, progress, w.Refused)
+		return db.SaveAnswer(ctx, turn, *w.Answer, w.Progress, w.Refused)
 	case w.Tools != nil:
 		return db.OpenTools(ctx, turn, w.Parent, w.Tools)
 	case w.Result != nil:

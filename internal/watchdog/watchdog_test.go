@@ -30,7 +30,9 @@ type world struct {
 	ctx context.Context
 	db  *redis.Client
 	sql *pgxpool.Pool
-	dep string
+	// address opens the database for a worker, who may do less.
+	address string
+	dep     string
 }
 
 func newWorld(t *testing.T) *world {
@@ -48,7 +50,7 @@ func newWorld(t *testing.T) *world {
 		}
 		w.db.Close()
 	})
-	w.sql, _ = testdb.Open(t)
+	w.sql, w.address = testdb.Open(t)
 	w.exec(`INSERT INTO users (id) VALUES ('u')`)
 	return w
 }
@@ -78,7 +80,7 @@ func (w *world) ledger(worker string) *ledger.Ledger {
 
 func (w *world) watchdog(checks ...Check) *Watchdog {
 	w.t.Helper()
-	l, db := w.ledger("watchdog-"+rand.Text()), store.New(w.sql)
+	l, db := w.ledger("watchdog-"+rand.Text()), store.New(testdb.Connect(w.t, w.address))
 	quiet := slog.New(slog.DiscardHandler)
 	dog, err := New(Config{Ledger: l, Store: db, Engine: engine.New(l, engine.Config{Store: db, Log: quiet}), Checks: checks, Log: quiet, patience: time.Second})
 	w.ok(err)

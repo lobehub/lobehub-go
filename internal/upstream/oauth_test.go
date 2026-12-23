@@ -23,8 +23,9 @@ import (
 
 const providerRow = "00000000-0000-4000-8000-000000000001"
 
-// database gives a test its own schema with one connected provider.
-func database(t *testing.T) *pgxpool.Pool {
+// database gives a test its own schema with one connected provider, and the
+// store of a worker.
+func database(t *testing.T) (*pgxpool.Pool, *store.Store) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -32,12 +33,12 @@ func database(t *testing.T) *pgxpool.Pool {
 			t.Fatal(err)
 		}
 	}
-	pool, _ := testdb.Open(t)
+	pool, address := testdb.Open(t)
 	_, err := pool.Exec(t.Context(), "INSERT INTO users (id) VALUES ('user_1')")
 	must(err)
 	_, err = pool.Exec(t.Context(), "INSERT INTO ai_providers (_id, id, user_id) VALUES ($1, 'chatgpt', 'user_1')", providerRow)
 	must(err)
-	return pool
+	return pool, store.New(testdb.Connect(t, address))
 }
 
 func (u *Upstream) save(t *testing.T, pool *pgxpool.Pool, fields *js.Object) {
@@ -93,10 +94,10 @@ func (o *office) answer(out http.ResponseWriter, r *http.Request) {
 }
 
 func TestRotatingTokens(t *testing.T) {
-	pool := database(t)
+	pool, db := database(t)
 	desk := &office{valid: "r0"}
 	u, w, _ := lonely(t, nil, desk.answer)
-	u.Vaults = store.New(pool)
+	u.Vaults = db
 	u.save(t, pool, connection("a0", "r0", time.Hour))
 
 	bearer := func() string {
@@ -135,10 +136,10 @@ func TestRotatingTokens(t *testing.T) {
 }
 
 func TestSpentToken(t *testing.T) {
-	pool := database(t)
+	pool, db := database(t)
 	desk := &office{valid: "theirs"}
 	u, _, waits := lonely(t, nil, desk.answer)
-	u.Vaults = store.New(pool)
+	u.Vaults = db
 	call := func(other func()) error {
 		*waits = nil
 		sleep := u.sleep
@@ -173,7 +174,7 @@ func TestSpentToken(t *testing.T) {
 }
 
 func TestStopDuringRenewal(t *testing.T) {
-	pool := database(t)
+	pool, db := database(t)
 	desk := &office{valid: "r0"}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -181,7 +182,7 @@ func TestStopDuringRenewal(t *testing.T) {
 		stop()
 		desk.answer(out, r)
 	})
-	u.Vaults = store.New(pool)
+	u.Vaults = db
 	u.save(t, pool, connection("a0", "r0", 0))
 	if _, err := u.Call(ctx, ask(chatGPT()), none); !errors.Is(err, context.Canceled) {
 		t.Errorf("a stopped turn got %v", err)
@@ -209,11 +210,11 @@ func (s *shaky) ChangeProviderVault(ctx context.Context, row string, change func
 }
 
 func TestRenewedTokensAreKept(t *testing.T) {
-	pool := database(t)
+	pool, db := database(t)
 	for _, broken := range []int{2, 100} {
 		desk := &office{valid: "r0"}
 		u, _, _ := lonely(t, nil, desk.answer)
-		u.Vaults = &shaky{store.New(pool), broken}
+		u.Vaults = &shaky{db, broken}
 		u.save(t, pool, connection("a0", "r0", 0))
 		_, err := u.Call(t.Context(), ask(chatGPT()), none)
 		if !strings.Contains(err.Error(), "Bearer a1") || desk.count != 1 || strings.Contains(u.saved(t), `"r1"`) != (broken == 2) {
@@ -223,9 +224,9 @@ func TestRenewedTokensAreKept(t *testing.T) {
 }
 
 func TestDisconnected(t *testing.T) {
-	pool := database(t)
+	pool, db := database(t)
 	u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { out.WriteHeader(500) })
-	u.Vaults = store.New(pool)
+	u.Vaults = db
 	_, err := u.Call(t.Context(), ask(chatGPT()), none)
 	if refusalOf(t, err).Type != "InvalidProviderAPIKey" || len(w.said) != 0 {
 		t.Error(err)

@@ -15,7 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Open returns a pool for new tables and the address that leads to them.
+// role may do what grants.sql allows a worker, in the schema of every test.
+const role = "loop_test_worker"
+
+// Open returns a pool of the owner of new tables, and the address that leads
+// to them for a worker, who may do less.
 func Open(t testing.TB) (*pgxpool.Pool, string) {
 	t.Helper()
 	address := os.Getenv("LOOP_TEST_DATABASE_URL")
@@ -50,5 +54,28 @@ func Open(t testing.TB) (*pgxpool.Pool, string) {
 	ok(err)
 	_, err = pool.Exec(ctx, strings.ReplaceAll(string(tables), `"public".`, ""))
 	ok(err)
+	// Tests start at the same time, in several processes.
+	_, err = pool.Exec(ctx, `DO $$ BEGIN
+		PERFORM pg_advisory_xact_lock(hashtext('`+role+`'));
+		IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '`+role+`') THEN CREATE ROLE `+role+`; END IF;
+	END $$; GRANT USAGE ON SCHEMA `+name+` TO `+role)
+	ok(err)
+	grants, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../store/grants.sql"))
+	ok(err)
+	_, err = pool.Exec(ctx, strings.ReplaceAll(string(grants), "lobehub_loop", role))
+	ok(err)
+	query.Set("role", role)
+	u.RawQuery = query.Encode()
 	return pool, u.String()
+}
+
+// Connect opens the address that Open returned.
+func Connect(t testing.TB, address string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }

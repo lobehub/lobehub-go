@@ -7,14 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/lobehub/lobehub-go/internal/testdb"
 )
 
 // open gives every test its own database schema built from schema.sql.
 func open(t *testing.T) *Store {
 	t.Helper()
-	pool, _ := testdb.Open(t)
-	return New(pool)
+	_, address := testdb.Open(t)
+	return New(testdb.Connect(t, address))
 }
 
 func check(t *testing.T, err error) {
@@ -24,17 +26,29 @@ func check(t *testing.T, err error) {
 	}
 }
 
+// owned runs a statement as the owner of the tables, not as a worker.
+func (s *Store) owned(t *testing.T, run func(pgx.Tx) error) {
+	t.Helper()
+	check(t, pgx.BeginFunc(t.Context(), s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE NONE"); err != nil {
+			return err
+		}
+		return run(tx)
+	}))
+}
+
 func (s *Store) exec(t *testing.T, sql string, args ...any) {
 	t.Helper()
-	_, err := s.pool.Exec(t.Context(), sql, args...)
-	check(t, err)
+	s.owned(t, func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), sql, args...); return err })
 }
 
 // read returns one value as JSON, so a test can compare any column.
 func (s *Store) read(t *testing.T, sql string, args ...any) string {
 	t.Helper()
 	var out *string
-	check(t, s.pool.QueryRow(t.Context(), "SELECT to_jsonb(("+sql+"))::text", args...).Scan(&out))
+	s.owned(t, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), "SELECT to_jsonb(("+sql+"))::text", args...).Scan(&out)
+	})
 	if out == nil {
 		return "null"
 	}
@@ -82,7 +96,7 @@ func TestAnOlderWorkerCannotWrite(t *testing.T) {
 	}
 	content := "from the old worker"
 	writes := map[string]error{
-		"answer":    s.SaveAnswer(t.Context(), first, Answer{ID: "a1", Content: &content}, Progress{}, nil),
+		"answer":    s.SaveAnswer(t.Context(), first, Answer{ID: "a1", Content: &content}, &Progress{}, nil),
 		"tools":     s.OpenTools(t.Context(), first, "a1", []NewTool{{ID: "t1"}}),
 		"result":    s.FinishTool(t.Context(), first, ToolOutcome{ID: "t1"}, Progress{}, nil),
 		"park":      s.Park(t.Context(), first, "waiting_for_human", time.Now(), Totals{}),
@@ -110,7 +124,7 @@ func TestToolTurnEndsOnceWithItsRows(t *testing.T) {
 	first := Progress{Steps: 1, LLMCalls: 1, Cost: 0.25, InputTokens: 10, OutputTokens: 5, TotalTokens: 15}
 	// Every write is made twice, as a worker does that lost the reply.
 	for range 2 {
-		check(t, s.SaveAnswer(ctx, turn, answer, first, nil))
+		check(t, s.SaveAnswer(ctx, turn, answer, &first, nil))
 		check(t, s.OpenTools(ctx, turn, "a1", []NewTool{{ID: "t1", CallID: "c1", Identifier: "files", APIName: strings.Repeat("😀", 200), Arguments: "{}", Type: "builtin", Metadata: json.RawMessage(`{"operationId":"op"}`)}}))
 	}
 	same(t, s.read(t, `SELECT cost FROM topics WHERE id = 'tpc'`), `{"currency":"USD","total":0.25,"llm":{"currency":"USD","total":0.25,"byModel":[{"id":"p/m","model":"m","provider":"p","totalCost":0.25,"usage":{"cost":0.25,"totalInputTokens":10,"totalOutputTokens":5,"totalTokens":15}}]},"tools":{"byTool":[],"currency":"USD","total":0}}`)
@@ -222,7 +236,7 @@ func TestDeletedRecordsEndTheWrite(t *testing.T) {
 	turn := s.claim(t, 1)
 	s.exec(t, `DELETE FROM messages WHERE id = 'a1'`)
 	content := "x"
-	if err := s.SaveAnswer(t.Context(), turn, Answer{ID: "a1", Content: &content}, Progress{}, nil); !errors.Is(err, ErrGone) {
+	if err := s.SaveAnswer(t.Context(), turn, Answer{ID: "a1", Content: &content}, &Progress{}, nil); !errors.Is(err, ErrGone) {
 		t.Fatalf("saving a deleted answer returned %v", err)
 	}
 	s.exec(t, `DELETE FROM agent_operations`)

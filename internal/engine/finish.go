@@ -78,8 +78,7 @@ func (t *turn) mark(failure, metadata object) {
 		row.Set("error", failure)
 	}
 	t.put(row)
-	progress := t.Progress
-	t.write(write{Answer: &store.Answer{ID: id, Error: rawOf(objectOrNil(obj(row.Get("error")))), Metadata: rawOf(objectOrNil(metadata))}, Progress: &progress})
+	t.write(write{Answer: &store.Answer{ID: id, Error: rawOf(objectOrNil(obj(row.Get("error")))), Metadata: rawOf(objectOrNil(metadata))}})
 	if t.Answer != "" {
 		t.Parent, t.Answer = t.Answer, ""
 	}

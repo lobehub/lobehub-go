@@ -616,8 +616,14 @@ func (t *turn) keepAnswer(message object, thrown object) {
 	if content, ok := message.Get("content").(string); ok {
 		answer.Content = &content
 	}
-	progress := t.Progress
-	t.write(write{Answer: answer, Progress: &progress})
+	change := write{Answer: answer}
+	if calls, _ := js.AsArray(message.Get("tools")); len(calls) > 0 {
+		progress := t.Progress
+		change.Progress = &progress
+	}
+	// What follows a reply without calls saves the progress: the end of the
+	// turn, a pause, or the next reply.
+	t.write(change)
 }
 
 // interrupted keeps what a stopped call produced.

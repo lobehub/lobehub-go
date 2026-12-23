@@ -24,7 +24,7 @@ type Store interface {
 	Claim(ctx context.Context, id string, epoch int64) (store.Turn, error)
 	Heartbeat(ctx context.Context, t store.Turn) error
 	OpenAnswer(ctx context.Context, t store.Turn, a store.NewAnswer) error
-	SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p store.Progress, refused []store.NewTool) error
+	SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p *store.Progress, refused []store.NewTool) error
 	DropAnswer(ctx context.Context, t store.Turn, id string) error
 	OpenTools(ctx context.Context, t store.Turn, parent string, tools []store.NewTool) error
 	FinishTool(ctx context.Context, t store.Turn, r store.ToolOutcome, p store.Progress, next *store.NewAnswer) error

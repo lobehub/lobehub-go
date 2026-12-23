@@ -45,25 +45,6 @@ func (q *Queries) ReleaseThreadBranch(ctx context.Context, arg ReleaseThreadBran
 	return err
 }
 
-const releaseTopicBranch = `-- name: ReleaseTopicBranch :exec
-UPDATE topics SET metadata = jsonb_set(metadata, '{loopBranch}', (metadata -> 'loopBranch') || jsonb_build_object(
-  'activeTurnId', NULL,
-  'historyRev', (metadata #>> '{loopBranch,historyRev}')::bigint + 1,
-  'tailMessageId', coalesce($1::text, metadata #>> '{loopBranch,tailMessageId}')))
-WHERE id = $2 AND metadata #>> '{loopBranch,activeTurnId}' = $3::text
-`
-
-type ReleaseTopicBranchParams struct {
-	TailMessageID *string
-	ID            string
-	OperationID   string
-}
-
-func (q *Queries) ReleaseTopicBranch(ctx context.Context, arg ReleaseTopicBranchParams) error {
-	_, err := q.db.Exec(ctx, releaseTopicBranch, arg.TailMessageID, arg.ID, arg.OperationID)
-	return err
-}
-
 const saveTopicUsage = `-- name: SaveTopicUsage :exec
 UPDATE topics SET
   usage = $1,
@@ -117,22 +98,57 @@ func (q *Queries) SettleThread(ctx context.Context, arg SettleThreadParams) erro
 
 const settleTopic = `-- name: SettleTopic :exec
 UPDATE topics SET
-  metadata = metadata || jsonb_build_object('lastSettledOperationId', $1::text, 'runningOperation', NULL),
-  status = CASE WHEN status IN ('running', 'waitingForHuman') THEN $2::text ELSE status END,
-  updated_at = greatest(updated_at, clock_timestamp())
-WHERE id = $3 AND metadata #>> '{runningOperation,operationId}' = $1::text
+  usage = $1,
+  cost = $2,
+  total_cost = $3,
+  total_input_tokens = $4,
+  total_output_tokens = $5,
+  total_tokens = $6,
+  metadata = CASE WHEN metadata #>> '{loopBranch,activeTurnId}' = $7::text
+    THEN jsonb_set(metadata, '{loopBranch}', (metadata -> 'loopBranch') || jsonb_build_object(
+      'activeTurnId', NULL,
+      'historyRev', (metadata #>> '{loopBranch,historyRev}')::bigint + 1,
+      'tailMessageId', coalesce($8::text, metadata #>> '{loopBranch,tailMessageId}')))
+    ELSE metadata END
+    || CASE WHEN metadata #>> '{runningOperation,operationId}' = $7::text
+    THEN jsonb_build_object('lastSettledOperationId', $7::text, 'runningOperation', NULL)
+    ELSE '{}' END,
+  status = CASE WHEN metadata #>> '{runningOperation,operationId}' = $7::text AND status IN ('running', 'waitingForHuman')
+    THEN $9::text ELSE status END,
+  updated_at = CASE WHEN metadata #>> '{runningOperation,operationId}' = $7::text
+    THEN greatest(updated_at, clock_timestamp()) ELSE updated_at END
+WHERE id = $10
 `
 
 type SettleTopicParams struct {
-	OperationID string
-	Status      string
-	ID          string
+	Usage             []byte
+	Cost              []byte
+	TotalCost         *float64
+	TotalInputTokens  *int64
+	TotalOutputTokens *int64
+	TotalTokens       *int64
+	OperationID       string
+	TailMessageID     *string
+	Status            string
+	ID                string
 }
 
-// Only the turn that holds the running mark drops it. A user who changed the
-// status meanwhile keeps it.
+// Stores the usage and lets go of the topic in one write. Only the turn that
+// holds the running mark or the branch drops it. A user who changed the status
+// meanwhile keeps it.
 func (q *Queries) SettleTopic(ctx context.Context, arg SettleTopicParams) error {
-	_, err := q.db.Exec(ctx, settleTopic, arg.OperationID, arg.Status, arg.ID)
+	_, err := q.db.Exec(ctx, settleTopic,
+		arg.Usage,
+		arg.Cost,
+		arg.TotalCost,
+		arg.TotalInputTokens,
+		arg.TotalOutputTokens,
+		arg.TotalTokens,
+		arg.OperationID,
+		arg.TailMessageID,
+		arg.Status,
+		arg.ID,
+	)
 	return err
 }
 

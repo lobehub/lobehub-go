@@ -33,9 +33,11 @@ import (
 // world is a LobeHub with real stores around the engine, and a scripted model
 // and host.
 type world struct {
-	t       *testing.T
-	redis   *redis.Client
-	sql     *pgxpool.Pool
+	t     *testing.T
+	redis *redis.Client
+	sql   *pgxpool.Pool
+	// worker may do less in the database.
+	worker  *pgxpool.Pool
 	dep     string
 	engines atomic.Int32
 
@@ -81,7 +83,9 @@ func newWorld(t *testing.T) *world {
 	var err error
 	w.redis, err = durable.Open(testredis.URL(t), w.dep, 32)
 	w.ok(err)
-	w.sql, _ = testdb.Open(t)
+	var address string
+	w.sql, address = testdb.Open(t)
+	w.worker = testdb.Connect(t, address)
 	t.Cleanup(func() {
 		ctx := context.Background()
 		for i := range durable.Partitions {
@@ -283,7 +287,7 @@ func (f *frail) around(ctx context.Context, change func() error) error {
 	return err
 }
 
-func (f *frail) SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p store.Progress, r []store.NewTool) error {
+func (f *frail) SaveAnswer(ctx context.Context, t store.Turn, a store.Answer, p *store.Progress, r []store.NewTool) error {
 	return f.around(ctx, func() error { return f.Store.SaveAnswer(ctx, t, a, p, r) })
 }
 
@@ -322,7 +326,7 @@ func (f *frail) FinishGroup(ctx context.Context, t store.Turn, id, summary strin
 // engine starts a worker. leave drains it, kill ends it like a power cut.
 func (w *world) engine() (leave, kill func()) {
 	e := New(w.ledger(""), Config{
-		Slots: 4, Store: &frail{store.New(w.sql), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
+		Slots: 4, Store: &frail{store.New(w.worker), w}, Host: w, Device: w, Models: w, Access: w, Snapshots: w, Viewer: w,
 		Names: rules.ToolNames{MaxLength: 64}, Mark: func() string { return "mark" },
 		Log: slog.New(slog.NewTextHandler(testLog{w.t}, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})

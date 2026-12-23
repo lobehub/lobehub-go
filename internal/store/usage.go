@@ -99,20 +99,25 @@ func orUnknown(s *string) string {
 // and operations, the same as recomputeTopicUsage of LobeHub. The caller holds
 // the topic lock, so a slower reader cannot store older totals.
 func refreshTopicUsage(ctx context.Context, q *db.Queries, t Turn) error {
-	answers, err := q.TopicAnswerUsage(ctx, db.TopicAnswerUsageParams{TopicID: &t.TopicID, UserID: t.UserID, WorkspaceID: t.WorkspaceID})
+	row, err := readTopicUsage(ctx, q, t)
 	if err != nil {
 		return err
+	}
+	return q.SaveTopicUsage(ctx, row)
+}
+
+func readTopicUsage(ctx context.Context, q *db.Queries, t Turn) (row db.SaveTopicUsageParams, err error) {
+	answers, err := q.TopicAnswerUsage(ctx, db.TopicAnswerUsageParams{TopicID: &t.TopicID, UserID: t.UserID, WorkspaceID: t.WorkspaceID})
+	if err != nil {
+		return row, err
 	}
 	operations, err := q.TopicOperationUsage(ctx, db.TopicOperationUsageParams{TopicID: &t.TopicID, UserID: t.UserID, WorkspaceID: t.WorkspaceID})
 	if err != nil {
-		return err
+		return row, err
 	}
-	row, err := topicTotals(answers, operations)
-	if err != nil {
-		return err
-	}
+	row, err = topicTotals(answers, operations)
 	row.ID = t.TopicID
-	return q.SaveTopicUsage(ctx, row)
+	return row, err
 }
 
 func topicTotals(answers []db.TopicAnswerUsageRow, operations []db.TopicOperationUsageRow) (row db.SaveTopicUsageParams, err error) {
