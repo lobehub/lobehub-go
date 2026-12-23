@@ -24,6 +24,9 @@ const (
 	mostToolTime    = 800 * time.Second
 	// replyTime is how long a call may take to report after its deadline.
 	replyTime = 15 * time.Second
+	// ReconnectTime is how much longer a call may take to report when it waits
+	// for its device to come back.
+	ReconnectTime = 45 * time.Second
 	// drainTime is how long a leaving worker waits for the calls it made.
 	drainTime = 10 * time.Minute
 	// outageTime is how long a host may be out of reach.
@@ -101,12 +104,12 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 		if err = t.startCalls(ctx, s, lanes, busy, func(i int, request *loopv1.ExecuteToolRequest) {
 			busy[i] = true
 			attempt := s.Runs[i].Attempt
-			on, within := Tools(t.Host), work
+			on, within, late := Tools(t.Host), work, replyTime
 			if t.executor(obj(s.Calls[i])) == "device" {
-				on, within = t.Device, devices
+				on, within, late = t.Device, devices, replyTime+ReconnectTime
 			}
 			go func() {
-				o := t.send(within, on, request)
+				o := t.send(within, on, request, late)
 				o.at, o.attempt = i, attempt
 				outcomes <- o
 			}()
@@ -274,7 +277,7 @@ func (t *turn) startCalls(ctx context.Context, s *step, lanes [][]int, busy map[
 			t.show("tool_execute", js.Obj("call", call, "deadline", float64(s.Runs[i].Deadline), "dispatchId", s.Runs[i].Action, "toolMessageId", s.Runs[i].Row))
 			continue
 		}
-		start(i, t.toolRequest(s, i, !slices.Contains(fresh, i)))
+		start(i, t.toolRequest(s, i))
 	}
 	return nil
 }
@@ -329,9 +332,8 @@ func (t *turn) toolTime(call object) time.Duration {
 	return min(max(limit, leastToolTime), mostToolTime)
 }
 
-// toolRequest describes a call for whoever runs it. Again is set when somebody
-// may have made it before.
-func (t *turn) toolRequest(s *step, i int, again bool) *loopv1.ExecuteToolRequest {
+// toolRequest describes a call for whoever runs it.
+func (t *turn) toolRequest(s *step, i int) *loopv1.ExecuteToolRequest {
 	call, r := obj(s.Calls[i]), s.Runs[i]
 	identifier := js.String(call.Get("identifier"))
 	manifest, onDevice := "", t.executor(call) == "device"
@@ -340,7 +342,7 @@ func (t *turn) toolRequest(s *step, i int, again bool) *loopv1.ExecuteToolReques
 	}
 	runtime := js.Obj("run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined), "step", t.toolFacts(s, i))
 	if onDevice {
-		runtime.Set("device", t.deviceFacts(call).Set("again", again))
+		runtime.Set("device", t.deviceFacts(call))
 	}
 	return &loopv1.ExecuteToolRequest{
 		DispatchId: r.Action, TurnId: t.id, Scope: t.plan.start.GetScope(), StepIndex: uint32(max(0, t.Step-1)),
@@ -414,8 +416,8 @@ func (t *turn) deviceFacts(call object) object {
 
 // send makes one call and waits for its result. A call that did not start is
 // made again, and one whose connection broke is asked for again: the host runs
-// an attempt once.
-func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRequest) (o outcome) {
+// an attempt once. Late is how long after its deadline it may still report.
+func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRequest, late time.Duration) (o outcome) {
 	allowed := time.Duration(request.GetDeadlineMs()-t.millis()) * time.Millisecond
 	request = proto.CloneOf(request)
 	started := false
@@ -436,7 +438,7 @@ func (t *turn) send(ctx context.Context, on Tools, request *loopv1.ExecuteToolRe
 	}
 	patience := time.Now().Add(outageTime)
 	for wait := 200 * time.Millisecond; ; wait = min(2*wait, 5*time.Second) {
-		attempt, cancel := context.WithDeadline(ctx, time.UnixMilli(request.GetDeadlineMs()).Add(replyTime))
+		attempt, cancel := context.WithDeadline(ctx, time.UnixMilli(request.GetDeadlineMs()).Add(late))
 		err := on.ExecuteTool(attempt, request, receive)
 		cancel()
 		if o.result != nil || o.deferred != nil {

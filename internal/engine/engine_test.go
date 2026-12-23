@@ -630,8 +630,11 @@ func TestADeviceCall(t *testing.T) {
 	r.Limits = &loopv1.TurnLimits{ResultMaxLength: 500}
 	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true},`, 1)
 	stopped := make(chan error, 1)
+	var late atomic.Int64
 	w.replies = []reply{says("", `write {"timeout":5000}`)}
 	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		until, _ := ctx.Deadline()
+		late.Store(int64(until.Sub(time.UnixMilli(r.GetDeadlineMs()))))
 		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
 		<-ctx.Done()
 		stopped <- context.Cause(ctx)
@@ -645,7 +648,8 @@ func TestADeviceCall(t *testing.T) {
 	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
 	w.ok(err)
 	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
-		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000,"again":false}`)
+		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
+	w.equal(time.Duration(late.Load()), 60*time.Second)
 	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
 }
 
@@ -655,9 +659,10 @@ func TestADeviceCallMovesToAnotherWorker(t *testing.T) {
 	r.Toolset.Tools[0].Executor = "device"
 	cause := make(chan error, 1)
 	started := make(chan struct{})
+	var calls atomic.Int64
 	w.replies = []reply{says("", `write {}`), says("done")}
 	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
-		if strings.Contains(r.GetRuntimeJson(), `"again":true`) {
+		if calls.Add(1) > 1 {
 			return gives("written")(ctx, r, receive)
 		}
 		close(started)
