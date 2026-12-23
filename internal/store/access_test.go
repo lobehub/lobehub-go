@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
 )
 
 // The cases were recorded by scripts/record-access.mts. ACCESS_CASES replaces
@@ -42,7 +43,7 @@ func TestAccessMatchesLobeHub(t *testing.T) {
 		reason, err := s.Allowed(t.Context(), &loopv1.StartRequest{Scope: scope})
 		check(t, err)
 		if (reason == "") != c.Allowed {
-			t.Errorf("case %d: allowed = %v, got %q\n%s", n, c.Allowed, reason, js(c))
+			t.Errorf("case %d: allowed = %v, got %q\n%s", n, c.Allowed, reason, dump(c))
 		}
 		if c.Allowed {
 			passed++
@@ -89,17 +90,17 @@ func (s *Store) fill(t *testing.T, order []string, tables map[string][]map[strin
 	}
 }
 
-// The cases were recorded by scripts/record-connectors.mts.
-func TestDisabledMatchesLobeHub(t *testing.T) {
+// The cases were recorded by scripts/record-tool-checks.mts.
+func TestToolChecksMatchLobeHub(t *testing.T) {
 	s := open(t)
 	s.exec(t, `INSERT INTO users (id) VALUES ('me'), ('peer')`)
-	tables := []string{"workspaces", "agents", "topics", "topic_shares", "user_connectors", "user_connector_tools"}
-	cases, n, disabled := recorded(t, "CONNECTOR_CASES", "testdata/connectors.jsonl.gz"), 0, 0
+	tables := []string{"workspaces", "workspace_members", "workspace_user_settings", "agents", "topics", "topic_shares", "user_connectors", "user_connector_tools"}
+	cases, n, disabled, refused, needless := recorded(t, "TOOL_CHECK_CASES", "testdata/tool_checks.jsonl.gz"), 0, 0, 0, 0
 	for ; cases.More(); n++ {
 		var c struct {
-			Identifier, Permission string
-			Scope                  json.RawMessage
-			Tables                 map[string][]map[string]any
+			Identifier, Permission, Refusal string
+			Binding, Scope                  json.RawMessage
+			Tables                          map[string][]map[string]any
 		}
 		check(t, cases.Decode(&c))
 		// The personal ones count for every case.
@@ -107,21 +108,40 @@ func TestDisabledMatchesLobeHub(t *testing.T) {
 		s.fill(t, tables, c.Tables)
 		scope := &loopv1.TurnScope{}
 		check(t, protojson.Unmarshal(c.Scope, scope))
-		got, err := s.Disabled(t.Context(), scope, c.Identifier, "runCommand")
+		off, err := s.Disabled(t.Context(), scope, c.Identifier, "runCommand")
 		check(t, err)
-		if got != (c.Permission == "disabled") {
-			t.Fatalf("case %d: the permission is %q, got disabled = %v\n%s", n, c.Permission, got, js(c))
+		if off != (c.Permission == "disabled") {
+			t.Fatalf("case %d: the permission is %q, got disabled = %v\n%s", n, c.Permission, off, dump(c))
 		}
-		if got {
+		if off {
 			disabled++
 		}
+		var began *js.Object
+		if len(c.Binding) > 0 {
+			value, err := js.Parse(string(c.Binding))
+			check(t, err)
+			began = js.AsObject(value)
+		}
+		changed, err := s.Changed(t.Context(), scope, c.Identifier, "laptop", began)
+		check(t, err)
+		switch custom := c.Tables["agents"][0]["chat_config"]; {
+		case strings.HasSuffix(c.Refusal, "_changed") || strings.HasSuffix(c.Refusal, "_disabled") || c.Refusal == "custom_tool_set":
+			refused++
+			if !changed {
+				t.Fatalf("case %d: refused as %s\n%s", n, c.Refusal, dump(c))
+			}
+		case c.Refusal == "" && changed && !strings.Contains(dump(custom), "custom"):
+			t.Fatalf("case %d: reported for nothing\n%s", n, dump(c))
+		case c.Refusal == "" && changed:
+			needless++
+		}
 	}
-	if n < 200 || disabled < n/10 {
-		t.Fatalf("%d of %d cases are disabled", disabled, n)
+	if n < 200 || disabled < n/10 || refused < n/10 || needless > n/10 {
+		t.Fatalf("of %d cases %d are disabled, %d refused and %d reported for nothing", n, disabled, refused, needless)
 	}
 }
 
-func js(value any) string {
+func dump(value any) string {
 	text, _ := json.Marshal(value)
 	return string(text)
 }

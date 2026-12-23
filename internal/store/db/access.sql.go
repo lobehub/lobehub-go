@@ -178,6 +178,51 @@ func (q *Queries) ReadDevice(ctx context.Context, arg ReadDeviceParams) (ReadDev
 	return i, err
 }
 
+const readToolPolicy = `-- name: ReadToolPolicy :one
+SELECT a.plugins, a.visibility, a.agency_config, coalesce(a.chat_config ->> 'toolMode', '')::text AS tool_mode,
+  coalesce(t.metadata ->> 'boundDeviceId', '')::text AS pinned,
+  (SELECT s.preference -> 'agentDeviceOverrides' -> a.id FROM workspace_user_settings s
+    WHERE s.workspace_id = $1::text AND s.user_id = $2)::jsonb AS override
+FROM agents a JOIN topics t ON t.id = $3
+WHERE a.id = $4
+`
+
+type ReadToolPolicyParams struct {
+	WorkspaceID *string
+	UserID      string
+	TopicID     string
+	AgentID     string
+}
+
+type ReadToolPolicyRow struct {
+	Plugins      []byte
+	Visibility   string
+	AgencyConfig []byte
+	ToolMode     string
+	Pinned       string
+	Override     []byte
+}
+
+// What the user may have changed about the tools of a run since it started.
+func (q *Queries) ReadToolPolicy(ctx context.Context, arg ReadToolPolicyParams) (ReadToolPolicyRow, error) {
+	row := q.db.QueryRow(ctx, readToolPolicy,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.TopicID,
+		arg.AgentID,
+	)
+	var i ReadToolPolicyRow
+	err := row.Scan(
+		&i.Plugins,
+		&i.Visibility,
+		&i.AgencyConfig,
+		&i.ToolMode,
+		&i.Pinned,
+		&i.Override,
+	)
+	return i, err
+}
+
 const readWorkspaceAccess = `-- name: ReadWorkspaceAccess :many
 WITH member AS (
   SELECT m.role FROM workspace_members m

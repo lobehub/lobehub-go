@@ -103,3 +103,12 @@ WHERE c.identifier = @identifier
 ORDER BY c.agent_id IS NOT NULL DESC, bound DESC,
   CASE WHEN sqlc.narg(workspace_id)::text IS NULL THEN 0 WHEN c.workspace_id IS NULL THEN 1 WHEN c.visibility = 'private' THEN 2 ELSE 0 END DESC,
   c.id;
+
+-- name: ReadToolPolicy :one
+-- What the user may have changed about the tools of a run since it started.
+SELECT a.plugins, a.visibility, a.agency_config, coalesce(a.chat_config ->> 'toolMode', '')::text AS tool_mode,
+  coalesce(t.metadata ->> 'boundDeviceId', '')::text AS pinned,
+  (SELECT s.preference -> 'agentDeviceOverrides' -> a.id FROM workspace_user_settings s
+    WHERE s.workspace_id = sqlc.narg(workspace_id)::text AND s.user_id = @user_id)::jsonb AS override
+FROM agents a JOIN topics t ON t.id = @topic_id
+WHERE a.id = @agent_id;

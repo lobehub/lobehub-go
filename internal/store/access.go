@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/store/db"
 )
 
@@ -122,4 +123,61 @@ func (s *Store) Disabled(ctx context.Context, scope *loopv1.TurnScope, identifie
 		}
 	}
 	return picked.Permission == "disabled", nil
+}
+
+// Changed reports whether LobeHub may refuse a builtin device tool that it gave
+// to the run: since the start the user can have turned the tool off, moved the
+// conversation to another device or taken the devices away. Began is the
+// `executionBinding` of the start, and device where the run works. The rules
+// are those of `assertToolDispatchPolicy`. Which tools a run was granted beyond
+// its agent's is not known here, so a custom set may be reported for nothing.
+func (s *Store) Changed(ctx context.Context, scope *loopv1.TurnScope, identifier, device string, began *js.Object) (bool, error) {
+	row, err := db.New(s.pool).ReadToolPolicy(ctx, db.ReadToolPolicyParams{
+		AgentID: scope.GetAgentId(), TopicID: scope.GetTopicId(), UserID: scope.GetUserId(), WorkspaceID: given(scope.GetWorkspaceId()),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parse := func(raw []byte) any {
+		value, _ := js.Parse(string(raw))
+		return value
+	}
+	listed := false
+	plugins, _ := js.AsArray(parse(row.Plugins))
+	for _, entry := range plugins {
+		if entry == identifier {
+			listed = true
+		} else if o := js.AsObject(entry); o.Get("identifier") == identifier {
+			if o.Get("mode") == "disabled" {
+				return true, nil
+			}
+			listed = true
+		}
+	}
+	if row.ToolMode == "custom" && !listed {
+		return true, nil
+	}
+	agency, own := js.AsObject(parse(row.AgencyConfig)), js.AsObject(parse(row.Override))
+	target, bound := agency.Get("executionTarget"), agency.Get("boundDeviceId")
+	// In a public agent only the choice for oneself counts, and an admin can
+	// rule that out.
+	if row.Visibility == "private" || own.Get("scope") == "self" && own.Has("executionTarget") && agency.Get("executionTargetSelectionPolicy") != "fixed" {
+		if own.Has("executionTarget") {
+			target = own.Get("executionTarget")
+		}
+		if own.Has("boundDeviceId") {
+			bound = own.Get("boundDeviceId")
+		}
+	}
+	if target == "none" && began.Has("executionTarget") && began.Get("executionTarget") != "none" {
+		return true, nil
+	}
+	if row.Pinned != "" {
+		bound = row.Pinned
+	}
+	from, to := js.AsString(js.Coalesce(began.Get("topicDeviceId"), began.Get("agentDeviceId"))), js.AsString(bound)
+	return began != nil && from != to && to != device, nil
 }
