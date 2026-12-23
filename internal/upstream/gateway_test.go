@@ -127,6 +127,7 @@ func TestGatewayAnswers(t *testing.T) {
 	}{
 		{"quota", "refusal", `{"errorType":"FreePlanLimit","error":{"message":"no more"},"provider":"lobehub"}`, 402, "FreePlanLimit", "no more"},
 		{"no text", "refusal", `{"errorType":"SubscriptionPlanLimit"}`, 429, "SubscriptionPlanLimit", "SubscriptionPlanLimit"},
+		{"a number", "refusal", `{"errorType":403,"error":{"message":"not yours"},"provider":"lobehub"}`, 403, "403", "not yours"},
 		{"nothing", "refusal", `oops`, 500, "AgentRuntimeError", "The model gateway refused the request without a reason"},
 		{"a vendor's conflict", "", `{"error":{"message":"conflict"}}`, 409, "ProviderBizError", ""},
 	} {

@@ -80,6 +80,10 @@ func (u *Upstream) billed(ctx context.Context, request *engine.Request, emit fun
 // refusal is an error the deployment threw before it asked a vendor.
 func refusal(said *js.Object, status int) error {
 	kind := js.AsString(said.Get("errorType"))
+	if number, ok := said.Get("errorType").(float64); ok {
+		// Old kinds are the status of an answer.
+		kind = js.String(number)
+	}
 	if kind == "" {
 		kind = "AgentRuntimeError"
 		said = js.Obj("error", js.Obj("message", "The model gateway refused the request without a reason"), "errorType", kind)
