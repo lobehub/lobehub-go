@@ -112,6 +112,7 @@ func ParseInput(line, blobs string) (*Input, error) {
 		},
 		Route: provider.Route{
 			Provider: js.AsString(route.Get("provider")), APIType: js.AsString(route.Get("apiType")),
+			RouterID: js.AsString(route.Get("routerId")), ChannelID: js.AsString(route.Get("channelId")),
 			Options: routeOptions, APIKey: fakeKey, Rewrites: rewrites,
 		},
 		Env:     env,

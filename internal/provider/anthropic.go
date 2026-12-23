@@ -43,7 +43,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 		base = runtime.baseURL
 	}
 	if plan != nil {
-		anchor, set := channelAnchoring(c.option("toolResultAnchoring"))
+		anchor, set := c.channelAnchoring(js.AsString(payload.Get("model")))
 		if !set && runtime.anchorTools != nil {
 			anchor = runtime.anchorTools(c, base)
 		}

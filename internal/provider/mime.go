@@ -224,16 +224,43 @@ func imageType(mime string) string {
 	return mime
 }
 
+// base64Head is the first 64 characters, white space aside.
+func base64Head(data string) string {
+	var head []byte
+	for i := 0; i < len(data) && len(head) < 64; i++ {
+		if !js.IsSpace(rune(data[i])) {
+			head = append(head, data[i])
+		}
+	}
+	return string(head)
+}
+
+// decodeBase64 is Buffer.from(text, "base64"): it skips what is not in the
+// alphabet and never fails.
+func decodeBase64(text string) []byte {
+	text, _, _ = strings.Cut(text, "=")
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case r == '-':
+			return '+'
+		case r == '_':
+			return '/'
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '+', r == '/':
+			return r
+		}
+		return -1
+	}, text)
+	if len(text)%4 == 1 {
+		text = text[:len(text)-1]
+	}
+	decoded, _ := base64.RawStdEncoding.DecodeString(text)
+	return decoded
+}
+
 // resolveBase64ImageType is resolveImageMimeTypeFromBase64: it looks at the
 // first 64 characters only, then trusts the declared type.
 func resolveBase64ImageType(declared, data string) string {
-	var header []byte
-	for i := 0; i < len(data) && len(header) < 64; i++ {
-		if !js.IsSpace(rune(data[i])) {
-			header = append(header, data[i])
-		}
-	}
-	text := string(header)
+	text := base64Head(data)
 	if len(text)%4 == 0 {
 		text = strings.TrimSuffix(strings.TrimSuffix(text, "="), "=")
 	}
