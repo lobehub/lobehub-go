@@ -101,6 +101,7 @@ func TestCompression(t *testing.T) {
 			_, ending, _ := strings.Cut(plan.Instruction(), "closing remarks or questions.")
 			return ending, nil
 		},
+		"emptySummary": func(*js.Object) (any, error) { return EmptySummaryText, nil },
 		"prompts": func(*js.Object) (any, error) {
 			plan := &SummaryPlan{}
 			return []any{plan.Request(nil, "")[0], plan.Instruction()}, nil

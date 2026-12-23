@@ -1,5 +1,5 @@
 /** Limits, usage and the stored form of a finished or broken model reply. */
-const { chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+const { FALSY, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const { finalizeCallLlmTurn, persistInterruptedCallLlmResult } = load('packages/agent-runtime/src/executors/callLlmFinalizer.ts');
 const { UsageCounter } = load('packages/agent-runtime/src/core/UsageCounter.ts');
@@ -111,12 +111,23 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
   // Only a complete row of a call of the previous reply is a result.
   for (const row of [{}, { tool_call_id: 'd' }, { plugin: dull }, { tool_call_id: 'd', plugin: dull }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ id: 'm', role: 'tool', content: 'x', ...row }]), calls: [dull], finishReason: 'tool_calls' }, limits);
   for (const role of ['assistantGroup', 'supervisor', 'assistant']) for (const tool of [{ id: 'd' }, { result: { content: 'x' } }, { ...dull, result: { content: 'x' } }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ role, children: [{ tools: [tool] }] }]), calls: [dull], finishReason: 'tool_calls' }, limits);
-  for (const [toolsCalling, toolCalls] of [[[], []], [[], sent([dull])], [[dull], sent([dull])]]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, { role: 'tool' }]), origin: { sourceMessageId: 'u' } }, output: { ...output([]), toolsCalling, toolCalls } }, finalize);
+  for (const [toolsCalling, toolCalls] of [[[], []], [[], sent([dull])], [[dull], sent([dull])], [[dull], []], [[dull, dull], []]]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, { role: 'tool' }]), origin: { sourceMessageId: 'u' } }, output: { ...output([]), toolsCalling, toolCalls } }, finalize);
+  // Values that are there but count as missing.
+  for (const empty of FALSY) {
+    const pendingCallIds = ['d', empty];
+    for (const row of [{ tool_call_id: empty, plugin: dull }, { tool_call_id: 'd', plugin: empty }, { id: empty, tool_call_id: 'd', plugin: dull }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds }, [{ id: 'm', role: 'tool', content: 'x', ...row }]), calls: [dull], finishReason: 'tool_calls' }, limits);
+    for (const tool of [{ ...dull, id: empty, result: { content: 'x' } }, { ...dull, result: empty }, { ...dull, result: { id: empty, content: 'x' }, result_msg_id: empty }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds }, [{ role: 'assistantGroup', children: [{ tools: [tool] }] }]), calls: [dull], finishReason: 'tool_calls' }, limits);
+    const kept: any = await limits({ state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ id: 'm', role: 'tool', content: 'x', tool_call_id: 'd', plugin: dull }]), calls: [dull], finishReason: 'tool_calls' });
+    const staleResults = Object.fromEntries(Object.entries(kept.guard.staleResults).map(([key, entry]: any) => [key, { ...entry, resultKey: empty, stale: 30 }]));
+    await record('limits', { state: stateOf({ ...kept.guard, pendingCallIds: [], staleResults }, [{ id: empty, role: 'tool', content: 'x', tool_call_id: 'z', plugin: dull }]), calls: [dull], finishReason: 'tool_calls' }, limits);
+  }
   const guard = { counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 };
   for (const finishReason of ['tool_calls', 'abort']) for (const rounds of [1, 2]) await record('limits', { state: stateOf({ ...guard, overBudgetRounds: rounds }, []), calls: [{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }], finishReason }, limits);
   // The order localeCompare gives the keys of the arguments.
   const letters = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
   const keys = () => Array.from({ length: 14 }, () => some(3, () => pick(letters)).join(''));
+  const keysOf = (names: string[]) => record('signature', { id: 'c', identifier: 'web', apiName: 'x', arguments: JSON.stringify(Object.fromEntries(names.map((k, n) => [k, n]))) }, (input: any) => Object.keys(updateToolCallRepeatGuard(undefined, [input]).counts)[0]);
+  for (const names of [['é', 'e', 'f', 'É', 'E'], ['ä', 'z', 'a', 'ö', 'o'], ['ß', 'ss', 's', 'st'], ['中', '文', 'a', '件'], ['я', 'а', 'Я', 'б', 'z'], ['ñ', 'n', 'o', 'Ñ'], ['😀', 'a', '1', '_'], ['か', 'カ', 'が', 'ア'], ['한', '가', 'a']]) await keysOf(names);
   for (let i = 0; i < rounds * 4; i++) await record('signature', { id: 'c', identifier: 'web', apiName: 'x', arguments: JSON.stringify(Object.fromEntries((i === 0 ? letters : keys()).map((k: string, n: number) => [k, n]))) }, (input: any) => Object.keys(updateToolCallRepeatGuard(undefined, [input]).counts)[0]);
   for (const guard of [undefined, { counts: { a: 1 } }, { counts: { a: 1 }, stoppedByRepeatLimit: true }, { counts: {}, stoppedByRepeatLimit: false }]) await record('resetLimits', { guard }, (input: any) => resetToolCallRepeatGuardOnSteer(input.guard));
 

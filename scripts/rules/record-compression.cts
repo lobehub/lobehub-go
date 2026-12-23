@@ -1,5 +1,5 @@
 /** Token estimates, when history is compressed, how it is cut, and what the summary is made from. */
-const { NOW, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+const { FALSY, NOW, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const budget = load('packages/agent-runtime/src/agents/compressionBudget.ts');
 const { callLlm } = load('packages/agent-runtime/src/executors/callLlm.ts');
@@ -17,7 +17,7 @@ const { resolveContextCompressionModel } = load('packages/const/src/settings/sys
 const { getTextInputUnitRate } = load('packages/utils/src/pricing.ts');
 
 const words = (tokens: number) => 'word '.repeat(tokens);
-const line = () => pick(['Fix the  \n build', 'Привет, мир', '你好，世界 {"a":1}', 'x'.repeat(59) + '😀😀', 'x'.repeat(58) + ' 😀 tail', '', ' ', '$& {{content}} $1']);
+const line = () => pick(['Fix the  \n build', 'Привет, мир', '你好，世界 {"a":1}', 'x'.repeat(59) + '😀😀', '\uffff'.repeat(3) + 'x'.repeat(60), 'x'.repeat(58) + ' 😀 tail', '', ' ', '$& {{content}} $1']);
 const body = () => (chance(0.4) ? line() : words(pick([20, 80, 200, 400])));
 const usage = () => maybe({ usage: () => ({ totalOutputTokens: pick([0, 50, 300, 900]) }), metadata: () => maybe({ usage: () => ({ totalOutputTokens: 70 }), compressionSummary: () => true, instruction: line }, 0.5) }, 0.3);
 const tool = (id: string) => ({ ...maybe({ id: () => id, apiName: () => pick(['search', 'read', '']), identifier: () => 'web', arguments: () => pick(['{"q":"x"}', words(30)]), type: () => 'builtin' }, 0.95), ...maybe({ thoughtSignature: () => 'c2ln', result: () => maybe({ content: body }, 0.9) }, 0.2) });
@@ -93,7 +93,7 @@ const renderFiles = ({ message, previews }: any) => filesPrompts({ addUrl: false
 /** The fixed part of the instruction is checked once, by the case `instruction`. */
 const FIXED = 'closing remarks or questions.';
 const same = (a: any, b: any) => a?.model === b?.model && a?.provider === b?.provider;
-const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolChoice, model, summarizer, stored }: any) => {
+const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolChoice, model, summarizer, stored, summary = 'New summary' }: any) => {
   const attempts: any[] = [];
   let created: any, instruction: any, hasKept: any, result: any;
   // Each round lets one more attempt fail, until none is left.
@@ -101,7 +101,7 @@ const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolC
     let left = failures;
     const answer = async () => {
       if (left-- > 0) throw new Error('down');
-      return { content: 'New summary' };
+      return { content: summary };
     };
     const host = {
       operation: { agentId: 'agent', operationId: 'op', stepIndex: 1, threadId: threadId ?? undefined, topicId: 'topic' },
@@ -122,6 +122,7 @@ const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolC
     const { events, newState, nextContext } = await compressContext(host)({ type: 'compress_context', payload }, { messages, modelRuntimeConfig: model, stepCount: 1, toolChoice });
     if (!created) return null;
     const done = events.find((event: any) => event.type === 'compression_complete');
+    if (!done && summary !== 'New summary') return events.at(-1).error.message;
     if (!done) break;
     attempts.push({ strategy: done.strategy, model: done.model, provider: done.provider });
     result = { messages: newState.messages, parentId: nextContext.payload.parentMessageId ?? null };
@@ -179,6 +180,18 @@ const contextOf = (input: any) => countContextTokens({ messages: input.messages,
   for (const pluginError of ['', 'broken', 0, { message: 'a', body: { message: 'b' } }, { body: { message: 'b' } }, { type: 'x' }]) await record('summarize', { messages: [{ role: 'tool', content: '', pluginError }], existing: '', kept: false }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
   for (const row of [...[1, 0, -1, 2].map((totalOutputTokens) => ({ role: 'assistant', content: 'two words', usage: { totalOutputTokens } })), ...[{}, { agentName: 'Bot' }, { meta: { avatar: 'Avatar' } }].map((name) => ({ role: 'task', content: 'done', metadata: { instruction: 'go' }, ...name }))]) await record('context', { messages: [row], previews: [] }, contextOf);
   for (const role of ['assistant', 'assistantGroup', 'supervisor', 'user', 'tool']) await early({ window: 100_000 }, { role, children: [], createdAt: ago(1000) });
+  for (const summary of ['', ' \n']) await record('emptySummary', { messages: [{ id: 'a', role: 'assistant', content: 'x' }], rows: [{ id: 'a', role: 'assistant', content: 'x' }], threadId: null, keep: 0, warm: false, cheapOnly: false, model: MODELS[0], summarizer: null, stored: [], summary }, compress);
+  // Values that are there but count as missing.
+  for (const empty of FALSY) {
+    await record('context', { messages: [{ role: 'tool', content: 'x', tool_call_id: empty }, { role: 'assistant', content: '', tools: [{ id: 't', result: empty }, { id: 't', result: { content: empty } }] }], previews: [] }, contextOf);
+    await record('request', { messages: [{ role: 'tool', content: 'x', tool_call_id: empty }], tools: [] }, (input: any) => countRequestPayloadTokens(input));
+    await record('cut', { rows: [{ id: empty, role: 'assistant', content: 'a', tools: [{ id: empty }] }, { id: 'u', role: 'user', content: 'b' }, { id: 't', role: 'tool', parentId: empty, tool_call_id: empty, content: 'c' }], keep: 1 }, (input: any) => findCompressionCutIndex(input.rows, input.keep));
+    for (const status of [empty, 'none', 'approved', 'pending']) await record('resources', { messages: [{ role: 'tool', plugin: { identifier: 'lobe-cloud-sandbox', apiName: 'writeFile', arguments: '{"path":"/w"}' }, pluginError: status === empty ? undefined : empty, pluginIntervention: { status } }], previous: [] }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
+    for (const role of ['assistant', 'compressedGroup']) for (const stored of [[], [{ id: empty, role: 'assistant', content: 'other' }]]) await record('compress', { messages: [{ id: 'm', role: 'assistant', content: 'x' }, { id: empty, role, content: 'x' }], rows: [{ id: 'm', role: 'assistant', content: words(50), threadId: null }, { id: empty, role, content: 'x', threadId: null }], threadId: null, keep: 5, warm: false, cheapOnly: false, model: MODELS[0], summarizer: MODELS[1], stored: [...stored, { id: 'new', role: 'compressedGroup' }] }, compress);
+  }
+  for (let size = 0; size < 12; size++) for (const name of [{}, { agentName: 'Sub Agent' }]) await record('context', { messages: [{ role: 'task', content: 'x', metadata: { instruction: 'a'.repeat(1 + size) }, ...name }], previews: [] }, contextOf);
+  for (const id of ['\uffff', 'a\uffffb']) await record('files', { message: { id, fileList: [], imageList: [{ id: 'i', url: 'u' }] }, previews: [] }, renderFiles);
+  for (const window of [2, 4, 6, 8, 10]) for (const total of [1, 2, 3, 100]) await record('choose', { ...idle, window, messages: [{ id: 'q', role: 'assistant', content: '' }, { id: 'now', role: 'user', content: '' }], accounting: { bySource: { toolDefinition: 0 }, system: total, total } }, choose);
   for (const total of [39_999, 40_000, 40_001]) await record('choose', { ...idle, window: 100_000, messages: spoken({}), accounting: { ...idle.accounting, total } }, choose);
   for (const length of [4000, 4001, 99_999, 100_000, 100_001]) for (const originalCharCount of [undefined, length, length + 1]) await record('previews', { messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'word '.repeat(20_001).slice(0, length), originalCharCount }] }], threshold: 10 }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
   for (const pricingParams of [['ttl'], ['size'], ['size', 'ttl'], undefined]) for (const prices of [{ '1h': 6, '5m': 4 }, { '1h': 6 }, {}]) await record('rate', { units: [{ name: 'textInput', strategy: 'lookup', lookup: { pricingParams, prices } }] }, inputRate);

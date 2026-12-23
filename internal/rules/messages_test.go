@@ -27,7 +27,7 @@ func TestMessages(t *testing.T) {
 			calls, out := array(in.Get("calls")), []any{}
 			streaks := TodoStreaks(calls, messagesOf(in))
 			for _, call := range calls {
-				if streak, ok := streaks[js.AsString(get(call, "id"))]; ok {
+				if streak, ok := streaks[js.String(get(call, "id"))]; ok {
 					out = append(out, float64(streak))
 				} else {
 					out = append(out, nil)
@@ -56,7 +56,7 @@ func TestMessages(t *testing.T) {
 		},
 		"event": func(in *js.Object) (any, error) { return EventResult(in), nil },
 		"replay": func(in *js.Object) (any, error) {
-			result, err := StoredResult(js.AsObject(in.Get("row")), "c1")
+			result, err := StoredResult(js.AsObject(in.Get("row")), "m", "c1")
 			return orNull(result), err
 		},
 		"display": func(in *js.Object) (any, error) { return WithoutWork(in), nil },

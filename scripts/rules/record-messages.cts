@@ -1,5 +1,5 @@
 /** What the agent reads from its history and how it stores tool results. */
-const { NOW, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+const { FALSY, NOW, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const selectors = load('packages/agent-runtime/src/utils/messageSelectors.ts');
 const files = load('packages/agent-runtime/src/utils/discoveredAgentFiles.ts');
@@ -75,12 +75,30 @@ const streaksOf = async (input: any) => {
 };
 const activationsOf = (input: any) => ({ skills: selectors.extractActivatedSkillsFromMessages(input.messages) ?? [], tools: selectors.extractToolActivationsFromMessages(input.messages) ?? [] });
 
+const storedRow = async (input: any) => {
+  let created: any;
+  await createToolMessage({ host: host({ createToolMessage: async (value: any) => (created = value) }), parentMessageId: 'p', result: input.result, resultBlocked: input.refused, state: {}, tool: input.call });
+  return stored(created);
+};
+const unlocked = (input: any) => {
+  const newState = structuredClone(input.state);
+  persistActivatedTools({ effectiveManifestMap: selectEffectiveToolManifestMap(input.state), newState, results: input.results.map(({ call: c, result }: any) => ({ data: result, isSuccess: result.success, toolCall: c, toolCallId: c.id })), stepCount: 7 });
+  return { activated: newState.activatedStepTools ?? [], discovered: newState.discoveredAgentFiles ?? null };
+};
+
 (async () => {
   const todo = (id: string) => ({ id: `m${id}`, role: 'tool', tool_call_id: id, plugin: { id, identifier: 'lobe-agent', apiName: 'updateTodos' } });
   const own = [{ id: 'c1', identifier: 'lobe-agent', apiName: 'updateTodos', arguments: '{}', type: 'builtin' }];
   for (const between of [[], [{ role: 'user' }], [{ role: 'assistant' }], [todo('c1')], [{ role: 'user' }, todo('c1')]]) await record('streaks', { calls: own, messages: [todo('a'), todo('b'), ...between, todo('c')] }, streaksOf);
   const activation = (name: string, id?: string) => ({ role: 'tool', tool_call_id: 't', plugin: { identifier: 'lobe-skills', apiName: 'activateSkill' }, pluginState: { name, id } });
   for (const order of ['abc', 'abca', 'abcb', 'abcc', 'abcab']) for (const withID of [true, false]) await record('activations', { messages: [...order].map((name) => activation(name, withID ? `id-${name}` : undefined)) }, activationsOf);
+  for (const empty of FALSY) {
+    await record('streaks', { calls: [{ ...own[0], id: empty }], messages: [todo('a'), { ...todo('b'), tool_call_id: empty }, { ...todo('b'), tool_call_id: empty, plugin: { ...own[0], id: empty } }] }, streaksOf);
+    await record('activations', { messages: [{ role: 'tool', tool_call_id: empty, plugin: { identifier: 'lobe-activator', apiName: 'activateTools' }, pluginState: { activatedTools: [{ identifier: 'web' }, { identifier: empty }] } }] }, activationsOf);
+    for (const key of ['columns', 'compressedMessages', 'members']) await record('display', { id: 'm', metadata: { toolWorkRegistration: { a: 1 } }, [key]: empty }, omitToolWorkRegistration);
+    await record('row', { call: tool, result: { content: 'x', success: true, workRegistration: empty }, refused: false }, storedRow);
+    await record('unlock', { state: { operationToolSet: { manifestMap: {}, deferredManifestMap: { 'builtin-skills': empty } } }, results: [{ call: { ...tool, identifier: 'lobe-skill-store', apiName: 'importSkill' }, result: { success: true, state: {} } }] }, unlocked);
+  }
   for (const content of ['', 'x', '...']) for (const pluginError of ['', 'x', null, undefined]) for (const toolExecutionTimeMs of [5, undefined]) await record('replay', { row: { role: 'tool', tool_call_id: 'c1', content, pluginError, metadata: { toolExecutionTimeMs } } }, replay);
   for (let i = 0; i < rounds * 10; i++) {
     const messages = history();
@@ -102,17 +120,9 @@ const activationsOf = (input: any) => ({ skills: selectors.extractActivatedSkill
     });
     const unlocking = { operationToolSet: { manifestMap: { web: { w: 1 } }, ...maybe({ deferredManifestMap: () => maybe({ 'builtin-skills': () => ({ s: 1 }), mail: () => ({ m: 1 }) }, 0.8) }, 0.8) }, ...maybe({ activatedStepTools: () => some(2, () => ({ id: pick(['web', 'files']), manifest: { old: 1 } })), discoveredAgentFiles: reported }, 0.5) };
     const results = some(3, () => ({ call: { ...call(), ...maybe({ identifier: () => pick(['lobe-skill-store', 'lobe-activator']), apiName: () => pick(['importSkill', 'importFromMarket', 'search', 'activateTools']) }, 0.5) }, result: { success: chance(0.8), state: { ...maybe({ agentFileDiscovery: reported }), ...maybe({ activatedTools: () => some(3, () => ({ identifier: pick(['web', 'files', 'mail']) })), activatedSkills: () => some(1, skill) }) } } }));
-    await record('unlock', { state: unlocking, results }, (input: any) => {
-      const newState = structuredClone(input.state);
-      persistActivatedTools({ effectiveManifestMap: selectEffectiveToolManifestMap(input.state), newState, results: input.results.map(({ call: c, result }: any) => ({ data: result, isSuccess: result.success, toolCall: c, toolCallId: c.id })), stepCount: 7 });
-      return { activated: newState.activatedStepTools ?? [], discovered: newState.discoveredAgentFiles ?? null };
-    });
+    await record('unlock', { state: unlocking, results }, unlocked);
 
-    await record('row', { call: tool, result: RESULTS(), refused: chance(0.2) }, async (input: any) => {
-      let created: any;
-      await createToolMessage({ host: host({ createToolMessage: async (value: any) => (created = value) }), parentMessageId: 'p', result: input.result, resultBlocked: input.refused, state: {}, tool: input.call });
-      return stored(created);
-    });
+    await record('row', { call: tool, result: RESULTS(), refused: chance(0.2) }, storedRow);
     await record('event', RESULTS(), redactResultForEvents);
     await record('replay', { row: row() }, replay);
     await record('display', display(2), omitToolWorkRegistration);

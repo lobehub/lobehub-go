@@ -50,8 +50,11 @@ func compare(t *testing.T, area string, answers map[string]answer) {
 		if err != nil {
 			got = "throws"
 		}
-		if vector.Get("throws") == true {
+		if thrown := vector.Get("throws"); !js.IsUndefined(thrown) {
 			want = "throws"
+			if message, ok := thrown.(string); ok && err != nil {
+				got, want = err.Error(), message
+			}
 		}
 		if got != want {
 			if failures[kind]++; failures[kind] <= 5 {

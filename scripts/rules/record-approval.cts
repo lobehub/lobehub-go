@@ -1,5 +1,5 @@
 /** Regular expressions, approval rules, audits and the decision on each call. */
-const { chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+const { FALSY, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const { checkToolIntervention } = load('packages/agent-runtime/src/agents/toolIntervention.ts');
 const { DEFAULT_SECURITY_BLACKLIST } = load('packages/agent-runtime/src/audit/defaultSecurityBlacklist.ts');
@@ -101,6 +101,7 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
     for (const given of [...['path', 'file_path', 'directory', 'oldPath', 'newPath', 'pattern', 'scope'].map((name) => ({ [name]: file })), { items: [{ oldPath: file }] }, { items: [{ newPath: file }] }]) await audit('pathScopeAudit', given, { workingDirectory });
   for (const workingDirectory of ['', undefined, '/w']) for (const file of ['/etc/x', '/w/x', 'x']) await audit('pathScopeAudit', { path: file }, { workingDirectory });
   for (const fallback of ['always', 'required', 'never', undefined]) for (const file of ['/etc/x', '/w/x']) await record('approval', { ...base({ arguments: JSON.stringify({ path: file }) }, { dynamic: { type: 'pathScopeAudit', policy: 'required', default: fallback } }, { approvalMode: 'manual' }), securityBlacklist: [], workingDirectory: '/w' }, approve);
+  for (const empty of FALSY) for (const given of [{ scope: empty, path: 'x' }, { scope: '/etc', path: empty }, { items: [{ oldPath: empty, newPath: '/w/x' }] }, { items: [{ oldPath: '/w/x', newPath: empty }] }, { items: empty }]) await audit('pathScopeAudit', given, { workingDirectory: '/w' });
   for (const holdEmail of [true, false]) for (const given of [{ threadKey: 't' }, { threadKey: ' ' }, {}, null]) await audit('agentEmailOutboundAudit', given, { holdEmail });
   for (const regenerableOnly of [true, false, 'true', undefined]) await audit('cloudSandboxDeleteAudit', { regenerableOnly });
   for (const identifiers of [['files'], ['files____read'], ['files', 'web'], ['web'], [], undefined, [5]]) await audit('activateToolsAudit', { identifiers });

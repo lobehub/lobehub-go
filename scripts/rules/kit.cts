@@ -85,10 +85,14 @@ const record = async (kind: string, input: unknown, run: (input: any) => unknown
   let result: Record<string, unknown>;
   try {
     result = { output: await run(JSON.parse(text)) };
-  } catch {
-    result = { throws: true };
+  } catch (error: any) {
+    // The runtime's own errors carry a text; the engine's differ from Go's.
+    result = { throws: error?.constructor === Error ? error.message : true };
   }
   (lines[kind] ??= []).push(Buffer.from(JSON.stringify({ kind, input: JSON.parse(text), ...result }) + '\n'));
 };
 
-module.exports = { NOW, chance, int, load, loadInternals, maybe, pick, random, record, rounds, some };
+/** What JSON can hold in the place of a missing value. */
+const FALSY = ['', 0, false];
+
+module.exports = { FALSY, NOW, chance, int, load, loadInternals, maybe, pick, random, record, rounds, some };

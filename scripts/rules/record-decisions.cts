@@ -1,5 +1,5 @@
 /** Tool names and what the agent decides after a reply, a tool or an abort. */
-const { chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
+const { FALSY, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const { ToolNameResolver, setToolNameMaxLength } = load('packages/context-engine/src/engine/tools/ToolNameResolver.ts');
 const { parseToolNameMaxLength } = load('packages/const/src/plugin.ts');
@@ -62,6 +62,13 @@ const repark = async (input: any) => {
   return next.type === 'request_human_approve' ? next : null;
 };
 
+const abort = async (input: any) => {
+  const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });
+  if (next.type === 'finish') return null;
+  const { existingToolMessageIds: rows, toolsCalling } = next.payload;
+  return { rows: toolsCalling.map((call: any) => rows[call.id] ?? null), toolsCalling };
+};
+
 (async () => {
   for (const raw of ['', undefined, '0', '64', ' 20', '-1', '+7', '12abc', 'abc', '1.9', '\u00a030', '- 5']) await record('nameLength', { raw }, (input: any) => parseToolNameMaxLength(input.raw) ?? 64);
   for (const identifier of IDENTIFIERS)
@@ -88,6 +95,20 @@ const repark = async (input: any) => {
     await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: '{}' } }] }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap, tools } }, maxLength: 64 }, decide);
   }
   for (const reason of ['time_limit', 'step_limit', undefined]) for (const calls of [[], [{ id: 'c' }], [{ id: 'c', function: { name: '' } }], [{ id: 'c' }, { id: 'd', function: { name: 'x' } }]]) await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state: { forceFinish: true, forceFinishReason: reason, messages: [], plan: {}, operationToolSet: { manifestMap: {}, tools: [] } }, maxLength: 64 }, decide);
+  for (const empty of FALSY) {
+    const manifests = { web: { type: empty, api: [{ name: 'read' }] } };
+    await record('resolve', { calls: [{ id: 'c', type: 'function', function: { name: 'web____read', arguments: '{}' } }, { id: 'd', type: 'function', function: { name: 'web_read', arguments: '{}' } }], manifests, maxLength: 64 }, (input: any) => at(64, () => names.resolve(input.calls, input.manifests)));
+    const waiting = { id: 't', role: 'tool', parentId: 'a', tool_call_id: 'c', plugin: { id: 'c' }, pluginIntervention: { status: 'pending' } };
+    for (const row of [{ id: empty }, { plugin: empty }, { plugin: { id: empty } }, { tool_call_id: empty }, { pluginIntervention: { status: 'pending', batchId: empty } }, { pluginIntervention: { status: 'pending', operationId: empty } }, { pluginIntervention: { status: 'pending', batchId: empty, operationId: empty } }]) {
+      const messages = [{ id: 'a', role: 'assistant', tools: [{ id: 'c' }] }, { ...waiting, ...row }];
+      await record('repark', { messages }, repark);
+      await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
+      await record('abort', { messages }, abort);
+    }
+  }
+  for (const calls of [[{ id: 'c' }], [{ id: 'c' }, { id: 'd' }]]) await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap: {}, tools: [] } }, maxLength: 64 }, decide);
+  for (const id of [undefined, '']) await record('repark', { messages: [{ id, role: 'assistant', tools: [{ id: 'c' }] }, { id: 't', role: 'tool', parentId: id, tool_call_id: 'c', plugin: { id: 'c' }, pluginIntervention: { status: 'pending' } }] }, repark);
+  for (const owners of [['a', 'b'], ['a', undefined], [undefined, 'b']]) await record('repark', { messages: [{ id: 'g', role: 'assistantGroup', children: owners.map((id, i) => ({ id, tools: [{ id: `c${i}`, intervention: { status: 'pending' }, result: { content: '' }, result_msg_id: `t${i}` }] })) }] }, repark);
   for (const batches of [[{ batchId: 'b' }, {}], [{ operationId: 'o' }, {}], [{}, { batchId: 'b', operationId: 'o' }], [{ batchId: 'b', operationId: 'o' }, {}], [{ batchId: 'b', operationId: 'o' }, { batchId: 'b', operationId: 'o' }], [{ batchId: 'b' }, { batchId: 'b' }], [{ operationId: 'o' }, { operationId: 'o' }], [{}, {}]])
     await record('repark', { messages: [{ id: 'a', role: 'assistant', tools: [{ id: 'c' }] }, ...batches.map((batch, i) => ({ id: `t${i}`, role: 'tool', parentId: 'a', tool_call_id: `c${i}`, plugin: { id: `c${i}` }, pluginIntervention: { status: 'pending', ...batch } }))] }, repark);
   for (const allowedToolNames of [['web____read'], ['files____read'], [], undefined]) {
@@ -123,12 +144,7 @@ const repark = async (input: any) => {
     const messages = history();
     await record('repark', { messages }, repark);
     await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
-    await record('abort', { messages }, async (input: any) => {
-      const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });
-      if (next.type === 'finish') return null;
-      const { existingToolMessageIds: rows, toolsCalling } = next.payload;
-      return { rows: toolsCalling.map((call: any) => rows[call.id] ?? null), toolsCalling };
-    });
+    await record('abort', { messages }, abort);
   }
   process.exit(0);
 })();

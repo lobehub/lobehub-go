@@ -68,10 +68,11 @@ func AbortedRow(call *js.Object) *js.Object {
 
 // StoredResult reads the result of a call back from its row, for a step that is
 // delivered again. It is nil when the call has not run yet or still waits. A
-// row that is not the call's is an error: it does not permit a second run.
-func StoredResult(row *js.Object, callID string) (*js.Object, error) {
+// row that cannot be read or is not the call's is an error: it does not permit a
+// second run.
+func StoredResult(row *js.Object, rowID, callID string) (*js.Object, error) {
 	if row.Get("role") != "tool" || row.Get("tool_call_id") != callID {
-		return nil, errors.New("Cannot read the tool result of " + callID)
+		return nil, errors.New("Cannot read tool result for " + rowID)
 	}
 	content, failure := row.Get("content"), row.Get("pluginError")
 	metadata, state := js.AsObject(row.Get("metadata")), js.AsObject(row.Get("pluginState"))
