@@ -12,6 +12,7 @@ import (
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
 )
 
@@ -74,7 +75,7 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 	for _, steer := range batch {
 		t.change.Adopt = append(t.change.Adopt, steer.GetId())
 	}
-	t.Parent = message.ID
+	t.Parent, t.Guard = message.ID, rules.ResetLimits(t.Guard)
 	t.ledTo("user_input", js.Obj("parentMessageId", message.ID))
 	return true, nil
 }

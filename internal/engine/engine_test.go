@@ -590,6 +590,28 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 		`SELECT jsonb_build_object('c', content, 's', metadata -> 'steer', 't', metadata -> 'sentAt') FROM messages WHERE role = 'user' AND id <> 'q'`)
 }
 
+// A message that joins the turn gets the limits on repeated calls anew.
+func TestSteerRenewsTheLimitsOnRepeatedCalls(t *testing.T) {
+	const before, after = 12, 12 // together more than the limit, alone less
+	w := newWorld(t)
+	for range before + after {
+		w.replies = append(w.replies, says("", `read {}`))
+	}
+	w.replies = append(w.replies, says("done"))
+	ran := 0
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if ran++; ran == before {
+			w.signal("more", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: "more", Text: "keep going"}}})
+		}
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(ran, before+after)
+	w.equal(len(w.requests), before+after+1)
+}
+
 func TestSteerAfterTheLastReplyGoesBack(t *testing.T) {
 	w := newWorld(t)
 	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
