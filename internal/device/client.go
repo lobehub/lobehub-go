@@ -28,8 +28,12 @@ const (
 )
 
 const (
-	rpcPath          = "/internal/v1/device"
-	maxWire          = 1 << 20
+	rpcPath = "/internal/v1/device"
+	// maxWire is the largest message of a device. The previous gateway had the
+	// same limit.
+	maxWire = 32 << 20
+	// maxRPC is for Workers. Escaping makes the same text longer.
+	maxRPC           = 8 * maxWire
 	callTimeout      = 30 * time.Second
 	handshakeTimeout = 8 * time.Second
 )
@@ -149,7 +153,7 @@ func (c Client) call(ctx context.Context, kind string, r Request) (response, err
 		return out, fmt.Errorf("connect device gateway: %w", err)
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(maxRPC)
 	if err := wsjson.Write(start, ws, packet{kind, r}); err != nil {
 		return out, err
 	}

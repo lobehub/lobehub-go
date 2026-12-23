@@ -58,14 +58,14 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { h.mu.Lock(); h.remove(s); h.mu.Unlock() }()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(-1) // readMessage has its own.
 	if send(s.ctx, ws, map[string]any{"type": "auth_success", "sessionId": s.id, "sessionEpoch": s.SessionEpoch}) != nil {
 		return
 	}
 	for {
 		var m envelope
 		wait, stop := context.WithTimeout(h.ctx, lease)
-		err := wsjson.Read(wait, ws, &m)
+		err := readMessage(wait, ws, &m)
 		stop()
 		if err != nil || s.ctx.Err() != nil {
 			return
@@ -158,7 +158,7 @@ func workerRPC(parent context.Context, w http.ResponseWriter, r *http.Request, t
 		return nil
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(maxWire)
+	ws.SetReadLimit(maxRPC)
 	wait, stop := context.WithTimeout(parent, handshakeTimeout)
 	var p packet
 	err = wsjson.Read(wait, ws, &p)
