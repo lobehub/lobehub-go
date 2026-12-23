@@ -1,4 +1,5 @@
 #!/bin/sh
+# Generates the protocol and the database queries from LobeHub's sources.
 # The public revision and source digests are reviewed together. Regeneration
 # never overwrites the digests. A local checkout avoids all source downloads.
 set -eu
@@ -24,3 +25,8 @@ module=$(go list -m)
 protoc -I "$source/proto" --go_out=. --go_opt=module="$module" \
   --connect-go_out=. --connect-go_opt=module="$module" \
   --descriptor_set_out=gen/loop.pb --include_imports "$source/proto/$contract"/*.proto
+
+# The tables belong to LobeHub. A change of a column that a query reads fails here.
+cp "$source/proto/lobehub/loop/schema.sql" internal/store/schema.sql
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+sqlc generate

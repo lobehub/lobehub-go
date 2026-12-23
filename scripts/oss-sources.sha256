@@ -1,3 +1,4 @@
+e76c83aceee7c0ff30e0f366408d142f88dca358afdf8d3dc73ec35614d9d0b8  lobehub/loop/schema.sql
 f822fb2faf0fbcc335b25275ffe833048414778dd4425a3c600af4418842a89c  lobehub/loop/v1/action.proto
 e9239804696fb972d8daf1caa1399616c3ff4f6cc91738e89445e0762ebdb472  lobehub/loop/v1/control.proto
 dac84ee91a9bbc8cfbb8cfb20b108bbe00b8622e855c2cf3b028c135b7fb77a5  lobehub/loop/v1/dispatch.proto

@@ -148,3 +148,36 @@ func ToString(value any) string {
 	}
 	return string(Stringify(value))
 }
+
+// ToUnits splits a string into its UTF-16 code units.
+func ToUnits(s string) []uint16 {
+	units := make([]uint16, 0, len(s))
+	for r := range CodePoints(s) {
+		if r > 0xFFFF {
+			units = append(units, uint16((r-0x10000)>>10+0xD800), uint16((r-0x10000)&0x3FF+0xDC00))
+		} else {
+			units = append(units, uint16(r))
+		}
+	}
+	return units
+}
+
+// FromUnits is the reverse of ToUnits. A surrogate without its other half
+// keeps its place as three bytes.
+func FromUnits(units []uint16) string {
+	out := make([]byte, 0, len(units))
+	for i := 0; i < len(units); i++ {
+		c := rune(units[i])
+		if c < 0xD800 || c >= 0xE000 {
+			out = utf8.AppendRune(out, c)
+			continue
+		}
+		if c < 0xDC00 && i+1 < len(units) && units[i+1] >= 0xDC00 && units[i+1] < 0xE000 {
+			i++
+			out = utf8.AppendRune(out, (c-0xD800)<<10+rune(units[i])-0xDC00+0x10000)
+			continue
+		}
+		out = append(out, 0xED, byte(0x80|c>>6&0x3F), byte(0x80|c&0x3F))
+	}
+	return string(out)
+}
