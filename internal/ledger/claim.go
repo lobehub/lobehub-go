@@ -150,7 +150,7 @@ func (l *Ledger) claim(ctx context.Context, turn string, strained bool) (*Claim,
 	c := &Claim{
 		Turn: turn, l: l, token: token, leased: leased, Phase: Phase(text(r[0])), Epoch: uint64(number(r[1])),
 		rev: uint64(number(r[2])), Seen: uint64(number(r[3])), Read: uint64(number(r[3])),
-		Crashes: int(number(r[6])), Woken: number(r[7]) == 1, Park: text(r[8]), Parts: map[string][]byte{},
+		Crashes: int(number(r[5])), Woken: number(r[6]) == 1, Park: text(r[7]), Parts: map[string][]byte{},
 	}
 	read, cancel := context.WithTimeout(ctx, durable.Timeout)
 	defer cancel()

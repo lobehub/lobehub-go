@@ -367,7 +367,41 @@ func TestSteersWaitUntilAdopted(t *testing.T) {
 	f.signal(l, steer("late", 0), Conflict, "withdrawn")
 	f.signal(l, Signal{Turn: "t", ID: "e", Kind: Early, Subject: "entry", Body: []byte("early")}, Accepted, "")
 	f.signal(l, withdraw("entry"), Accepted, "")
+	early := Signal{Turn: "t", ID: "e2", Kind: Early, Subject: "entry", Body: []byte("early again")}
+	f.signal(l, early, Conflict, "withdrawn")
 	waiting("c d")
+	// A steer that left before anybody read it is not read, and frees its place.
+	_, err = c.Signals(f.ctx)
+	f.ok(err)
+	f.signal(l, steer("x", 0), Accepted, "")
+	f.signal(l, withdraw("x"), Accepted, "")
+	got, err = c.Signals(f.ctx)
+	f.ok(err)
+	if texts(got) != "withdraw x" {
+		t.Fatalf("got %q", texts(got))
+	}
+	f.signal(l, steer("y", SteerLimit-3), Accepted, "")
+	f.signal(l, steer("z", SteerLimit-3), Full, "")
+}
+
+func TestABusyTurnIsDueWhenItsLeaseEnds(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	f.start(l, "t")
+	c := f.claimed(l)
+	asleep := func() {
+		t.Helper()
+		score := f.db.ZScore(f.ctx, l.index(durable.Partition("t"), "due"), "t").Val()
+		if left := time.Until(time.UnixMilli(int64(score))); left < Lease/2 {
+			t.Fatalf("other workers look at it in %v", left)
+		}
+	}
+	asleep()
+	f.signal(l, Signal{Turn: "t", ID: "s", Kind: Stop}, Accepted, "")
+	asleep()
+	_, err := c.Renew(f.ctx, false)
+	f.ok(err)
+	asleep()
 }
 
 func TestActionsAndDispatchesAreAnsweredOnce(t *testing.T) {
@@ -398,6 +432,7 @@ func TestActionsAndDispatchesAreAnsweredOnce(t *testing.T) {
 		return Signal{Turn: "t", ID: id, Kind: Result, Subject: "call", Body: []byte(body), Grant: grant}
 	}
 	f.signal(l, result("r1", "forged", "guess"), Conflict, "grant")
+	f.signal(l, Signal{Turn: "t", ID: "u", Kind: Update, Subject: "call"}, Accepted, "")
 	f.signal(l, result("r2", "done", grant), Accepted, "")
 	f.signal(l, result("r3", "done", grant), Duplicate, "")
 	f.signal(l, result("r4", "other", grant), Conflict, "result:call")
@@ -470,9 +505,12 @@ func TestSealedTurnsTakeNoSignals(t *testing.T) {
 	}
 	f.ok(c.Seal(f.ctx, Change{Set: map[string][]byte{"outcome": []byte("done")}}))
 	stop := Signal{Turn: "t", ID: "2", Kind: Stop}
+	claim := Signal{Turn: "t", ID: "3", Kind: Claiming, Subject: "call", Client: "tab"}
 	f.signal(l, stop, Closing, "")
+	f.signal(l, claim, Closing, "")
 	f.ok(c.Finish(f.ctx, []byte("finished")))
 	f.signal(l, stop, Ended, "")
+	f.signal(l, claim, Ended, "")
 	if f.next(l) != nil {
 		t.Fatal("a finished turn runs again")
 	}
