@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -21,6 +22,7 @@ type groupHost struct {
 	byID     map[string]*v1.Action
 	refuse   func(*v1.Proposal) string // reason for a refusal at registration
 	claim    func(*v1.Action) error
+	shorten  func(call string) *string
 	tool     func(ctx context.Context, call string)
 	expires  time.Time
 	requests []*v1.InvokeToolRequest
@@ -111,7 +113,11 @@ func (h *groupHost) RecordReceipt(_ context.Context, r *connect.Request[v1.Recor
 		a.Version++
 		h.finished = append(h.finished, a.Proposal.Call.Id)
 	}
-	return connect.NewResponse(&v1.RecordReceiptResponse{Version: a.Version}), nil
+	res := &v1.RecordReceiptResponse{Version: a.Version}
+	if h.shorten != nil {
+		res.Content = h.shorten(a.Proposal.Call.Id)
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (h *groupHost) result(t *testing.T) *v1.ModelResult {
@@ -163,6 +169,46 @@ func TestUnusableCallsAreAnswered(t *testing.T) {
 	want := []string{"tool:good:good done", "tool:typo:no such tool", "tool:cut:arguments cut off", "tool:empty:empty done"}
 	if got := contents(result.Runs[1].Inputs); !slices.Equal(got, want) || h.invoked != 2 {
 		t.Fatal("wrong results", got, h.invoked)
+	}
+}
+
+// The host applies the length set on the agent. The model reads that text and
+// not the original of the receipt, also when a device sent it directly.
+func TestHostShortensResult(t *testing.T) {
+	h, _, send := newGroupHost(t, func(round int) []*v1.ToolCall {
+		if round > 1 {
+			return nil
+		}
+		return []*v1.ToolCall{toolCall("lookup", "long", `{}`), toolCall("lookup", "short", `{}`)}
+	})
+	h.shorten = func(call string) *string {
+		if call == "long" {
+			return proto.String("lon [cut]")
+		}
+		return nil
+	}
+	send(1)
+	result := h.result(t)
+	if result.ErrorMessage != "" || len(result.Runs) != 2 {
+		t.Fatal("the turn did not finish", result.ErrorMessage, len(result.Runs))
+	}
+	if got := contents(result.Runs[1].Inputs); !slices.Equal(got, []string{"tool:long:lon [cut]", "tool:short:short done"}) {
+		t.Fatal("wrong results", got)
+	}
+}
+
+// Everything except the text stays as it was sent, with its own digest.
+func TestReplaceContentKeepsOtherFields(t *testing.T) {
+	raw := `{"content":"long","success":true,"state":{"id":12345678901234567890,"images":[{"url":"u"}]}}`
+	r := &v1.Receipt{ResultJson: raw, ResultDigest: sum([]byte(raw))}
+	if err := replaceContent(r, "cut \"here\""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.ResultJson, "12345678901234567890") || !bytes.Equal(r.ResultDigest, sum([]byte(r.ResultJson))) {
+		t.Fatal("the receipt changed", r.ResultJson)
+	}
+	if text, parts := actionOutput(&v1.Action{Receipt: r}); text != `cut "here"` || len(parts) != 1 {
+		t.Fatal("wrong output", text, parts)
 	}
 }
 

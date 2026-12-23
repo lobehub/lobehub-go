@@ -1,4 +1,4 @@
-2b9a408504f3ad6b098496c7f812f3db483720a9c7739da682eb40882f88b8c7  lobehub/loop/v1/action.proto
+f822fb2faf0fbcc335b25275ffe833048414778dd4425a3c600af4418842a89c  lobehub/loop/v1/action.proto
 e9239804696fb972d8daf1caa1399616c3ff4f6cc91738e89445e0762ebdb472  lobehub/loop/v1/control.proto
 57968d11edf747c8badd3b61b136da0aa4642ebb77b57f4a7d3c97dde3bd89c4  lobehub/loop/v1/dispatch.proto
 1ce49c04d1de12ed74bfd0bd0f8e0e41b3f8e9659e5374b216e794206070ecd7  lobehub/loop/v1/loop.proto

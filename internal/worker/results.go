@@ -77,6 +77,26 @@ func (s *Service) acceptReceipt(ctx context.Context, turn string, generation, ep
 	return nil
 }
 
+// The inbox keeps the result as it was sent. Only the copy for the model and
+// the checkpoint gets the shorter text of the host.
+func replaceContent(r *v1.Receipt, content string) error {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(r.ResultJson), &payload); err != nil || payload == nil {
+		return invalid("unbound tool result")
+	}
+	text, err := json.Marshal(content)
+	if err != nil {
+		return err
+	}
+	payload["content"] = text
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	r.ResultJson, r.ResultDigest = string(raw), sum(raw)
+	return nil
+}
+
 func (t *turn) persistReceipt(ctx context.Context, a *v1.Action) error {
 	j, p := t.j, a.Proposal
 	if !validReceipt(p, a.Receipt) {
@@ -107,6 +127,11 @@ func (t *turn) persistReceipt(ctx context.Context, a *v1.Action) error {
 	}
 	a.Version = res.Msg.Version
 	a.Status = a.Receipt.Status
+	if res.Msg.Content != nil {
+		if err = replaceContent(a.Receipt, *res.Msg.Content); err != nil {
+			return err
+		}
+	}
 	delete(t.grants, p.ActionId)
 	return nil
 }
