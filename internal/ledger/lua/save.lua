@@ -49,9 +49,9 @@ local function record(first, last)
   end
   redis.call("HSET", trace, "received", received)
   local dropped = 0
-  if redis.call("HEXISTS", trace, "blocked") == 1 or tonumber(redis.call("HGET", traces, "bytes") or "0") + bytes > 67108864 then
+  if tonumber(redis.call("HGET", traces, "bytes") or "0") + bytes > 67108864 then
     if bytes > 0 then dropped = 1 end
-    bytes = 0
+    bytes, steps = 0, 0
   else
     for i = first + 3, last, 3 do
       redis.call("RPUSH", items, (ARGV[i + 1] == "1" and "e" or "p") .. ARGV[i] .. ":" .. ARGV[i + 2])

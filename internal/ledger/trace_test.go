@@ -85,7 +85,7 @@ func TestATraceNeverStopsAChange(t *testing.T) {
 	}
 	f.ok(f.db.HSet(f.ctx, keys[2], "bytes", 64<<20).Err())
 	f.ok(c.Save(f.ctx, step(0)))
-	if got := f.traced("t"); !c.Untraced || len(got.items) != 0 || got.record["gap"] != "1" || got.record["received"] != "1" {
+	if got := f.traced("t"); !c.Untraced || len(got.items) != 0 || got.record["gap"] != "1" || got.record["received"] != "1" || got.record["steps"] != "0" {
 		t.Fatalf("no room: %v %+v", c.Untraced, got)
 	}
 	f.ok(f.db.HSet(f.ctx, keys[2], "bytes", 0).Err())
