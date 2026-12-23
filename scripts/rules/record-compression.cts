@@ -165,7 +165,7 @@ const inputRate = (pricing: any) => {
   for (const tokens of [70_999, 71_000, 79_998, 79_999, 80_000, 80_001]) await early({}, {}, tokens);
   for (const total of [79_999, 80_000, 80_100]) for (const system of [0, 100]) for (const toolDefinition of [0, 100]) await early({ accounting: { bySource: { toolDefinition }, system, total } }, {}, 90_000);
   // The smallest history worth compressing, around every bound.
-  for (const window of [10_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const counted of [0, summaries]) for (const step of [-2, -1, 0, 1]) {
+  for (const window of [10_000, 100_000, 200_000, 400_000]) for (const summaries of [0, 1, 2]) for (const counted of [0, summaries]) for (const step of [-2, -1, 0, 1]) {
     const older = Array.from({ length: summaries }, (_, i) => ({ id: `g${i}`, role: 'compressedGroup', content: words(100) }));
     const threshold = Math.floor(window * (summaries > 0 ? 0.65 : 0.5));
     const enough = Math.min(Math.max(Math.floor(threshold * 0.15), 8000), Math.floor(threshold * 0.5));

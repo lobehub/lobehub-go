@@ -76,6 +76,7 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
     await record('settle', { content: 'failed', error: { code } }, settle);
   }
   for (const diagnostics of [DIAGNOSTICS]) for (const name of ['ModelEmptyError', 'Error']) await record('model', { provider: 'p', error: { exception: { name, errorType: 'ModelEmptyCompletion', message: 'x', diagnostics } } }, model);
+  for (const errorType of ['ClientLlmExecutorLost', 'ClientLlmTimeout', 'ClientLlmExecutorUnavailable']) for (const stage of ['first_chunk', 'total', undefined]) for (const message of ['timeout', 'x']) await record('model', { provider: 'p', error: { errorType, message, error: { stage } } }, model);
   for (const code of [403, 429]) for (const error of [{ code }, { error: { code } }, { error: { error: { code } } }]) await record('model', { provider: 'p', error }, model);
   for (const error of [null, 5, true]) for (const fallback of ['', 'x', 'forbidden']) await record('tool', { error, fallback }, (input: any) => normalizeExecutionError(input.error, input.fallback));
   for (const field of ['message', 'code', 'type', 'errorType', 'status', 'statusCode']) {

@@ -65,6 +65,7 @@ const history = () => {
       await record('generate', { identifier, apiName, type, maxLength }, (input: any) => at(maxLength, () => names.generate(input.identifier, input.apiName, input.type)));
     }
   for (const total of [29, 30, 31]) await record('generate', { identifier: 'i'.repeat(10), apiName: 'n'.repeat(total - 14), maxLength: 30 }, (input: any) => at(30, () => names.generate(input.identifier, input.apiName)));
+  for (const maxLength of [0, 1, 2]) await record('generate', { identifier: 'web', apiName: 'read', maxLength }, (input: any) => at(input.maxLength, () => names.generate(input.identifier, input.apiName)));
   // Calls of tools that are not there, one kind at a time and together.
   const reasons = ['web____read', 'web____write', 'lobe-remote-device____listOnlineDevices', 'typo____read'];
   const map = { web: { api: [{ name: 'read' }, { name: 'write' }] }, files: { api: [{ name: 'read' }] } };
@@ -80,6 +81,7 @@ const history = () => {
     const manifestMap = { 'web': { api: [{ name: 'read' }, { name: '' }] }, '': { api: [{ name: 'read' }] } };
     await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: '{}' } }] }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap, tools } }, maxLength: 64 }, decide);
   }
+  for (const reason of ['time_limit', 'step_limit', undefined]) for (const calls of [[], [{ id: 'c' }], [{ id: 'c', function: { name: '' } }], [{ id: 'c' }, { id: 'd', function: { name: 'x' } }]]) await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state: { forceFinish: true, forceFinishReason: reason, messages: [], plan: {}, operationToolSet: { manifestMap: {}, tools: [] } }, maxLength: 64 }, decide);
   for (const row of [{ parentId: 'a' }, { parentId: 'b' }]) for (const calls of [{ tools: [{ id: 'c' }] }, { tool_calls: [{ id: 'c' }] }, {}]) await record('pendingRows', { messages: [{ id: 'a', role: 'assistant', ...calls }, { id: 't', role: 'tool', tool_call_id: 'c', plugin: { id: 'c' }, pluginIntervention: { status: 'pending' }, ...row }] }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
   // Names that differ in one letter or digit only.
   for (const extra of ['a', 'z', '0', '9', '-', 'é']) {

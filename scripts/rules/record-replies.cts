@@ -110,6 +110,7 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
   // Only a complete row of a call of the previous reply is a result.
   for (const row of [{}, { tool_call_id: 'd' }, { plugin: dull }, { tool_call_id: 'd', plugin: dull }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ id: 'm', role: 'tool', content: 'x', ...row }]), calls: [dull], finishReason: 'tool_calls' }, limits);
   for (const role of ['assistantGroup', 'supervisor', 'assistant']) for (const tool of [{ id: 'd' }, { result: { content: 'x' } }, { ...dull, result: { content: 'x' } }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ role, children: [{ tools: [tool] }] }]), calls: [dull], finishReason: 'tool_calls' }, limits);
+  for (const [toolsCalling, toolCalls] of [[[], []], [[], sent([dull])], [[dull], sent([dull])]]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, { role: 'tool' }]), origin: { sourceMessageId: 'u' } }, output: { ...output([]), toolsCalling, toolCalls } }, finalize);
   const guard = { counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 };
   for (const finishReason of ['tool_calls', 'abort']) for (const rounds of [1, 2]) await record('limits', { state: stateOf({ ...guard, overBudgetRounds: rounds }, []), calls: [{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }], finishReason }, limits);
   // The order localeCompare gives the keys of the arguments.

@@ -78,9 +78,9 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
   // Each assertion with each quantifier, and the corners of escapes, names and counts.
   for (const assertion of ['^', '$', '\\b', '\\B', '(?=a)', '(?!a)', '(?<=a)', '(?<!a)']) for (const quantifier of ['*', '+?', '{2}', '{0,1}', '']) for (const text of ['ab', 'cb', 'b', '']) await regexp(`${assertion}${quantifier}b`, text);
   const units = ['\0', '\u001a', '\u0007', '\u00078', '\u0038', '\u0001', '\b', '\u0011', '\u0010', '\u0019', '\u003f', '\u00ff', '1', '8', 'c', 'k', '\\', 'aaaaaaaaaa', 'aaaaaaaaaaa', '\u00018', '\u00098', ' 0'];
-  for (const source of ['\\xé1', '\\u00é1', '\\x', '\\8', '\\18', '\\118', '\\377', '\\477', '\\400', '[\\c1]', '[\\c0]', '[\\c9]', '[\\cz]', '[\\c_]', '[\\b]', '\\c1', '\\cA', '\\cZ', '\\ca', '\\cz', '\\7', '\\07', '\\70', '\\78', '\\k', '[\\k]', '[(]\\1', '(?:a)\\1', '(?=a)\\1', '(?<=a)\\1', '(?<!a)\\1', '\\(\\1', '^a{10}$', '^a{10,11}$', '(?<a1>a)', '(?<1a>a)', '(?<0a>a)', '(?<9a>a)', '(?<a9>a)', '(?<>a)', '(?<a', '(?<$_>a)', '^\\D$', '^\\W$', '^\\S$', '^[^b]$', '[\\d-x]', '[a-', '[a-\\'])
+  for (const source of ['\\xé1', '\\u00é1', '\\x', '\\8', '\\9', '\\18', '\\118', '\\377', '\\477', '\\400', '[\\c1]', '[\\c0]', '[\\c9]', '[\\cz]', '[\\c_]', '[\\b]', '\\c1', '\\cA', '\\cZ', '\\ca', '\\cz', '\\7', '\\07', '\\70', '\\78', '\\k', '[\\k]', '[(]\\1', '(?:a)\\1', '(?=a)\\1', '(?<=a)\\1', '(?<!a)\\1', '\\(\\1', '^a{10}$', '^a{10,11}$', '(?<a1>a)', '(?<1a>a)', '(?<0a>a)', '(?<9a>a)', '(?<a9>a)', '(?<>a)', '(?<a', '(?<$_>a)', '^\\D$', '^\\W$', '^\\S$', '^[^b]$', '[\\d-x]', '[a-', '[a-\\'])
     for (const text of units) await regexp(source, text);
-  for (const source of ['^(?=a)', '^(?!a)', 'b(?=c)', '^(?=.*c)', '^\\1111$', '^\\777$']) for (const text of ['ba', 'bac', 'ab', 'I1', '?7']) await regexp(source, text);
+  for (const source of ['^(?=a)', '^(?!a)', 'b(?=c)', '^(?=.*c)', '^\\1111$', '^\\777$', '^b?a', '^a?b$', '^b{0,2}a']) for (const text of ['ba', 'bac', 'ab', 'bba', 'aab', 'I1', '?7']) await regexp(source, text);
   for (let unit = 0; unit < 0x3100; unit += 1 + int(600)) for (const source of ['\\s', '\\w', '.', '\\b']) await regexp(source, String.fromCharCode(unit));
   for (let unit = 0; unit < 0x80; unit++) for (const source of ['\\w', '\\W', '\\D', '\\S', '\\b']) await regexp(source, String.fromCharCode(unit));
   for (const unit of ['\ufffe', '\uffff']) for (const source of ['\\W', '\\D', '[^\\ufffe]', '.']) await regexp(source, unit);
@@ -107,6 +107,7 @@ const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call
   for (const manifest of [{}, { env }, { network }, { env, network }, { env: [{ connector: ' ' }] }, { network: { allow: [''] } }])
     for (const grant of [{ connectors: ['github'], hosts: ['api.github.com'] }, { connectors: ['github'], hosts: [] }, { connectors: [], hosts: ['api.github.com'] }, { workspaceId: 'ws', connectors: ['github'], hosts: ['api.github.com'] }])
       for (const given of [{ widgetId: 'w1', versionId: 'v1' }, { widgetId: 'w1', versionId: 'v2' }]) await audit('dashboardDryRunAudit', given, { widget: { workspaceId: null, manifest }, grants: [grant] });
+  for (const workspaceId of ['ws', 'other', null, undefined]) for (const granted of ['ws', null, undefined]) await audit('dashboardDryRunAudit', { widgetId: 'w1', versionId: 'v1' }, { widget: { workspaceId, manifest: { env } }, grants: [{ workspaceId: granted, connectors: ['github'], hosts: [] }] });
   for (let i = 0; i < rounds * 9; i++) {
     const source = pattern(2);
     if (!isLeftOut(source)) for (let n = 0; n < 2; n++) await regexp(source, subject());
