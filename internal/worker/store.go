@@ -358,7 +358,7 @@ func (s *journal) update(j *job, delay time.Duration) error {
 			args = append(args, part.key, part.value)
 		}
 	}
-	res, err := s.execute(context.Background(), j.Turn, args...)
+	res, err := s.save(j.Turn, args)
 	if err != nil {
 		return err
 	}
@@ -366,6 +366,21 @@ func (s *journal) update(j *job, delay time.Duration) error {
 	j.writes, j.attemptResult = nil, nil
 	j.traceRecords = nil
 	return nil
+}
+
+// save repeats a checkpoint that Redis did not acknowledge. What it holds, such
+// as a finished answer, exists nowhere else, and the lease makes a repeat safe:
+// the script recognizes an applied save and refuses a former owner.
+func (s *journal) save(turn string, args []any) ([]any, error) {
+	end, pause := time.Now().Add(executionLease), 50*time.Millisecond
+	for {
+		res, err := s.execute(context.Background(), turn, args...)
+		if connect.CodeOf(err) != connect.CodeUnavailable || !time.Now().Add(pause).Before(end) {
+			return res, err
+		}
+		time.Sleep(pause)
+		pause = min(2*pause, leaseTick)
+	}
 }
 
 func (s *journal) retry(j *job, delay time.Duration) error {

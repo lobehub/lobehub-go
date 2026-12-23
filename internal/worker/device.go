@@ -46,6 +46,24 @@ func (t *turn) permittedDeviceOwner(def *v1.ToolDefinition, owner string) bool {
 func (t *turn) deviceClient() device.Client {
 	return device.Client{BaseURL: t.cfg.GatewayURL, ServiceToken: t.cfg.GatewayToken}
 }
+
+// lookupDevice repeats a lookup briefly, because a gateway restart is short. An
+// error means that nothing was sent, so the caller can report the call as failed.
+func (t *turn) lookupDevice(ctx context.Context, target device.Target) (info device.Info, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for pause := 250 * time.Millisecond; ; pause *= 2 {
+		if info, err = t.deviceClient().Lookup(ctx, target); err == nil {
+			return info, nil
+		}
+		select {
+		case <-ctx.Done():
+			return info, err
+		case <-time.After(pause):
+		}
+	}
+}
+
 func (t *turn) deviceTarget(p *v1.Proposal) device.Target {
 	subject := t.j.User
 	if p.DeviceOwnerId != "" {
