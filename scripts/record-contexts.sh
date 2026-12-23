@@ -14,4 +14,4 @@ if [ "$#" -lt 4 ]; then
   mkdir -p "$testdata"
   tsx scripts/export-context-texts.mts "$root" > internal/contextengine/texts.json
 fi
-tsx scripts/record-contexts.mts "$root" "${2:-405}" "${3:-100}" | gzip -9n > "${4:-$testdata/contexts.jsonl.gz}"
+tsx scripts/record-contexts.mts "$root" "${2:-601}" "${3:-100}" | gzip -9n > "${4:-$testdata/contexts.jsonl.gz}"

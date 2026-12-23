@@ -41,6 +41,7 @@ const { serverMessagesEngine } = load('apps/server/src/modules/Mecha/ContextEngi
 const { ContextEngine } = load('packages/context-engine/src/pipeline.ts');
 const { contextReplayMessageIds, getSlicedMessages, skillChangesByMessage, skillsFromSnapshot, withContextReplays } = load('packages/context-engine/src/index.ts');
 const { stripAssistantReasoningForReplay } = load('packages/agent-runtime/src/utils/replay.ts');
+const { extractSkillImportRoutes } = load('packages/context-engine/src/providers/SkillImportRouteInjector.ts');
 const { createToolActivationResolver } = load('apps/server/src/modules/AgentRuntime/adapters/serverToolActivationContext.ts');
 const { createFrozenModelParamsProviders, resolveModelParams } = load('packages/mecha/src/modelParams/index.ts');
 // Not exported, so it is taken from the source.
@@ -72,6 +73,8 @@ const helpers = async (cases: Cases, messages: Any[], snapshots: Any) => {
   const snapshot = { notes: cases.some(3, () => ({ changes: cases.skillChange(), messageId: cases.pick(['msg_2', 'msg_1', '7', '3']) })), rows: cases.some(4, () => ({ identifier: cases.pick(['skl_a', 'skl_b', 'skl_c']), name: cases.words(1) })), takenAt: 'x' };
   await helper('skillsFromSnapshot', [skills, snapshot], skillsFromSnapshot);
   await helper('skillChanges', [snapshot], skillChangesByMessage);
+  for (let i = 0; i < 6; i++)
+    await helper('skillRoutes', [`${cases.some(5, cases.address, 1).join(' ')} ${cases.pick(['', '', 'install'])}`], (given) => extractSkillImportRoutes(given).map((route: Any) => [route.method, route.url, route.identifier ?? route.type ?? '']));
   for (let i = 0; i < 5; i++) {
     const [request, facts] = cases.modelRequest();
     await helper('modelParams', [request, facts], async (given, facts) => {
@@ -176,6 +179,7 @@ const conversation = async (cases: Cases, name: string) => {
   if (modes.includes('flood')) cases.flood = 1;
   cases.linked = cases.chance(0.08);
   cases.reading = cases.chance(0.08);
+  cases.unwritten = cases.chance(0.4);
   const parts = cases.parts();
   const rich = cases.pick([0.03, 0.15, 0.15, 0.4]);
   let input = cases.input(rich);

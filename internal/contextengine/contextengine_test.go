@@ -286,6 +286,12 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			if changes := SkillChangesByMessage(obj(args[0])); changes != nil {
 				got = changes
 			}
+		case "skillRoutes":
+			routes := []any{}
+			for _, route := range skillRoutes(text(args[0])) {
+				routes = append(routes, []any{route.method, route.url, route.detail})
+			}
+			got = routes
 		case "modelParams":
 			got = ModelParams(obj(args[0]), obj(args[1]))
 		default:
@@ -299,7 +305,7 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			t.Errorf("%s changed its arguments", name)
 		}
 	})
-	if len(counts) < 8 {
+	if len(counts) < 9 {
 		t.Errorf("only %v", counts)
 	}
 	t.Log(counts)
