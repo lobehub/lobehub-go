@@ -401,7 +401,7 @@ func (t *turn) deviceFacts(call object) object {
 		ids = append(ids, id)
 	}
 	return obj(t.plan.materials.Get("deviceRun")).Clone().Assign(js.Obj(
-		"id", t.plan.device.GetId(), "workingDirectory", t.plan.device.GetWorkingDirectory(), "knownToolIds", ids,
+		"id", t.plan.device.GetId(), "workingDirectory", t.plan.device.GetWorkingDirectory(), "knownToolIds", ids, "enabledToolIds", t.plan.tools.Get("enabledToolIds"),
 		"resultMaxLength", float64(t.plan.start.GetLimits().GetResultMaxLength()), "timeoutMs", float64(t.toolTime(call).Milliseconds()),
 	))
 }

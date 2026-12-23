@@ -645,7 +645,7 @@ func TestADeviceCall(t *testing.T) {
 	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
 	w.ok(err)
 	w.equal(string(js.Stringify(obj(runtime).Get("device"))),
-		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000,"again":false}`)
+		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000,"again":false}`)
 	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
 }
 
