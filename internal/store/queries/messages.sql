@@ -34,7 +34,7 @@ INSERT INTO messages (id, role, content, parent_id, user_id, workspace_id, agent
   topic_id, thread_id, metadata, created_at)
 SELECT r.id, 'tool', r.content, @parent_id, @user_id, sqlc.narg(workspace_id), @agent_id,
   sqlc.narg(group_id), @topic_id, sqlc.narg(thread_id), r.metadata,
-  now() + r.position * interval '1 millisecond'
+  now() + r.position * interval '1 microsecond'
 FROM jsonb_to_recordset(@rows::jsonb) AS r(id text, content text, metadata jsonb, position int)
 ON CONFLICT (id) DO NOTHING;
 
