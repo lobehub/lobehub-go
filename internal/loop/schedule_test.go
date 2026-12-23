@@ -122,15 +122,15 @@ func TestNoProgressResetByUserOrNewFacts(t *testing.T) {
 	d := new(v1.RecoveryDelta)
 	result := []*v1.Action{{Status: "pending"}}
 	for i := 0; i < 20; i++ {
-		if RecordProgress(d, keys, result, nil) != (i == 19) {
+		if (RecordProgress(d, keys, result, nil) != "") != (i == 19) {
 			t.Fatal("wrong guard", i)
 		}
 	}
-	if RecordProgress(d, keys, result, []*v1.ModelMessage{{Role: "user", Content: "try again"}}) || d.Stalled != 0 {
+	if RecordProgress(d, keys, result, []*v1.ModelMessage{{Role: "user", Content: "try again"}}) != "" || d.Stalled != 0 {
 		t.Fatal("user did not reset guard")
 	}
 	result[0].Status = "completed"
-	if RecordProgress(d, keys, result, nil) || d.Stalled != 0 {
+	if RecordProgress(d, keys, result, nil) != "" || d.Stalled != 0 {
 		t.Fatal("changed result not counted")
 	}
 }

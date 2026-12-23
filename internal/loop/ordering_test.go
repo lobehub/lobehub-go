@@ -58,11 +58,11 @@ func TestNoProgressOnDeniedBudget(t *testing.T) {
 	d := &v1.RecoveryDelta{}
 	a := &v1.Action{Status: "limited", Proposal: &v1.Proposal{ActionId: "a", Call: &v1.ToolCall{Name: "search"}}}
 	for i, key := range []string{"x", "y", "z"} {
-		if got := RecordProgress(d, []string{key}, []*v1.Action{proto.CloneOf(a)}, nil); got != (i == 2) {
+		if got := RecordProgress(d, []string{key}, []*v1.Action{proto.CloneOf(a)}, nil) != ""; got != (i == 2) {
 			t.Fatalf("step %d stalled=%v", i, got)
 		}
 	}
-	if RecordProgress(d, []string{"q"}, []*v1.Action{a}, []*v1.ModelMessage{{Role: "user"}}) {
+	if RecordProgress(d, []string{"q"}, []*v1.Action{a}, []*v1.ModelMessage{{Role: "user"}}) != "" {
 		t.Fatal("ignored new user input")
 	}
 }

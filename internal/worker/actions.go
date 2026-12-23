@@ -280,8 +280,8 @@ func (t *turn) collect(run *v1.RunRecord) error {
 		keys, err := loop.ProgressKeys(group)
 		if err != nil {
 			d.NextIntent = "invalid_tool"
-		} else if loop.RecordProgress(d, keys, group, run.Inputs) {
-			d.NextIntent = "tool_call_repeat_limit"
+		} else if reason := loop.RecordProgress(d, keys, group, run.Inputs); reason != "" {
+			d.NextIntent = reason
 		}
 	}
 	if len(d.Pending) == 0 && len(d.Runs) > 0 {
@@ -480,9 +480,9 @@ func (t *turn) launchOne(ctx, work context.Context, a *v1.Action) error {
 		var receipt *v1.Receipt
 		var persistErr error
 		if _, err := loop.Arguments(p.Call); err != nil {
-			receipt = localFailure(input, unreadableContent)
+			receipt = localFailure(input, "INVALID_ARGUMENTS", unreadableContent)
 		} else if unreachable {
-			receipt = localFailure(input, unreachableContent)
+			receipt = t.gatewayFailure(p, binding, input)
 		} else if a.Executor == "device" {
 			receipt = t.deviceCall(child, p, binding, def, info, deadline, c, directoryAware)
 		} else {
@@ -534,9 +534,17 @@ func (t *turn) executionLimit(a *v1.Action) int64 {
 	return time.Now().Add(allowed).UnixMilli()
 }
 
+// gatewayFailure is the result of a granted device call that no gateway relayed.
+func (t *turn) gatewayFailure(p *v1.Proposal, f deviceBinding, q *v1.InvokeToolRequest) *v1.Receipt {
+	if t.input.GetPlan().GetDelegatedCall() != nil {
+		return deviceReceipt(t.boundRequest(p, f), f.Started, device.Result{Status: "offline"})
+	}
+	return localFailure(q, "DEVICE_GATEWAY_UNREACHABLE", unreachableContent)
+}
+
 // localFailure is the result of a granted call that was never sent.
-func localFailure(q *v1.InvokeToolRequest, content string) *v1.Receipt {
-	raw, _ := json.Marshal(map[string]any{"success": false, "executed": false, "content": content, "error": map[string]any{"message": content}})
+func localFailure(q *v1.InvokeToolRequest, code, content string) *v1.Receipt {
+	raw, _ := json.Marshal(map[string]any{"success": false, "executed": false, "content": content, "error": map[string]any{"code": code, "message": content}})
 	now := time.Now().UnixMilli()
 	return &v1.Receipt{ReceiptId: "local-" + q.DispatchId, ActionId: q.ActionId, DispatchId: q.DispatchId, Status: "failed", ResultJson: string(raw), ResultDigest: sum(raw), StartedAtMs: now, FinishedAtMs: now}
 }

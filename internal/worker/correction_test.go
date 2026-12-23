@@ -218,7 +218,7 @@ func TestRepeatedUnknownToolsStop(t *testing.T) {
 	})
 	h.refuse = func(p *v1.Proposal) string { return "no tool is named " + p.Call.Name }
 	send(1)
-	if result := h.result(t); result.FinishReason != "tool_call_repeat_limit" || result.ErrorMessage != "" || len(result.Runs) != 3 {
+	if result := h.result(t); result.FinishReason != "tool_name_unresolved" || result.ErrorMessage != "" || len(result.Runs) != 3 {
 		t.Fatal("the model kept calling tools that do not exist", result.FinishReason, len(result.Runs))
 	}
 }

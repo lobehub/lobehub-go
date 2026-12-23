@@ -78,10 +78,23 @@ func claimRequest(j *job, p *v1.Proposal, executor string, version uint64) *v1.C
 	return &v1.ClaimRequest{TurnId: j.Turn, Epoch: j.Epoch, ActionId: p.ActionId, Version: version, ClaimId: "claim-" + p.DispatchId, Executor: executor, ArgsDigest: p.ArgsDigest, Target: p.Target, DispatchId: p.DispatchId}
 }
 
+// The host replaces the content with an explanation for the model. It stores the
+// code as the error of the call.
+const offlineResult = `{"success":false,"content":"Device offline","error":{"code":"DEVICE_OFFLINE"},"executed":false}`
+
+// The host accepts only this result from an external agent that never started.
+const delegateOfflineResult = `{"success":false,"content":"Device offline","executed":false}`
+
+// The device is connected, but the client on it cannot run the call.
+const incapableResult = `{"success":false,"content":"This device cannot run the call.","error":{"code":"DEVICE_NO_CAPABLE_CLIENT"},"executed":false}`
+
 func deviceReceipt(req device.Request, start int64, result device.Result) *v1.Receipt {
-	status, body := "failed", `{"success":false,"content":"Device offline","executed":false}`
+	status, body := "failed", offlineResult
 	switch result.Status {
 	case "offline":
+		if req.ToolCallID == device.DelegatedCallID(req.OperationID) {
+			body = delegateOfflineResult
+		}
 	case "cancelled":
 		status, body = "cancelled", `{"success":false,"content":"Cancelled"}`
 	case "completed", "failed":
@@ -148,11 +161,11 @@ func (t *turn) deviceCall(ctx context.Context, p *v1.Proposal, f deviceBinding, 
 		req.Identifier, req.ToolName = "lobe-device-skill", "runCommand"
 	}
 	if !ok {
-		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"The authorized device context is unavailable."}`)})
+		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(incapableResult)})
 	}
 	req.Arguments, req.DeadlineMS = args, deadline
 	if isDeviceMCP(def) && !prepareDeviceMCP(&req, info, claim.Grant) {
-		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(`{"success":false,"executed":false,"content":"This device does not support bound MCP calls."}`)})
+		return deviceReceipt(req, f.Started, device.Result{Status: "failed", Result: json.RawMessage(incapableResult)})
 	}
 	result, err := client.Dispatch(ctx, req)
 	query := t.boundRequest(p, f)

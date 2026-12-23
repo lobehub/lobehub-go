@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	rpc "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1/loopv1connect"
+	"github.com/lobehub/lobehub-go/internal/device"
 )
 
 type grantHost struct {
@@ -58,7 +60,55 @@ func TestUnreachableDeviceGatewayFailsTheCall(t *testing.T) {
 		t.Fatal("the result is not in the inbox", err)
 	}
 	r := page.Commands[1].Action.GetReceipt()
-	if r.GetStatus() != "failed" || r.DispatchId != "d" || !strings.Contains(r.ResultJson, `"executed":false`) || !strings.Contains(r.ResultJson, "gateway") {
+	if r.GetStatus() != "failed" || r.DispatchId != "d" || !strings.Contains(r.ResultJson, `"executed":false`) || !strings.Contains(r.ResultJson, "gateway") || !strings.Contains(r.ResultJson, `"code":"DEVICE_GATEWAY_UNREACHABLE"`) {
 		t.Fatal("unclear result", r)
+	}
+}
+
+// The host turns this code into the text and the stored error of the previous
+// engine.
+func TestOfflineDeviceIsNamed(t *testing.T) {
+	tr := localJournal(t)
+	p := &v1.Proposal{ActionId: "a", DispatchId: "d", Call: &v1.ToolCall{Id: "c", ArgumentsJson: "{}"}}
+	started := time.Now()
+	r := tr.deviceCall(t.Context(), p, deviceBinding{}, &v1.ToolDefinition{Name: "run"}, device.Info{}, 0, nil, false)
+	if r.GetStatus() != "failed" || r.ResultJson != `{"success":false,"content":"Device offline","error":{"code":"DEVICE_OFFLINE"},"executed":false}` {
+		t.Fatal("unclear result", r)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("waited for an offline device")
+	}
+}
+
+// The host accepts only this exact result from an external agent that never
+// started. It reports the failure of the whole turn itself.
+func TestUndeliveredDelegationKeepsItsResult(t *testing.T) {
+	tr := localJournal(t)
+	call := &v1.ToolCall{Id: device.DelegatedCallID(tr.j.Turn), Name: device.DelegatedTool, ArgumentsJson: delegateArgs}
+	tr.input.Plan.DelegatedCall = call
+	p := &v1.Proposal{ActionId: "a", DispatchId: "d", Call: call}
+	for name, r := range map[string]*v1.Receipt{
+		"offline":     tr.deviceCall(t.Context(), p, deviceBinding{}, &v1.ToolDefinition{Name: call.Name}, device.Info{}, 0, nil, false),
+		"unreachable": tr.gatewayFailure(p, deviceBinding{}, &v1.InvokeToolRequest{ActionId: "a", DispatchId: "d"}),
+	} {
+		if r.GetStatus() != "failed" || r.ResultJson != `{"success":false,"content":"Device offline","executed":false}` {
+			t.Error(name, "would be refused by the host", r)
+		}
+	}
+}
+
+func TestDeviceThatCannotRunTheCallIsNamed(t *testing.T) {
+	tr := localJournal(t)
+	p := &v1.Proposal{ActionId: "a", DispatchId: "d", Call: &v1.ToolCall{Id: "c", ArgumentsJson: "{}"}}
+	claim := &v1.ClaimResponse{Grant: "grant"}
+	info := device.Info{Online: true, Capabilities: json.RawMessage(`{}`)}
+	for name, def := range map[string]*v1.ToolDefinition{
+		"directory": {Name: "read", ApiName: "readFile", Namespace: "lobe-local-system", Executor: "device", Scopes: []string{"builtin", "builtin"}},
+		"mcp":       {Name: "show", ApiName: "show", Namespace: "local", Executor: "device", Scopes: []string{"mcp", "mcp", "mcp.device.v1"}},
+	} {
+		r := tr.deviceCall(t.Context(), p, deviceBinding{}, def, info, time.Now().Add(time.Minute).UnixMilli(), claim, true)
+		if r.GetStatus() != "failed" || !strings.Contains(r.ResultJson, `"error":{"code":"DEVICE_NO_CAPABLE_CLIENT"}`) || !strings.Contains(r.ResultJson, `"executed":false`) {
+			t.Error(name, "unclear result", r)
+		}
 	}
 }
