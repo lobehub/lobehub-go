@@ -53,9 +53,9 @@ func TestProjectionReuseAtBranchBoundary(t *testing.T) {
 			t.Fatal("projected an unsupported native exchange")
 		}
 	}
-	history = append(history, &v1.ModelMessage{Role: "user", Id: "required", Parts: []*v1.Material{{Kind: "image", Required: true, AttachmentRef: "asset"}}})
+	history = append(history, &v1.ModelMessage{Role: "user", Id: "required", Parts: []*v1.Material{{Kind: "image", Required: true, AttachmentRef: "asset", Provider: "elsewhere", RouteRef: "elsewhere"}}})
 	if _, _, err := cache.Project(route, history); !errors.Is(err, ErrRequiredMaterial) {
-		t.Fatal("required media was silently dropped")
+		t.Fatal("required private material was silently dropped")
 	}
 	flat := project(history[:4])
 	if !proto.Equal(flat[0], before[0]) {
