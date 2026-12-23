@@ -33,21 +33,13 @@ type Input struct {
 	Plan    *v1.Plan
 	System  string
 	History []*v1.ModelMessage
-	Actions []*v1.Action
-	Anchor  string
-	// The caller can pin the latest version of pending action inputs.
-	Pinned      map[string]bool
+	// Messages before this index are sent without provider-private state.
 	PrivateFrom int
 	// The last accepted request in this generation, before its response.
-	Prefix      []*v1.ModelMessage
-	Preview     bool
-	Portable    bool
-	FullTools   bool
-	OmitSampler string
-	// Repair is 0 for the initial request, 1 or 2 after an explicit rejection.
-	Repair   int
-	Previous uint64
-	Reported *ReportedLimit
+	Prefix    []*v1.ModelMessage
+	Preview   bool
+	Portable  bool
+	FullTools bool
 }
 
 type Compiled struct {
@@ -55,11 +47,9 @@ type Compiled struct {
 	System      string
 	Messages    []*v1.ModelMessage
 	Estimate    *v1.ContextEstimate
-	Raw         uint64
 	Changes     []Change
 	Digest      string
 	Reused      int
-	Covered     []string
 	PrivateFrom int
 	catalog     *catalogPlacement
 }
@@ -142,7 +132,7 @@ func (p *projector) sources(plan *v1.Plan) ([]exchange, error) {
 			continue
 		}
 		label, _ := json.Marshal(struct{ Origin, ID, Kind string }{item.Origin, item.Id, item.Kind})
-		e := exchange{private: true, pinned: item.Required}
+		e := exchange{private: true}
 		material, err := p.part(&e, item)
 		if err != nil {
 			return nil, err
@@ -154,17 +144,18 @@ func (p *projector) sources(plan *v1.Plan) ([]exchange, error) {
 	return result, nil
 }
 
-// Compile constructs complete exchanges before considering budgets. No
-// retrieval, provider, tool or persistence service is reachable here.
+// Compile constructs complete exchanges. It never shortens them: the host
+// compacts a history that has grown too long, and the provider decides whether
+// a request fits. No retrieval, provider, tool or persistence service is
+// reachable here.
 func (c *Compiler) Compile(in Input) (*Compiled, error) {
 	out, err := c.compile(in)
 	if in.Preview || out == nil || in.PrivateFrom >= len(in.History) {
 		return out, err
 	}
-	// A new summary or a rewritten result changes the prefix covered by an
-	// opaque response. Rebuild from canonical sources once, so removed state
-	// cannot be counted, summarized, or resurrected on the next request.
-	if !changedPrefix(in.Prefix, out, err) {
+	// An opaque response covers the exact prefix it was given. After any other
+	// change rebuild from canonical sources once, without provider state.
+	if err != nil || !changedPrefix(in.Prefix, out) {
 		return out, err
 	}
 	if containsPrivate(in.History[in.PrivateFrom:]) {
@@ -177,13 +168,7 @@ func (c *Compiler) Compile(in Input) (*Compiled, error) {
 	return out, err
 }
 
-func changedPrefix(prefix []*v1.ModelMessage, out *Compiled, err error) bool {
-	if err != nil {
-		return errors.Is(err, ErrBudget)
-	}
-	if len(prefix) == 0 {
-		return out.Estimate.Compression == "extractive"
-	}
+func changedPrefix(prefix []*v1.ModelMessage, out *Compiled) bool {
 	if len(prefix) > len(out.Messages) {
 		return true
 	}
@@ -195,25 +180,8 @@ func changedPrefix(prefix []*v1.ModelMessage, out *Compiled, err error) bool {
 	return false
 }
 
-// A named sampling rejection can drop exactly that parameter. Do not parse
-// the remaining fields through float64 or change a deployment alias.
-func WithoutSampler(options, key string) (string, bool) {
-	switch key {
-	case "temperature", "top_p", "frequency_penalty", "presence_penalty":
-	default:
-		return "", false
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(options), &fields) != nil || len(fields[key]) == 0 {
-		return "", false
-	}
-	delete(fields, key)
-	raw, err := json.Marshal(fields)
-	return string(raw), err == nil
-}
-
 func (c *Compiler) compile(in Input) (*Compiled, error) {
-	if in.Plan.GetRoute().GetModel() == "" || in.Plan.Route.Provider == "" || in.Repair < 0 || in.Repair > 2 {
+	if in.Plan.GetRoute().GetModel() == "" || in.Plan.Route.Provider == "" {
 		return nil, ErrInvalidInput
 	}
 	plan := proto.CloneOf(in.Plan)
@@ -222,13 +190,6 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	}
 	plan.Materials = materials(plan.Materials)
 	route := plan.Route
-	if in.OmitSampler != "" {
-		options, ok := WithoutSampler(route.OptionsJson, in.OmitSampler)
-		if !ok {
-			return nil, ErrInvalidInput
-		}
-		route.OptionsJson = options
-	}
 	if in.Portable {
 		route.Capabilities = []string{"text"}
 	}
@@ -253,9 +214,6 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 	}
 	if in.FullTools {
 		out.Changes = append(out.Changes, Change{Source: ToolAnchorFeature, Kind: "converted", Reason: "unsupported_tool_delta"})
-	}
-	if in.OmitSampler != "" {
-		out.Changes = append(out.Changes, Change{Source: in.OmitSampler, Kind: "omitted", Reason: "unsupported_parameter"})
 	}
 	scope := digest(encode(&v1.Plan{Route: route, Versions: plan.Versions, Materials: plan.Materials, Generation: plan.Generation, ThreadId: plan.ThreadId, GroupId: plan.GroupId}))
 	if scope != c.scope || !c.AppendOnly {
@@ -317,45 +275,12 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		c.groups = groups
 	}
 	all := append(slices.Clone(sources), groups...)
-	// Pin current task, latest constraint, latest complete exchange and all
-	// pending decisions. A pending placeholder is never an affirmative result.
-	latestUser := -1
-	for i := range all {
-		group := &all[i]
-		for _, m := range group.source {
-			if m.GetRole() == "user" && m.GetName() == "" {
-				latestUser = i
-			}
-			if in.Anchor != "" && m.GetId() == in.Anchor || in.Pinned[m.GetId()] {
-				group.pinned = true
-			}
-		}
+	for _, group := range all {
 		out.Changes = append(out.Changes, group.changes...)
 	}
-	if latestUser >= 0 {
-		all[latestUser].pinned = true
-	}
-	if len(groups) > 0 {
-		all[len(all)-1].pinned = true
-	}
-	sys, tools := Text(system), Tools(plan)
-	var total Units
-	for i := range all {
-		total.Add(all[i].units)
-	}
-	out.Estimate = FromUnits(plan, sys, tools, total)
-	out.Raw = out.Estimate.Input
-	if plan.ManualCompactThrough != "" {
-		all = applyManual(all, len(sources), out, in)
-	}
-	if !in.Preview {
-		all, err = fit(all, out, in)
-		if err != nil {
-			return out, err
-		}
-		if in.Repair == 0 && !in.Portable {
-			all = c.projectCatalog(all, out)
-		}
+	out.Estimate = countGroups(all, plan, system)
+	if !in.Preview && !in.Portable {
+		all = c.projectCatalog(all, out)
 	}
 	for _, group := range all {
 		out.Messages = append(out.Messages, group.output...)
@@ -373,4 +298,12 @@ func (c *Compiler) compile(in Input) (*Compiled, error) {
 		return out, ErrInvalidInput
 	}
 	return out, nil
+}
+
+func countGroups(groups []exchange, plan *v1.Plan, system string) *v1.ContextEstimate {
+	var units Units
+	for i := range groups {
+		units.Add(groups[i].units)
+	}
+	return FromUnits(plan, Text(system), Tools(plan), units)
 }

@@ -122,7 +122,7 @@ func TestUsageRejectedRetryThroughCommitAndTrace(t *testing.T) {
 }
 
 func TestCalibrationHoldoutAndInvalidation(t *testing.T) {
-	for _, change := range []string{"route", "auth", "protocol", "policy", "generation", "model", "provider", "tokenizer", "media", "tool", "compaction", "failure"} {
+	for _, change := range []string{"route", "auth", "protocol", "policy", "generation", "model", "provider", "tokenizer", "media", "tool", "failure"} {
 		t.Run(change, func(t *testing.T) {
 			req, e := usageCase()
 			var u turnUsage
@@ -160,8 +160,6 @@ func TestCalibrationHoldoutAndInvalidation(t *testing.T) {
 				e.Media = 1
 			case "tool":
 				e.Sections[0].Id = "calls"
-			case "compaction":
-				e.Compression = "summarized"
 			case "failure":
 				run.ErrorClass = "error"
 			}

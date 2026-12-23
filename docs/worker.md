@@ -28,6 +28,13 @@ local files. The optional gateway replay Redis is a separate service.
    only a notification. At a model boundary the worker calls
    `AdoptFollowUps` using the same iteration and command cursor on retry.
    A notification alone never wakes a parked approval.
+   The adapter can hand a model step back with `compaction_required`. The
+   worker then sends the same input with `purpose=compaction`. The host
+   shortens the history, stores the summary and reports the new baseline
+   through `Sync` or `Acquire`. The step is dispatched again on that history.
+   A summary counts towards usage and never becomes an answer. The worker
+   neither shortens a history itself nor resends a request the provider
+   refused as too long.
 5. `SaveProgress` hands the host each assistant result that needs a durable
    intermediate business record, including its proposals. Completed tool
    results reach Redis before the host receipt call. A failed callback

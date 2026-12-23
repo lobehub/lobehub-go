@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"fmt"
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	compiler "github.com/lobehub/lobehub-go/internal/plan"
 	"google.golang.org/protobuf/proto"
@@ -20,23 +19,18 @@ func TestPhysicalAttempts(t *testing.T) {
 		requests int
 		reason   string
 	}{
-		{"overflow", 3, "stop"}, {"portable", 2, "stop"}, {"limit", 2, "stop"}, {"change", 2, "stop"},
-		{"stale", 1, "plan_changed"}, {"unknown", 1, "error"}, {"unavailable", 2, "stop"}, {"dropped", 2, "stop"}, {"refused", 1, "error"}, {"partial", 1, "error"}, {"metered", 1, "error"}, {"truncated", 1, "error"}, {"unshrinkable", 1, "context_budget"}, {"rejectRepeat", 2, "error"},
+		{"overflow", 1, "context_budget"}, {"portable", 2, "stop"}, {"limit", 2, "stop"}, {"change", 2, "stop"},
+		{"stale", 1, "plan_changed"}, {"unknown", 1, "error"}, {"unavailable", 2, "stop"}, {"dropped", 2, "stop"}, {"refused", 1, "error"}, {"partial", 1, "error"}, {"metered", 1, "error"}, {"truncated", 1, "error"}, {"rejectRepeat", 2, "error"},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
 			h, _, wake := newPlanHost(t, tc.scenario)
-			if tc.scenario == "overflow" {
-				for n := 0; n < 40; n++ {
-					h.history = append(h.history, &v1.ModelMessage{Role: "user", Id: fmt.Sprintf("h%d", n), Content: strings.Repeat("fact ", 95)})
-				}
-			}
 			h.provider = func(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
-				if i > 1 && tc.scenario != "rejectRepeat" && !(tc.scenario == "overflow" && i == 2) {
+				if i > 1 && tc.scenario != "rejectRepeat" {
 					return nil
 				}
 				switch tc.scenario {
-				case "overflow", "unshrinkable":
+				case "overflow":
 					return rejection(q, "context_length_exceeded", "rejected")
 				case "portable", "rejectRepeat":
 					return rejection(q, "unsupported_feature", "rejected")
@@ -111,11 +105,6 @@ func TestPhysicalAttempts(t *testing.T) {
 				case "change":
 					if q.Model != "different" {
 						t.Fatal("no recompile")
-					}
-				case "overflow":
-					prev := h.input[i-1]
-					if compiler.Estimate(q.Plan, q.SystemRole, q.Messages).Input >= compiler.Estimate(prev.Plan, prev.SystemRole, prev.Messages).Input || q.Messages[len(q.Messages)-1].Id != "u" {
-						t.Fatal("shrink failed")
 					}
 				}
 			}

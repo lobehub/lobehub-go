@@ -25,7 +25,7 @@ func (t *turn) sync(ctx context.Context) error {
 	heartbeat := t.nextRenewal() <= 0
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req := &v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID}
+	req := &v1.SyncRequest{TurnId: j.Turn, Epoch: j.Epoch, LastApplied: j.Seen, HistoryRev: j.Revision, Versions: t.input.Plan.Versions, WorkerId: t.store.workerID, Baseline: t.input.Baseline}
 	started := time.Now()
 	response, err := t.host.Sync(call, request(req, t.cfg.ServiceToken))
 	t.elapsed(mSync, started)
@@ -51,6 +51,13 @@ func (t *turn) sync(ctx context.Context) error {
 		if err := t.replacePlan(r.Plan); err != nil {
 			return err
 		}
+	}
+	if len(r.History) > 0 {
+		history := new(v1.HistoryBaseline)
+		if err := proto.Unmarshal(r.History, history); err != nil || history.Digest == "" || len(history.Messages) == 0 {
+			return invalid("invalid replacement history")
+		}
+		t.replaceHistory(history)
 	}
 	t.input.Plan.LeaseUntilMs = r.LeaseUntilMs
 	j.Reconcile = false

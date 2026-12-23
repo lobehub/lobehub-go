@@ -170,7 +170,7 @@ func (u *turnUsage) record(req *v1.StreamModelRequest, run *v1.RunRecord, eviden
 }
 
 func plainText(e *v1.ContextEstimate) bool {
-	if e == nil || e.Input == 0 || e.Input > maxSafeCounter || e.Media != 0 || e.Estimator == "" || e.Compression != "none" {
+	if e == nil || e.Input == 0 || e.Input > maxSafeCounter || e.Media != 0 || e.Estimator == "" {
 		return false
 	}
 	for _, section := range e.Sections {

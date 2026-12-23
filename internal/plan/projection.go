@@ -18,23 +18,18 @@ import (
 // Changes describe a transformation of the request, never a migration of the
 // canonical messages. They do not contain prompts, provider handles or media.
 type Change struct {
-	Source  string `json:"source"`
-	Kind    string `json:"kind"`
-	Reason  string `json:"reason"`
-	Alias   string `json:"alias,omitempty"`
-	Version string `json:"version,omitempty"`
+	Source string `json:"source"`
+	Kind   string `json:"kind"`
+	Reason string `json:"reason"`
+	Alias  string `json:"alias,omitempty"`
 }
 
 type exchange struct {
-	originals       []exchange // only during fitting, never in the cached projection
-	source          []*v1.ModelMessage
-	output          []*v1.ModelMessage
-	changes         []Change
-	units           Units
-	private, pinned bool
-	// Shared only by copies of this immutable exchange within the compiler.
-	// Most exchanges are never compacted and need no extra hashing.
-	revision *[sha256.Size]byte
+	source  []*v1.ModelMessage
+	output  []*v1.ModelMessage
+	changes []Change
+	units   Units
+	private bool
 }
 
 type projector struct {
@@ -46,7 +41,6 @@ type projector struct {
 var (
 	ErrInvalidInput     = errors.New("invalid history")
 	ErrRequiredMaterial = errors.New("required material unavailable on this route")
-	ErrBudget           = errors.New("required context exceeds the input budget")
 	validName           = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
@@ -131,7 +125,6 @@ func (p *projector) part(e *exchange, part *v1.Material) (*v1.Material, error) {
 	if part == nil {
 		return nil, ErrInvalidInput
 	}
-	e.pinned = e.pinned || part.Required
 	scoped := part.Provider == "" && part.RouteRef == "" || e.private && sameRoute(p.route, part.Provider, part.RouteRef)
 	if scoped && (part.AttachmentRef == "" || Supports(p.route, mediaKind(part))) {
 		if part.Required && part.AttachmentRef == "" && part.Text == "" {
@@ -312,9 +305,6 @@ func span(history []*v1.ModelMessage) int {
 }
 
 func (e *exchange) measure() {
-	if e.revision == nil {
-		e.revision = new([sha256.Size]byte)
-	}
 	e.units = Units{}
 	for _, m := range e.output {
 		e.units.Add(Measure(m))

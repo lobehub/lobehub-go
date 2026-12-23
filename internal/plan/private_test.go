@@ -2,7 +2,6 @@ package plan
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -18,22 +17,21 @@ func signedExchange(call string) []*v1.ModelMessage {
 	return h
 }
 
-func TestRouteMaterialCannotSurviveWarmCompaction(t *testing.T) {
+func TestRouteMaterialCannotCrossRoutes(t *testing.T) {
 	p := baseline()
-	p.Route.ContextWindow = 1900
 	p.Materials = []*v1.Material{
 		{Id: "portable", Kind: "identity", Text: "active identity"},
 		{Id: "rule", Kind: "instruction", Text: "private rules", Provider: "p", RouteRef: "r"},
 		{Id: "catalog", Kind: "catalog", Text: "private catalog", Provider: "p", RouteRef: "r"},
 	}
-	h := []*v1.ModelMessage{prompt("old", strings.Repeat("history ", 1400)), prompt("last", "task")}
+	h := []*v1.ModelMessage{prompt("old", "history"), prompt("last", "task")}
 	c := &Compiler{AppendOnly: true}
 	first := catalogCompile(t, c, p, h, "a")
 	b := proto.CloneOf(p)
 	b.Route.RouteRef = "rotated"
 	out := catalogCompile(t, c, b, h, "b")
-	if out.System != "active identity" || len(out.Plan.Materials) != 1 || out.Estimate.Compression != "extractive" {
-		t.Fatal("stale scoped material or unexpected test history")
+	if out.System != "active identity" || len(out.Plan.Materials) != 1 {
+		t.Fatal("stale scoped material")
 	}
 	for _, id := range []string{"rule", "catalog"} {
 		if !slices.Contains(out.Changes, Change{Source: id, Kind: "omitted", Reason: "private_route"}) {
@@ -49,30 +47,24 @@ func TestRouteMaterialCannotSurviveWarmCompaction(t *testing.T) {
 	}
 }
 
-func TestFreshResponseCanContinueFromExactCompactedPrefix(t *testing.T) {
-	p := baseline()
-	p.Route.ContextWindow = 1800
-	first := Input{Plan: p, History: []*v1.ModelMessage{prompt("old", strings.Repeat("earlier ", 6000)), prompt("now", "task")}}
-	ready := compile(t, first)
-	if ready.Estimate.Compression != "extractive" {
-		t.Fatal("expected an initial compacted prefix")
-	}
-	first.History = append(first.History, signedExchange("id")...)
-	first.PrivateFrom = ready.PrivateFrom
-	first.Prefix = ready.Messages
-	next := compile(t, first)
+func TestResponseContinuesOnlyFromItsExactPrefix(t *testing.T) {
+	in := Input{Plan: baseline(), History: []*v1.ModelMessage{prompt("summary", "earlier work"), prompt("now", "task")}}
+	ready := compile(t, in)
+	in.History = append(in.History, signedExchange("id")...)
+	in.PrivateFrom, in.Prefix = ready.PrivateFrom, ready.Messages
+	next := compile(t, in)
 	if next.Messages[len(next.Messages)-2].Signature != "opaque" {
-		t.Fatal("unchanged compacted prefix rejected its own response")
+		t.Fatal("unchanged prefix rejected its own response")
 	}
-	first.History[0] = prompt("old", strings.Repeat("edited ", 6000))
-	changed := compile(t, first)
+	in.History[0] = prompt("summary", "edited work")
+	changed := compile(t, in)
 	if changed.Messages[len(changed.Messages)-2].Signature != "" {
-		t.Fatal("changed summary revived stale provider state")
+		t.Fatal("changed prefix revived stale provider state")
 	}
 }
 
 func TestSignedHistoryRequiresUnchangedPrefixAndCall(t *testing.T) {
-	for _, scenario := range []string{"same", "alias", "missing", "compression", "cutoff"} {
+	for _, scenario := range []string{"same", "alias", "missing", "cutoff"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := baseline()
 			h := signedExchange("id")
@@ -82,9 +74,6 @@ func TestSignedHistoryRequiresUnchangedPrefixAndCall(t *testing.T) {
 				h = signedExchange("unsupported id")
 			case "missing":
 				h = h[:1]
-			case "compression":
-				p.Route.ContextWindow = 1800
-				in.History = append(in.History, prompt("old", strings.Repeat("earlier ", 6000)), prompt("now", "task"))
 			case "cutoff":
 				in.PrivateFrom = len(h)
 			}

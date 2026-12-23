@@ -20,7 +20,7 @@ import (
 const protocol = "lobehub.loop.v1"
 
 func features() []string {
-	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", signalTraceFeature, "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, deviceSkillFeature, delegatedFeature, workspaceDeviceFeature, deviceDirectoryFeature, compiler.ToolAnchorFeature, compiler.ManualCompactionFeature}
+	return []string{"turn.v1", "sync.v1", "park.v1", "actions.v1", "tools.v1", "view.v1", "trace.v1", signalTraceFeature, "context.v1", "switch.v1", "device.v1", "visitor.v1", "preview.v1", "child.v1", "code.v1", deviceMCPFeature, deviceSkillFeature, delegatedFeature, workspaceDeviceFeature, deviceDirectoryFeature, compiler.ToolAnchorFeature, compactionFeature}
 }
 
 func (s *Service) advertised(ctx context.Context) []string {

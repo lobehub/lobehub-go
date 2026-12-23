@@ -117,12 +117,15 @@ func (h *routeMatrixHost) advance(iterationNo uint32) {
 	h.commands = append(h.commands, &v1.Command{Seq: seq, Kind: "switch", CommandId: fmt.Sprint("switch-", seq), Provider: p.Route.Provider, Model: p.Route.Model})
 }
 
-func matrixCall(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
+func (h *planHost) matrixCall(i int, q *v1.StreamModelRequest) *v1.StreamModelResponse {
 	switch i {
 	case 2:
 		return rejection(q, "unsupported_tool_delta", "rejected")
-	case 4, 5:
-		return rejection(q, "context_length_exceeded", "rejected")
+	case 4:
+		return rejection(q, "compaction_required", "not_sent")
+	case 5:
+		h.summarize()
+		return compacted(q, "sent")
 	case 1, 3, 6:
 		name := "read"
 		if q.IterationNo == 1 {
@@ -147,7 +150,7 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 		m.planHost = host
 		return m
 	})
-	h.provider = matrixCall
+	h.provider = h.matrixCall
 	m.wake = wake
 	p := h.plan
 	p.Features = append(p.Features, compiler.ToolAnchorFeature, "switch.v1")
@@ -162,6 +165,7 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 	for n := range 18 {
 		h.history = append(h.history, &v1.ModelMessage{Role: "user", Id: fmt.Sprintf("history-%d", n), Content: strings.Repeat("fact ", 90)})
 	}
+	h.baseline = &v1.HistoryBaseline{Digest: "full", Messages: append(slices.Clone(h.history), &v1.ModelMessage{Id: "u", Role: "user", Content: "task"})}
 	var adapter *localSDK
 	if remote != nil {
 		adapter = &localSDK{AdapterServiceClient: svc.adapter, remote: remote}
@@ -173,15 +177,16 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := h.submitted[0].GetResult()
-	attempts := len(h.input)
+	attempts, expected := len(h.input), 7
 	if adapter != nil {
-		attempts = int(adapter.requests.Load())
+		// The native fixture has no stored conversation to compact.
+		attempts, expected = int(adapter.requests.Load()), 5
 	}
 	want := 3
 	if background {
 		want = 2
 	}
-	if out.FinishReason != "stop" || len(out.Runs) != 4 || h.invoked != want || h.grants != want || attempts != 7 || len(m.byID) != 3 {
+	if out.FinishReason != "stop" || len(out.Runs) != 4 || h.invoked != want || h.grants != want || attempts != expected || len(m.byID) != 3 {
 		t.Fatalf("reason=%s iterations=%d effects=%d grants=%d attempts=%d actions=%d", out.FinishReason, len(out.Runs), h.invoked, h.grants, attempts, len(m.byID))
 	}
 	for _, a := range m.byID {
@@ -239,11 +244,8 @@ func runRouteMatrix(t *testing.T, remote rpc.AdapterServiceClient, background bo
 				}
 			}
 		}
-		if i == 4 || i == 5 {
-			prev := h.input[i-1]
-			if compiler.Estimate(q.Plan, q.SystemRole, q.Messages).Input >= compiler.Estimate(prev.Plan, prev.SystemRole, prev.Messages).Input {
-				t.Fatal("overflow repair did not shrink the prompt", i)
-			}
+		if compacted := q.Messages[0].Id == "group" || len(q.Messages) > 1 && q.Messages[1].Id == "group"; compacted != (i >= 5) || (q.Purpose != "") != (i == 4) {
+			t.Fatal("the summary did not replace the history", i, q.Purpose, messageIDs(q.Messages))
 		}
 		if i >= 3 {
 			raw, _ := proto.Marshal(q)

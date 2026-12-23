@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -151,50 +150,20 @@ func TestMaterialUpdatesAndColdRebuild(t *testing.T) {
 		t.Fatal("stale permission")
 	}
 }
-func TestFitGuardsWholeExchangesAndRequiredLowerBound(t *testing.T) {
+
+// The local count is an estimate. Only the host shortens a history, and only
+// the provider can say that a request does not fit.
+func TestLongHistoryIsSentWhole(t *testing.T) {
 	p := baseline()
-	p.Route.ContextWindow = 1524
+	p.Route.ContextWindow, p.Route.CompressionThreshold = 1524, proto.Uint64(100)
 	h := pair("old", "call")
 	h[1].Content = strings.Repeat("中🙂", 2000)
 	h = append(h, prompt("task", "instructions"))
-	in := Input{Plan: p, History: h}
-	out := compile(t, in)
-	if out.Raw <= 500 || out.Estimate.Input > 500 || out.Estimate.Compression != "extractive" || len(out.Changes) == 0 || len(h[1].Content) < 5000 {
-		t.Fatal(out)
+	out := compile(t, Input{Plan: p, History: h})
+	if len(out.Messages) != 3 || out.Messages[1].Content != h[1].Content || len(out.Changes) != 0 {
+		t.Fatal("changed a request that exceeds the estimated window")
 	}
-	for i, m := range out.Messages {
-		if !utf8.ValidString(m.Content) || m.Role == "tool" && (i == 0 || out.Messages[i-1].GetToolCalls()[0].Id != m.ToolCallId) {
-			t.Fatal(m)
-		}
-	}
-	in.Preview = true
-	preview := compile(t, in)
-	if preview.Raw != out.Raw || preview.Estimate.Input != out.Raw || preview.Estimate.Compression != "may_compress" {
-		t.Fatal("preview changed input")
-	}
-	in.Preview = false
-	in.Pinned = map[string]bool{h[1].Id: true}
-	if _, err := new(Compiler).Compile(in); !errors.Is(err, ErrBudget) {
-		t.Fatal(err)
-	}
-}
-func TestTwoDecreasingOverflowRepairs(t *testing.T) {
-	in := Input{Plan: baseline()}
-	for i := 0; i < 40; i++ {
-		in.History = append(in.History, prompt(fmt.Sprint(i), strings.Repeat("a", 1200)))
-	}
-	before := compile(t, in)
-	for i := 1; i <= 2; i++ {
-		in.Repair = i
-		in.Previous = before.Estimate.Input
-		got := compile(t, in)
-		if got.Estimate.Input >= in.Previous || got.Digest == before.Digest || len(got.Covered) == 0 {
-			t.Fatal("no progress")
-		}
-		before = got
-	}
-	in.Repair = 3
-	if _, err := new(Compiler).Compile(in); !errors.Is(err, ErrInvalidInput) {
-		t.Fatal(err)
+	if out.Estimate.Input <= out.Estimate.Budget || out.Estimate.Compression != "may_compress" {
+		t.Fatal("the estimate no longer reports the excess", out.Estimate)
 	}
 }

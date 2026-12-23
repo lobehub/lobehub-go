@@ -38,6 +38,9 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	defer t.elapsed(mCapture, time.Now())
 	step := &v1.TraceStep{IterationNo: run.IterationNo, AttemptId: run.AttemptId, Type: "call_llm", StartMs: run.StartedAtMs, EndMs: run.FinishedAtMs}
 	loop := map[string]any{"requestKey": run.RequestKey, "digest": run.Digest, "provider": run.Provider, "model": run.Model, "finishReason": run.FinishReason, "errorClass": run.ErrorClass, "route": req.Plan.Route.RouteRef}
+	if req.Purpose != "" {
+		loop["purpose"] = req.Purpose
+	}
 	fields := map[string]any{"context": map[string]any{"phase": "call_llm", "payload": map[string]any{"model": run.Model, "provider": run.Provider}},
 		"content": run.Response.Content, "reasoning": run.Response.Reasoning, "messagesDelta": []*v1.ModelMessage{run.Response}}
 	// The v1 archive validator and StepSnapshot require numeric totals.
@@ -63,12 +66,9 @@ func (t *turn) traceModel(req *v1.StreamModelRequest, run *v1.RunRecord, e *v1.R
 	loop["usage"] = run.Usage
 	loop["speed"] = t.speed.Panel(run.ErrorClass != "")
 	if out := t.compiled; out != nil {
-		loop["inputDigest"], loop["rawInput"], loop["estimatedInput"], loop["reused"] = out.Digest, out.Raw, out.Estimate.Input, out.Reused
+		loop["inputDigest"], loop["estimatedInput"], loop["reused"] = out.Digest, out.Estimate.Input, out.Reused
 		if len(out.Changes) > 0 {
 			loop["transformations"] = out.Changes
-		}
-		if len(out.Covered) > 0 {
-			loop["summarized"] = out.Covered
 		}
 	}
 	var calls []map[string]any

@@ -45,9 +45,9 @@ type turn struct {
 	actionChange   bool
 	accessLost     error
 	privateFrom    int
+	covered        map[string]bool // live messages the history already accounts for
 	speed          loop.Speed
 	usage          turnUsage
-	omitSampler    string
 	attemptPanel   string
 	saved          progress
 	delivered      map[string]uint64
@@ -109,6 +109,10 @@ func (s *Service) executePlan(ctx context.Context, j *job, input *v1.AcquireResp
 			return err
 		}
 		t.input.SystemRole = authorized.SystemRole
+		// The host can have compacted the history after the last checkpoint.
+		if authorized.Baseline != "" && authorized.Baseline != t.input.Baseline {
+			t.replaceHistory(&v1.HistoryBaseline{Digest: authorized.Baseline, Messages: authorized.Messages, CoveredIds: authorized.CoveredIds})
+		}
 		// A claim already recorded by the host can be newer than the last
 		// Redis checkpoint. It is evidence of possible execution, never
 		// permission to re-send the same side effect.
@@ -289,6 +293,7 @@ func (t *turn) restore() error {
 	default:
 		return invalid("unknown view scope")
 	}
+	t.indexCovered()
 	local := t.state != nil
 	if local && j.priorEpoch != j.Epoch {
 		t.privateFrom = len(t.history())
@@ -406,7 +411,6 @@ func (t *turn) replacePlan(plan *v1.Plan) error {
 	if !proto.Equal(t.input.Plan.Route, plan.Route) || !proto.Equal(t.input.Plan.Versions, plan.Versions) {
 		t.privateFrom = len(t.history())
 		t.usage = turnUsage{}
-		t.omitSampler = ""
 	}
 	t.bindTrace(t.j, plan)
 	t.input.Plan = plan

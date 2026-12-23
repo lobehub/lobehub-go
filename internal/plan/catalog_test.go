@@ -115,7 +115,7 @@ func TestProgressiveDirectoryPlacements(t *testing.T) {
 }
 
 func TestCatalogPlacementFoldsAtChange(t *testing.T) {
-	for _, mode := range []string{"revoked", "identity", "credential", "edited", "pending", "orphan", "gap", "compressed", "collision"} {
+	for _, mode := range []string{"revoked", "identity", "credential", "edited", "pending", "orphan", "gap", "collision"} {
 		t.Run(mode, func(t *testing.T) {
 			c := new(Compiler)
 			h := []*v1.ModelMessage{prompt("u", "question")}
@@ -143,14 +143,8 @@ func TestCatalogPlacementFoldsAtChange(t *testing.T) {
 				h = h[3:]
 			case "collision":
 				h = append(h, pair("a2", "call3")...)
-			case "compressed":
-				h = append([]*v1.ModelMessage{prompt("large", strings.Repeat("history ", 4096))}, h...)
-				current.Route.CompressionThreshold = proto.Uint64(580)
 			}
 			out := catalogCompile(t, c, current, h, "a3")
-			if mode == "compressed" && out.Estimate.Compression != "extractive" {
-				t.Fatal("fixture should compact")
-			}
 			for _, m := range out.Messages {
 				if strings.HasPrefix(m.Id, "documents-update-") {
 					t.Fatal("stale addition survived catalog rebuild")

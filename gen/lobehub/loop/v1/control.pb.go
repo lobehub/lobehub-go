@@ -331,13 +331,15 @@ func (x *Command) GetActorId() string {
 }
 
 type SyncRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	Epoch         uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	LastApplied   uint64                 `protobuf:"varint,3,opt,name=last_applied,json=lastApplied,proto3" json:"last_applied,omitempty"`
-	Versions      *Versions              `protobuf:"bytes,4,opt,name=versions,proto3" json:"versions,omitempty"`
-	HistoryRev    uint64                 `protobuf:"varint,5,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
-	WorkerId      string                 `protobuf:"bytes,6,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	TurnId      string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Epoch       uint64                 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	LastApplied uint64                 `protobuf:"varint,3,opt,name=last_applied,json=lastApplied,proto3" json:"last_applied,omitempty"`
+	Versions    *Versions              `protobuf:"bytes,4,opt,name=versions,proto3" json:"versions,omitempty"`
+	HistoryRev  uint64                 `protobuf:"varint,5,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
+	WorkerId    string                 `protobuf:"bytes,6,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	// The history snapshot this worker holds. Empty when it cannot replace one.
+	Baseline      string `protobuf:"bytes,10,opt,name=baseline,proto3" json:"baseline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -414,6 +416,13 @@ func (x *SyncRequest) GetWorkerId() string {
 	return ""
 }
 
+func (x *SyncRequest) GetBaseline() string {
+	if x != nil {
+		return x.Baseline
+	}
+	return ""
+}
+
 type SyncResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	AcceptedSeq uint64                 `protobuf:"varint,1,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
@@ -424,8 +433,11 @@ type SyncResponse struct {
 	InvalidateFrom string `protobuf:"bytes,5,opt,name=invalidate_from,json=invalidateFrom,proto3" json:"invalidate_from,omitempty"`
 	LeaseUntilMs   int64  `protobuf:"varint,6,opt,name=lease_until_ms,json=leaseUntilMs,proto3" json:"lease_until_ms,omitempty"`
 	Revoked        bool   `protobuf:"varint,7,opt,name=revoked,proto3" json:"revoked,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Serialized HistoryBaseline, present when the host rebuilt the history of
+	// this turn and the worker named a different one.
+	History       []byte `protobuf:"bytes,9,opt,name=history,proto3" json:"history,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SyncResponse) Reset() {
@@ -505,6 +517,13 @@ func (x *SyncResponse) GetRevoked() bool {
 		return x.Revoked
 	}
 	return false
+}
+
+func (x *SyncResponse) GetHistory() []byte {
+	if x != nil {
+		return x.History
+	}
+	return nil
 }
 
 type Recovery struct {
@@ -1196,7 +1215,7 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"message_id\x18\b \x01(\tR\tmessageId\x12$\n" +
 	"\x0eaccepted_at_ms\x18\t \x01(\x03R\facceptedAtMs\x12\x19\n" +
 	"\bactor_id\x18\n" +
-	" \x01(\tR\aactorId\"\xe6\x01\n" +
+	" \x01(\tR\aactorId\"\x82\x02\n" +
 	"\vSyncRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12!\n" +
@@ -1204,8 +1223,10 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"\bversions\x18\x04 \x01(\v2\x19.lobehub.loop.v1.VersionsR\bversions\x12\x1f\n" +
 	"\vhistory_rev\x18\x05 \x01(\x04R\n" +
 	"historyRev\x12\x1b\n" +
-	"\tworker_id\x18\x06 \x01(\tR\bworkerIdJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"\"\xa2\x02\n" +
+	"\tworker_id\x18\x06 \x01(\tR\bworkerId\x12\x1a\n" +
+	"\bbaseline\x18\n" +
+	" \x01(\tR\bbaselineJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"\"\xbc\x02\n" +
 	"\fSyncResponse\x12!\n" +
 	"\faccepted_seq\x18\x01 \x01(\x04R\vacceptedSeq\x124\n" +
 	"\bcommands\x18\x02 \x03(\v2\x18.lobehub.loop.v1.CommandR\bcommands\x12)\n" +
@@ -1214,7 +1235,8 @@ const file_lobehub_loop_v1_control_proto_rawDesc = "" +
 	"historyRev\x12'\n" +
 	"\x0finvalidate_from\x18\x05 \x01(\tR\x0einvalidateFrom\x12$\n" +
 	"\x0elease_until_ms\x18\x06 \x01(\x03R\fleaseUntilMs\x12\x18\n" +
-	"\arevoked\x18\a \x01(\bR\arevokedJ\x04\b\b\x10\t\"\xc8\x02\n" +
+	"\arevoked\x18\a \x01(\bR\arevoked\x12\x18\n" +
+	"\ahistory\x18\t \x01(\fR\ahistoryJ\x04\b\b\x10\t\"\xc8\x02\n" +
 	"\bRecovery\x12\x19\n" +
 	"\bnext_run\x18\x01 \x01(\rR\anextRun\x12!\n" +
 	"\flast_applied\x18\x02 \x01(\x04R\vlastApplied\x12\x1b\n" +

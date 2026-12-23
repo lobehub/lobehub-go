@@ -42,6 +42,7 @@ type planHost struct {
 	plan                          *v1.Plan
 	commands                      []*v1.Command
 	history                       []*v1.ModelMessage
+	baseline                      *v1.HistoryBaseline // replaces the admitted history
 	provider                      func(int, *v1.StreamModelRequest) *v1.StreamModelResponse
 	waiting                       *v1.Recovery
 	action                        *v1.Action
@@ -198,6 +199,9 @@ func (h *planHost) Acquire(_ context.Context, r *connect.Request[v1.AcquireReque
 	h.acquisitions++
 	input := &v1.AcquireResponse{TurnId: "op1", OperationId: "op1", UserId: "owner", AssistantMessageId: "a", UserMessageId: "u", TopicId: "topic", AgentId: "agent", AcceptedSeq: uint64(1 + len(h.commands)), Epoch: r.Msg.Epoch, HistoryRev: 3 + h.edits, Plan: proto.CloneOf(h.plan), Messages: []*v1.ModelMessage{{Id: "u", Role: "user", Content: "task"}}}
 	input.Messages = append(slices.Clone(h.history), input.Messages...)
+	if h.baseline != nil {
+		input.Baseline, input.Messages, input.CoveredIds = h.baseline.Digest, h.baseline.Messages, h.baseline.CoveredIds
+	}
 	if h.waiting != nil {
 		input.Recovery = proto.CloneOf(h.waiting)
 		input.Recovery.Actions = []*v1.Action{proto.CloneOf(h.action)}
@@ -223,6 +227,9 @@ func (h *planHost) Sync(_ context.Context, r *connect.Request[v1.SyncRequest]) (
 	res := &v1.SyncResponse{HistoryRev: 3 + h.edits, AcceptedSeq: uint64(len(h.commands) + 1), Commands: h.commands[min(len(h.commands), int(r.Msg.LastApplied)-1):]}
 	if !proto.Equal(r.Msg.Versions, h.plan.Versions) {
 		res.Plan = proto.CloneOf(h.plan)
+	}
+	if h.baseline != nil && r.Msg.Baseline != "" && r.Msg.Baseline != h.baseline.Digest {
+		res.History, _ = wire.Marshal(h.baseline)
 	}
 	return connect.NewResponse(res), nil
 }

@@ -47,33 +47,3 @@ func TestPreviewIsReadOnlyAndDoesNotExposeSources(t *testing.T) {
 		t.Fatal("preview caused side effects")
 	}
 }
-
-func TestManualPreviewAcknowledgesOnlyCurrentSelections(t *testing.T) {
-	h, s, _ := newPlanHost(t, "manual")
-	web := httptest.NewServer(s.Handler())
-	defer web.Close()
-	client := rpc.NewContextServiceClient(web.Client(), web.URL)
-	q := &v1.PreviewRequest{OperationId: "preview", Plan: proto.CloneOf(h.plan), HistoryRev: 4, Messages: []*v1.ModelMessage{
-		{Id: "old", Role: "user", Content: strings.Repeat("secret", 800)},
-		{Id: "tail", Role: "user", Content: "goal"},
-	}}
-	if !slices.Contains(features(), "manual_compaction.v1") {
-		t.Fatal("missing negotiation")
-	}
-	for _, id := range []string{"", "deleted", "old"} {
-		q.Plan.ManualCompactThrough = id
-		r, err := client.Preview(t.Context(), request(q, s.cfg.ServiceToken))
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := r.Msg.ManualCompaction
-		if (m == nil) != (id == "") || strings.Contains(r.Msg.String(), "secret") || (m.GetMessageCount() == 1) != (id == "old") || id == "old" && (m.AfterTokens != r.Msg.Input || m.AfterTokens >= m.BeforeTokens) {
-			t.Fatal(r.Msg)
-		}
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.acquisitions+h.grants+h.invoked+len(h.input)+len(h.traces)+len(h.submitted) != 0 {
-		t.Fatal("manual preview had side effects")
-	}
-}

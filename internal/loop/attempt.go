@@ -4,23 +4,19 @@ package loop
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 )
 
 type Policy struct {
-	Repairs             int
 	Portable, Refreshed bool
-	OmittedSampler      bool
 	FullTools           bool
 	Backoffs            uint32
 }
 type Decision struct {
 	Retry, Refresh bool
 	Delay          time.Duration
-	OmitSampler    string
 }
 
 // The official route is retried by its own relay.
@@ -101,16 +97,6 @@ func (p *Policy) After(run *v1.RunRecord, evidence *v1.RequestEvidence) Decision
 	case "unsupported_tool_delta":
 		if evidence.Disposition == "rejected" && !p.FullTools && run.Digest != "" && evidence.Digest == run.Digest {
 			p.FullTools = true
-			return Decision{Retry: true}
-		}
-	case "unsupported_temperature", "unsupported_top_p", "unsupported_frequency_penalty", "unsupported_presence_penalty":
-		if evidence.Disposition == "rejected" && !p.OmittedSampler {
-			p.OmittedSampler = true
-			return Decision{Retry: true, OmitSampler: strings.TrimPrefix(evidence.ErrorClass, "unsupported_")}
-		}
-	case "context_length_exceeded":
-		if p.Repairs < 2 {
-			p.Repairs++
 			return Decision{Retry: true}
 		}
 	case "unsupported_feature":

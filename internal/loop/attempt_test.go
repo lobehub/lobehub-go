@@ -36,7 +36,7 @@ func TestRetryRequiresPositiveRejection(t *testing.T) {
 			delays = append(delays, d.Delay)
 		}
 	}
-	if !slices.Equal(delays, []time.Duration{0, 0, 0, 0}) || p != (Policy{Repairs: 2, Portable: true, Refreshed: true}) {
+	if !slices.Equal(delays, []time.Duration{0, 0}) || p != (Policy{Portable: true, Refreshed: true}) {
 		t.Fatal("no retry ceiling", delays, p)
 	}
 }

@@ -97,9 +97,9 @@ func completeExchange(group exchange) bool {
 // Place an on-demand catalog addition only after the previous complete
 // assistant exchange. Never move instructions, split a result batch or
 // manufacture a tool response. A mismatched line, missing anchor, route
-// change or tighter budget folds everything back into the ordinary input.
+// change folds everything back into the ordinary input.
 func (c *Compiler) projectCatalog(all []exchange, out *Compiled) []exchange {
-	if out.Estimate.Compression != "none" || out.Plan.Route.RouteRef == "" {
+	if out.Plan.Route.RouteRef == "" {
 		return all
 	}
 	prior := c.catalog
@@ -212,13 +212,8 @@ func (c *Compiler) projectCatalog(all []exchange, out *Compiled) []exchange {
 	if len(insert) > 0 {
 		return all
 	}
-	estimate := countGroups(result, out.Plan, out.System)
-	limit, known := Budget(out.Plan.Route)
-	if known && estimate.Input > limit || out.Plan.Route.CompressionThreshold != nil && estimate.Input > out.Plan.Route.GetCompressionThreshold() {
-		return all
-	}
 	next.batches = batches
-	out.Estimate, out.Raw = estimate, estimate.Input
+	out.Estimate = countGroups(result, out.Plan, out.System)
 	out.Changes = append(out.Changes, Change{Source: "documents", Kind: "converted", Reason: "catalog_after_exchange"})
 	return result
 }

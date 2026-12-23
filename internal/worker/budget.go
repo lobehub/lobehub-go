@@ -2,47 +2,48 @@ package worker
 
 import (
 	"encoding/json"
-	"time"
 
 	v1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
-	compiler "github.com/lobehub/lobehub-go/internal/plan"
 )
 
-// Only explicit pre-acceptance overflows may influence repair. The mapping
-// contains bounded, whitelisted numbers even with full tracing disabled.
-func reportedLimit(e *v1.RequestEvidence, route *v1.Route) *compiler.ReportedLimit {
-	if e.GetDisposition() != "rejected" || e.GetErrorClass() != "context_length_exceeded" || len(e.MappingJson) == 0 || len(e.MappingJson) > 1<<20 {
-		return nil
-	}
-	var metadata struct {
-		Overflow *compiler.ReportedLimit `json:"overflow"`
-	}
-	if json.Unmarshal([]byte(e.MappingJson), &metadata) != nil {
-		return nil
-	}
-	if _, ok := metadata.Overflow.InputBound(route); !ok {
-		return nil
-	}
-	return metadata.Overflow
+// reportedLimit is an explicit prompt count paired with the matching limit.
+// The endpoint may report a shared context window or a separate input cap.
+type reportedLimit struct {
+	Input uint64 `json:"input"`
+	Limit uint64 `json:"limit"`
+	Scope string `json:"scope"`
 }
 
-// Keep the last confirmed request intact. A blocked local projection is not
-// a model attempt, usage frame or dispatch. Include only finite counters and
-// fixed section names. The normal checkpoint and commit carry this reason.
-func (t *turn) blockContext(out *compiler.Compiled, local *compiler.BudgetError, repairs int) {
-	if out == nil || out.Estimate == nil {
-		return
+func (l *reportedLimit) inputBound(r *v1.Route) (uint64, bool) {
+	if l == nil || r == nil || l.Input == 0 || l.Limit == 0 || max(l.Input, l.Limit) > maxSafeCounter {
+		return 0, false
 	}
-	panel := map[string]any{}
-	if t.contextJSON == "" || json.Unmarshal([]byte(t.contextJSON), &panel) != nil || panel == nil {
-		panel = compiler.Panel(out.Estimate, "", time.Now().UnixMilli(), nil, "not_sent")
-		delete(panel, "attemptId")
+	bound := l.Limit
+	switch l.Scope {
+	case "context":
+		if !r.IndependentWindows {
+			bound -= min(bound, r.ReservedOutput)
+		}
+	case "input":
+	default:
+		return 0, false
 	}
-	panel["blocked"] = map[string]any{
-		"source": "estimated", "repairs": repairs, "input": local.Required, "limit": local.Limit,
-		"largest": local.Largest, "largestKind": local.LargestKind,
+	return bound, bound < l.Input
+}
+
+// overflowPanel explains a request the provider refused as too long. The turn
+// ends there: the user decides whether to compact and try again. The mapping
+// contains bounded, whitelisted numbers even with full tracing disabled.
+func overflowPanel(e *v1.RequestEvidence, route *v1.Route) map[string]any {
+	panel := map[string]any{"source": "provider", "repairs": 0}
+	var metadata struct {
+		Overflow *reportedLimit `json:"overflow"`
 	}
-	if raw, err := json.Marshal(panel); err == nil && len(raw) <= 64<<10 {
-		t.contextJSON = string(raw)
+	if len(e.GetMappingJson()) > 1<<20 || json.Unmarshal([]byte(e.GetMappingJson()), &metadata) != nil {
+		return panel
 	}
+	if bound, ok := metadata.Overflow.inputBound(route); ok {
+		panel["input"], panel["limit"] = metadata.Overflow.Input, bound
+	}
+	return panel
 }

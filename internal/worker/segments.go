@@ -34,6 +34,7 @@ type progress struct {
 	plan            *v1.Plan
 	runs, actionIDs int
 	dirty           map[int]bool
+	rebased         bool // the history changed since the last checkpoint
 	base, planHash  []byte
 	roots           runRoots
 	actions         [][]byte
@@ -46,7 +47,7 @@ func (p *progress) changed(i int) {
 	p.dirty[i] = true
 }
 func (p *progress) track(t *turn) {
-	p.plan = t.input.Plan
+	p.plan, p.rebased = t.input.Plan, false
 	p.runs = len(t.state.Runs)
 	if p.runs > 0 {
 		p.actionIDs = len(t.state.Runs[p.runs-1].ActionIds)
@@ -75,8 +76,8 @@ func (t *turn) changes() (*changes, error) {
 	w := &changes{head: manifest{Claim: j.ClaimID, Revision: j.RecordRevision + 1, Seen: j.Seen, Trace: j.TraceSeq, Runs: len(d.Runs), Actions: len(r.Actions), PrivateFrom: t.privateFrom, Lease: in.Plan.LeaseUntilMs}}
 	w.head.Devices = t.devices
 	w.head.Epoch = j.Epoch
-	if j.RecordRevision == 0 {
-		// Static input history is immutable for the lifetime of this lease.
+	if j.RecordRevision == 0 || p.rebased {
+		// The input history only changes when the host has compacted it.
 		plan, role := in.Plan, in.SystemRole
 		in.Plan, in.Recovery, in.SystemRole = nil, nil, ""
 		err := w.add('b', 0, in)
