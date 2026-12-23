@@ -394,6 +394,8 @@ func (w *world) signal(id string, s *loopv1.SignalRequest) {
 		}
 	case *loopv1.SignalRequest_ToolResult:
 		kind.Kind, kind.Subject = ledger.Result, k.ToolResult.GetDispatchId()
+	case *loopv1.SignalRequest_ToolInput:
+		kind.Kind, kind.Subject = ledger.Input, k.ToolInput.GetDispatchId()
 	default:
 		w.t.Fatalf("unexpected signal %T", k)
 	}
@@ -671,6 +673,28 @@ func TestADeviceCallMovesToAnotherWorker(t *testing.T) {
 	key := durable.Prefix(w.dep, durable.Partition("op")) + "run:"
 	w.ok(w.redis.HSet(context.Background(), key+digestOf("op")+":head", "leaseUntil", 0).Err())
 	w.ok(w.redis.ZAdd(context.Background(), key+"due", redis.Z{Member: "op"}).Err())
+	w.engine()
+	w.finished("done", "done")
+	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)
+}
+
+// A command can end while somebody looks whether it did.
+func TestACommandThatEndsDuringItsCall(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	r.Toolset.Tools[0].Executor = "device"
+	w.replies = []reply{says("", `write {}`), says("done")}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		if len(r.GetContinuation()) > 0 {
+			return gives("written")(ctx, r, receive)
+		}
+		w.signal("end", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolInput{ToolInput: &loopv1.ToolInput{DispatchId: r.GetDispatchId(), AnswerJson: "{}"}}})
+		time.Sleep(300 * time.Millisecond)
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{
+			Reason: "remote", Continuation: []byte("more"), NextCheckMs: time.Now().Add(time.Minute).UnixMilli(),
+		}}})
+	}
+	w.start(r)
 	w.engine()
 	w.finished("done", "done")
 	w.is(`"written"`, `SELECT content FROM messages WHERE role = 'tool'`)

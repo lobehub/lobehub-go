@@ -50,6 +50,8 @@ type run struct {
 	Continuation []byte `json:"continuation,omitempty"`
 	Answer       string `json:"answer,omitempty"`
 	NextCheck    int64  `json:"nextCheck,omitempty"`
+	// News is set when a call on its way was told to look again.
+	News bool `json:"news,omitempty"`
 	// Anchors are further rows of the call, such as members of a group.
 	Anchors map[string]bool `json:"anchors,omitempty"`
 
@@ -625,6 +627,10 @@ func (t *turn) postpone(s *step, at int, d *loopv1.Deferred) error {
 	}
 	again := r.Status == waits
 	r.Status, r.Reason, r.Continuation, r.Answer, r.NextCheck = waits, d.GetReason(), d.GetContinuation(), "", d.GetNextCheckMs()
+	if r.News && r.Reason == "remote" {
+		r.NextCheck = t.millis()
+	}
+	r.News = false
 	for _, anchor := range list(body.Get("anchors")) {
 		t.anchor(r, obj(anchor))
 	}
@@ -722,6 +728,8 @@ func (t *turn) useResults(s *step) error {
 		if input := signal.GetToolInput(); input != nil {
 			if r.Status == waits {
 				r.Answer = input.GetAnswerJson()
+			} else {
+				r.News = true
 			}
 			continue
 		}
