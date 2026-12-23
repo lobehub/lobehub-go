@@ -159,7 +159,7 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     if (chance(0.1)) messages.push({ content: text(), role: 'system' });
     if (chance(0.25) && turn === 0) break;
     const calls = Array.from({ length: chance(0.5) ? 1 + int(3) : 0 }, () => {
-      const id = `call_${ids.length}`;
+      const id = `call_${ids.length}${api === 'anchoring' ? pick(['', '|fc_1', '.ü🌍', '-'.repeat(60)]) : ''}`;
       ids.push(id);
       return {
         function: {
@@ -209,22 +209,29 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     }
   }
 
+  // Tools an earlier turn activated, kept with its result.
+  if (tools?.length && chance(api === 'anchoring' ? 0.3 : 0.1))
+    for (const message of messages)
+      if (chance(message.role === 'tool' ? 0.4 : 0.05)) message.toolsAdded = pick([[pick(tools).function.name], [pick(tools).function.name, 'gone'], [], tools.map((t) => t.function.name)]);
+
   const options: any = {
     ...(chance(0.8) && { user: 'user_1' }),
     metadata: { topicId: 'tpc_1', trigger: 'chat' },
   };
-  if (tools?.length && ids.length > 0 && chance(0.6)) {
+  const sure = api === 'anchoring';
+  if (tools?.length && ids.length > 0 && (sure || chance(0.6))) {
     const names = tools.map((t) => t.function.name).filter(() => chance(0.4));
+    if (sure && names.length === 0) names.push(tools[0].function.name);
     const revisions = Object.fromEntries(
       names.map((name) => [name, chance(0.95) ? stableDigest(tools.find((t) => t.function.name === name)) : 'old']),
     );
     const target = pick(ids);
     const revised = chance(0.6);
-    if (chance(0.6)) {
+    if (sure || chance(0.6)) {
       const start = system.indexOf('<tools>');
       messages[int(messages.length)].toolActivationPlan = {
         results: [{ callId: target, content: `Activated ${names.join()}`, ...(revised && { definitionRevisions: revisions }), toolNames: names }],
-        ...(chance(0.5) && { system: { original: '<tools>a</tools>', replacement: pick(['', '<tools/>']), start } }),
+        ...(chance(sure ? 0.2 : 0.5) && { system: { original: '<tools>a</tools>', replacement: pick(['', '<tools/>']), start } }),
       };
     }
     if (chance(0.6)) {
@@ -288,10 +295,17 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     payload.model = pick(models.slice(0, 3));
     route.options = { baseURL: 'https://api.anthropic.com' };
   }
+  if (api === 'anchoring') {
+    // Tools that are declared where they were activated, on the Responses API.
+    if (chance(0.9)) payload.apiMode = 'responses';
+    delete payload.enabledSearch;
+    delete payload.responsesTools;
+    delete options.toolActivationContext;
+  }
   if (mapped) route.options.modelIdMapping = { [payload.model]: mapped };
   if (openAI) {
     if (chance(0.1)) route.options.chatCompletion = pick<any>([{ useResponse: true }, { useResponse: false }, { useResponseModels: ['gpt-4', 'grok'] }, {}]);
-    if (chance(0.15)) route.options.responsesToolAnchoring = pick(['0', 'additional_tools', 'tool_search', 'x']);
+    if (chance(api === 'anchoring' ? 0.8 : 0.15)) route.options.responsesToolAnchoring = pick(['0', 'additional_tools', 'tool_search', 'x']);
     if (chance(0.1)) route.options.disableToolStream = true;
   }
   if (gemini && chance(0.2)) route.options.safetyBlockThreshold = pick([' off ', 'BLOCK_ONLY_HIGH', 'x']);
@@ -309,6 +323,8 @@ const makeCall = (index: number, models: readonly string[], routes: readonly any
     if (route.apiType === 'cerebras' && chance(0.2)) payload.reasoning_format = 'raw';
     if (chance(0.1)) payload.presence_penalty = pick([-1, 3, null, 0.4]);
   }
+  // Vertex AI and Bedrock have credentials of their own.
+  if (!routed && !['bedrock', 'vertexai'].includes(route.apiType) && chance(0.01)) route.noKey = true;
   if (route.apiType === 'githubcopilot' && tools?.length && chance(0.05))
     payload.tools = Array.from({ length: pick([128, 129]) }, () => tools[0]);
   if (route.apiType === 'huggingface') payload.top_p = pick([undefined, 0, -1, 0.4, 1, 1.5]);
@@ -379,10 +395,11 @@ const RELAYS = ['https://relay.test/v1', 'https://relay.test/v1/', ' https://rel
 const SDK_TYPES = [{}, {}, {}, { sdkType: 'anthropic' }, { sdkType: 'openai' }];
 const MODULE_ENV = { OPENAI_SEARCH_CONTEXT_SIZE: null, OPENAI_SERVICE_TIER_FLEX: null };
 const openAISet: CallSet = {
-  audio: true, env: [...VISION, 'OPENAI_RESPONSES_TOOL_ANCHORING', 'DEEPSEEK_TOOL_ANCHORING'], fixedEnv: MODULE_ENV,
+  audio: true, env: [...VISION, 'OPENAI_RESPONSES_TOOL_ANCHORING', 'DEEPSEEK_TOOL_ANCHORING', ...(api === 'anchoring' ? ['AZURE_OPENAI_RESPONSES_TOOL_ANCHORING'] : [])], fixedEnv: MODULE_ENV,
   models: [...GPT, ...RELAYED], routes: routes('openai', ['https://api.openai.com/v1', ...RELAYS]),
 };
 const SETS: Record<string, CallSet> = {
+  'anchoring': { ...openAISet, audio: false, routes: ['openai', 'azureopenai'].flatMap((apiType) => routes(apiType, ['https://r.openai.azure.com', 'https://relay.test/v1'])) },
   'anthropic': {
     env: ['ANTHROPIC_BETA_HEADERS', 'ANTHROPIC_ENABLE_INLINE_TOOLS', 'ANTHROPIC_MAX_USES'],
     models: CLAUDE,

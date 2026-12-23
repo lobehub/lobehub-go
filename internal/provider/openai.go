@@ -277,6 +277,10 @@ func (c *conversion) setCacheKey(runtime openAIRuntime, body *js.Object) {
 	}
 }
 
+func errNoKey() error {
+	return &RefusedError{Type: "InvalidProviderAPIKey", Message: "no API key is configured"}
+}
+
 // useKey settles which key authenticates the request.
 func (c *conversion) useKey(runtime openAIRuntime) error {
 	if c.key = js.Trim(c.Route.APIKey); c.key == "" {

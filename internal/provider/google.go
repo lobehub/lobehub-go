@@ -17,6 +17,9 @@ const googleAPI = "https://generativelanguage.googleapis.com"
 var safetyThresholds = []string{"BLOCK_LOW_AND_ABOVE", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_NONE", "BLOCK_ONLY_HIGH", "OFF"}
 
 func (c *conversion) generateContent(vertex bool, payload *js.Object) (*Request, error) {
+	if !vertex && c.Route.APIKey == "" {
+		return nil, errNoKey()
+	}
 	requested := js.AsString(payload.Get("model"))
 	model := c.mappedModel(requested)
 	// Some limits follow the requested model, others the one it is mapped to.

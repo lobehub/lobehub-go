@@ -40,6 +40,9 @@ var anthropicRuntime = messagesRuntime{
 var messagesPath = regexp.MustCompile(`/v1(?:/messages)?/?$`)
 
 func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *js.Object) (*Request, error) {
+	if c.key = js.Trim(c.Route.APIKey); c.key == "" {
+		return nil, errNoKey()
+	}
 	base := messagesPath.ReplaceAllString(js.Trim(js.AsString(c.option("baseURL"))), "")
 	if base == "" {
 		base = runtime.baseURL
@@ -63,7 +66,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	headers.set("accept", "application/json")
 	headers.set("anthropic-version", "2023-06-01")
 	headers.set("content-type", "application/json")
-	headers.set("x-api-key", c.Route.APIKey)
+	headers.set("x-api-key", c.key)
 	if runtime.lobeClient {
 		if c.Version == "" {
 			c.lack("version")

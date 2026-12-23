@@ -138,7 +138,8 @@ const vendorRuntimeMap: any = { ...providerRuntimeMap, ...baseRuntimeMap };
 // The runtime reads models.dev once per process, so a file of calls has one answer.
 modelsDev = JSON.parse(lines[0]).modelsDev;
 
-const credentials = (apiType: string, foreign?: boolean) =>
+const credentials = (apiType: string, foreign?: boolean, none?: boolean) =>
+  none ? {} :
   apiType === 'githubcopilot'
     ? { bearerToken: 'offline', bearerTokenExpiresAt: Number.MAX_SAFE_INTEGER, oauthAccessToken: 'account' }
     : { apiKey: apiType === 'huggingface' && !foreign ? 'hf_offline' : 'offline' };
@@ -151,7 +152,7 @@ for (const line of lines) {
   captured = undefined;
   let error: any;
   try {
-    const { apiType, channelId, foreignKey, options: channel, provider, routerId } = call.route;
+    const { apiType, channelId, foreignKey, noKey, options: channel, provider, routerId } = call.route;
     let runtime: any;
     if (provider === 'lobehub') {
       // The real router, with this channel as its only one.
@@ -168,7 +169,7 @@ for (const line of lines) {
         apiType === 'vertexai'
           ? LobeVertexAI.initFromVertexAI({ ...channel, id: provider })
           : new vendorRuntimeMap[apiType]({
-              ...channel, ...credentials(apiType, foreignKey),
+              ...channel, ...credentials(apiType, foreignKey, noKey),
               // A user's own provider has no id, and a gateway would take it for a channel's.
               ...(apiType in baseRuntimeMap && { id: provider }),
             });

@@ -12,6 +12,9 @@ import (
 const azureAIVersion = "2024-05-01-preview"
 
 func (c *conversion) azureAI(payload *js.Object) (*Request, error) {
+	if c.Route.APIKey == "" {
+		return nil, errNoKey()
+	}
 	base := js.AsString(c.option("baseURL"))
 	if base == "" {
 		return nil, &RefusedError{Type: "InvalidProviderAPIKey", Message: "the Azure AI endpoint is missing"}

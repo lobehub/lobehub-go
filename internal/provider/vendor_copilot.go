@@ -18,6 +18,9 @@ var copilotEditor = js.Obj(
 )
 
 func (c *conversion) copilot(payload *js.Object) (*Request, error) {
+	if c.Route.APIKey == "" {
+		return nil, &RefusedError{Type: "InvalidGithubCopilotToken", Message: "no Copilot token"}
+	}
 	if tools, _ := js.AsArray(payload.Get("tools")); len(tools) > copilotMaxTools {
 		return nil, &RefusedError{Type: "ExceededToolLimit", Message: "Copilot takes no more than 128 tools"}
 	}

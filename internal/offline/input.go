@@ -126,6 +126,9 @@ func ParseInput(line, blobs string) (*Input, error) {
 	if in.Request.Route.APIType == "huggingface" && !js.Truthy(route.Get("foreignKey")) {
 		in.Request.Route.APIKey = "hf_" + fakeKey
 	}
+	if js.Truthy(route.Get("noKey")) {
+		in.Request.Route.APIKey, in.Request.Route.AccountToken = "", ""
+	}
 	return in, nil
 }
 
