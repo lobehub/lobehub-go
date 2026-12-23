@@ -106,7 +106,11 @@ func (s *Service) addResults(ctx context.Context, turn string, src *source) erro
 		return err
 	}
 	defer out.Abort()
-	if changed, err := amend(in, src.results, out); err != nil || !changed {
+	var revision uint64
+	if src.newest != nil {
+		revision = src.newest.Revision
+	}
+	if changed, err := amend(in, src.results, revision, out); err != nil || !changed {
 		return err
 	}
 	return out.Commit()

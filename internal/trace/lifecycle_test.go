@@ -104,6 +104,9 @@ func TestALateResultIsAddedToTheSnapshot(t *testing.T) {
 			if l.Revision != revision+2 || l.Snapshot == nil || l.Snapshot.Revision != l.Revision || l.State != "ready" {
 				t.Fatalf("%+v", l)
 			}
+			if got.Loop["version"] != float64(l.Revision) {
+				t.Fatalf("the snapshot says it is version %v, latest.json %d", got.Loop["version"], l.Revision)
+			}
 			var doc manifest
 			lib := newLibrary(f.ctx, s.recordings, rootOf(p.id))
 			f.ok(lib.read(strings.TrimSuffix(strings.TrimPrefix(l.ManifestKey, rootOf(p.id)+"directory-"), ".json.zst"), &doc))
