@@ -89,7 +89,7 @@ func TestOneBadCallDoesNotStopTheOthers(t *testing.T) {
 		good,
 		`{broken`,
 		strings.Replace(good, `"ANTHROPIC_BETA_HEADERS":null,`, "", 1),
-		strings.Replace(good, `"apiType":"anthropic"`, `"apiType":"bedrock"`, 1),
+		strings.Replace(good, `"apiType":"anthropic"`, `"apiType":"unknown"`, 1),
 		strings.Replace(good, `"options":{`, `"options":{"apiKey":"sk-real",`, 1),
 		strings.Replace(good, `"content":"hi"`, `"content":[{"type":"image_url","image_url":{"url":"https://a.test/i.png"}}]`, 1),
 		good,

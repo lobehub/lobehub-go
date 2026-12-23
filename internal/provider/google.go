@@ -17,6 +17,9 @@ const googleAPI = "https://generativelanguage.googleapis.com"
 var safetyThresholds = []string{"BLOCK_LOW_AND_ABOVE", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_NONE", "BLOCK_ONLY_HIGH", "OFF"}
 
 func (c *conversion) generateContent(vertex bool, payload *js.Object) (*Request, error) {
+	if !vertex && c.Route.APIKey == "" {
+		return nil, errNoKey()
+	}
 	requested := js.AsString(payload.Get("model"))
 	model := c.mappedModel(requested)
 	// Some limits follow the requested model, others the one it is mapped to.
@@ -70,8 +73,14 @@ func (c *conversion) generateContent(vertex bool, payload *js.Object) (*Request,
 		headers.set("x-goog-api-key", c.Route.APIKey)
 		headers.setAll(js.AsObject(c.option("defaultHeaders")))
 	}
+	r := &reading{
+		provider: c.Route.Provider, model: requested, pricing: c.catalog().pricing(c.Route.Provider, requested), streaming: true,
+		thoughtScope: c.signatureScope("thought_signature", model, "google_generate_content"), unreachable: unreachableGoogle,
+		open: func(s *modelStream, accept func()) { s.openGoogle(vertex, accept) },
+	}
+	r.refuse = r.googleFailure
 	return &Request{
-		Method: "POST", URL: target, Headers: headers, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
+		Method: "POST", URL: target, Headers: headers, reading: r, Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
 }
 

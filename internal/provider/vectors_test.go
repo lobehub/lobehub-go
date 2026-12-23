@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/base64"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -15,13 +16,17 @@ import (
 // return. scripts/record-parity.sh writes the file; LOOP_VECTORS points the
 // test at a larger one.
 func TestVectors(t *testing.T) {
-	name := "testdata/vectors.jsonl"
+	names := []string{"testdata/vectors.jsonl", "testdata/costs.jsonl", "testdata/signatures.jsonl"}
 	if other := os.Getenv("LOOP_VECTORS"); other != "" {
-		name = other
+		names = strings.Split(other, ",")
 	}
-	content, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
+	var content []byte
+	for _, name := range names {
+		part, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content = append(content, part...)
 	}
 	failed, seen := 0, map[string]int{}
 	for line := range strings.Lines(string(content)) {
@@ -38,8 +43,8 @@ func TestVectors(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{"json", "bytes", "base64", "omit", "tokens"} {
-		if seen[kind] == 0 {
+	for _, kind := range []string{"json", "bytes", "base64", "omit", "tokens", "cost", "cacheTTL", "signature"} {
+		if seen[kind] == 0 && os.Getenv("LOOP_VECTORS") == "" {
 			t.Errorf("no %s vectors", kind)
 		}
 	}
@@ -64,6 +69,39 @@ func runVector(kind string, input any) any {
 		return nil
 	case "tokens":
 		return float64(textTokens(js.AsString(input)))
+	case "cost":
+		pricing := js.AsObject(record.Get("pricing"))
+		if pricing == nil {
+			pricing = DefaultCatalog().pricing(js.AsString(record.Get("provider")), js.AsString(record.Get("model")))
+		}
+		var cost any
+		if thrown := try(func() {
+			if value, ok := chatCost(pricing, js.AsObject(record.Get("usage")), js.AsString(record.Get("ttl"))); ok {
+				cost = value
+			}
+		}); thrown != nil {
+			return js.Obj("error", thrown.Message)
+		}
+		return cost
+	case "cacheTTL":
+		if seconds := implicitCacheSeconds(js.AsString(input)); seconds != 0 {
+			return seconds
+		}
+		return nil
+	case "signature":
+		u, err := url.Parse(js.AsString(record.Get("url")))
+		if err != nil {
+			return err.Error()
+		}
+		var headers headerSet
+		headers.setAll(js.AsObject(record.Get("headers")).Without("host"))
+		given := js.AsObject(record.Get("credentials"))
+		credentials := AWSCredentials{
+			AccessKeyID: js.AsString(given.Get("accessKeyId")), SecretAccessKey: js.AsString(given.Get("secretAccessKey")),
+			SessionToken: js.AsString(given.Get("sessionToken")),
+		}
+		stamp := headers.get("x-amz-date")
+		return awsAuthorization(credentials, js.AsString(record.Get("method")), u, headers, js.AsString(record.Get("region")), "bedrock", stamp)
 	case "omit":
 		var slots []imageSlot
 		var users []int

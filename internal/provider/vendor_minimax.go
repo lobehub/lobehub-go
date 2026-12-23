@@ -16,9 +16,50 @@ func miniMaxAlwaysThinks(model string) bool {
 }
 
 var (
-	miniMaxOpenAI    = openAIRuntime{baseURL: "https://api.minimaxi.com/v1", payload: miniMaxPayload}
+	miniMaxOpenAI    = openAIRuntime{baseURL: "https://api.minimaxi.com/v1", payload: miniMaxPayload, chat: miniMaxChat}
 	miniMaxAnthropic = messagesRuntime{baseURL: "https://api.minimax.io/anthropic", payload: miniMaxMessagesPayload}
 )
+
+// miniMaxChat replays a whole answer in chunks of MiniMax's own: reasoning can
+// be in reasoning_details, and there is no fingerprint.
+var miniMaxChat = &chatReader{
+	chunk: openAIChat(nil).chunk, failed: openAIChat(nil).failed,
+	chunks: func(data any) []any {
+		choices := js.Or(get(data, "choices"), []any{})
+		first := get(choices, "0")
+		message := maybe(first, "message")
+		chunk := func(choices []any, extra ...any) any {
+			return js.Obj("choices", choices, "created", get(data, "created"), "id", get(data, "id"), "model", get(data, "model"),
+				"object", "chat.completion.chunk").With(extra...)
+		}
+		reasoning := js.Obj()
+		details, _ := js.AsArray(maybe(message, "reasoning_details"))
+		var texts []any
+		for _, detail := range details {
+			if text := get(detail, "text"); js.Truthy(text) {
+				texts = append(texts, text)
+			}
+		}
+		if text, _ := maybe(message, "reasoning_content").(string); text != "" {
+			reasoning.Set("reasoning_content", text)
+		} else if joinText(texts) != "" {
+			reasoning.Set("reasoning_details", details)
+		}
+		var out []any
+		if reasoning.Len() > 0 {
+			out = append(out, chunk([]any{js.Obj(
+				"delta", js.Obj("content", nil).Assign(reasoning).Set("role", "assistant"), "finish_reason", nil,
+				"index", js.Coalesce(maybe(first, "index"), 0.0), "logprobs", js.Coalesce(maybe(first, "logprobs"), nil),
+			)}))
+		}
+		list := items(choices, "choices", "map")
+		out = append(out, chunk(mapped(list, answerChoice)))
+		if usage := get(data, "usage"); js.Truthy(usage) {
+			out = append(out, chunk([]any{}, "usage", usage))
+		}
+		return append(out, chunk(mapped(list, finalChoice)))
+	},
+}
 
 // positive drops the zero temperature MiniMax refuses.
 func positive(temperature any) any {

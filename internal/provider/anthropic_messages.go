@@ -197,8 +197,8 @@ func toolCalls(message *js.Object) []any {
 
 // anthropicHistory is buildAnthropicMessages: every tool_use is followed at once
 // by its result, whatever order the messages came in.
-func (c *conversion) anthropicHistory(input []any, caching bool) ([]any, error) {
-	messages := c.inlineImages(input, defaultImageBudget)
+func (c *conversion) anthropicHistory(input []any, caching bool, budget imageBudget) ([]any, error) {
+	messages := c.inlineImages(input, budget)
 
 	known := map[string]bool{}
 	for _, item := range messages {

@@ -25,6 +25,9 @@ type Call struct {
 	Env     map[string]*string
 	Assets  Assets
 	Catalog *Catalog
+	// ModelsDev is models.dev's list of the OpenCode Go plan by model id. Without
+	// it the plan's router uses what LobeHub has built in, as when it cannot be read.
+	ModelsDev *js.Object
 	// Version is LobeHub's own version, part of the user-agent.
 	Version string
 }
@@ -32,6 +35,11 @@ type Call struct {
 // Options are the call options that reach the request.
 type Options struct {
 	User string
+	// TopicID and TaskID name the conversation for the OpenCode Go plan.
+	TopicID, TaskID string
+	// SessionID stands for the random id a runtime makes when nothing names the
+	// session: the OpenCode Go plan and ChatGPT.
+	SessionID string
 	// ToolActivationContext is what the TypeScript option getToolActivationContext resolves to.
 	ToolActivationContext *js.Object
 }
@@ -47,6 +55,9 @@ type Route struct {
 	Options *js.Object
 	// APIKey authenticates the request. Offline runs use a fake one.
 	APIKey string
+	// AccountToken is the GitHub token behind Copilot's bearer token. Model state
+	// belongs to that account.
+	AccountToken string
 	// Rewrites are applied to the finished body, see Rewrites.
 	Rewrites Rewrites
 }
@@ -60,6 +71,8 @@ type Request struct {
 	URL     string
 	Headers []Header
 	Body    []byte
+
+	reading *reading
 }
 
 // Header returns the value of a header, matched without letter case.
@@ -101,6 +114,10 @@ type conversion struct {
 	// nested marks a vendor that picks its protocol with a router of its own.
 	// The inner router has no channel id, so no stored signature matches.
 	nested bool
+	// key is the API key in use.
+	key string
+	// requestHeaders win over any other.
+	requestHeaders *js.Object
 }
 
 func (c *conversion) lack(format string, args ...any) {
@@ -154,6 +171,10 @@ func (c *conversion) convert() (*Request, error) {
 			return nil, err
 		}
 	}
+	return c.dispatch(payload, plan)
+}
+
+func (c *conversion) dispatch(payload, plan *js.Object) (*Request, error) {
 	switch c.Route.APIType {
 	case "anthropic":
 		return c.anthropicMessages(anthropicRuntime, payload, plan)
@@ -183,6 +204,38 @@ func (c *conversion) convert() (*Request, error) {
 		return c.generateContent(false, payload)
 	case "vertexai":
 		return c.generateContent(true, payload)
+	case "azure":
+		return c.azureAI(payload)
+	case "bedrock":
+		return c.bedrock(payload)
+	case "cloudflare":
+		return c.cloudflare(payload)
+	case "chatgpt":
+		return c.chatGPT(payload, plan)
+	case "githubcopilot":
+		return c.copilot(payload)
+	case "ollama":
+		return c.ollama(payload)
+	case "huggingface":
+		return c.openAI(openAIRuntime{custom: c.huggingFaceRequest}, payload, plan)
+	case "kimicodingplan":
+		return c.anthropicMessages(kimiPlan, payload, plan)
+	}
+	if withoutChat[c.Route.APIType] {
+		return nil, &RefusedError{Type: "ProviderBizError", Message: "Chat is not supported by this provider"}
+	}
+	if route := vendorRouters[c.Route.APIType]; route != nil {
+		return route(c, payload, plan)
+	}
+	if runtime, ok := compatible[c.Route.APIType]; ok {
+		request, err := c.openAI(runtime, payload, plan)
+		var refused *RefusedError
+		if runtime.refuse != nil && errors.As(err, &refused) && refused.Type == "AgentRuntimeError" {
+			// The vendor's own error mapping sees this error too.
+			failure := runtime.refuse(&reading{provider: c.Route.Provider}, &ModelError{Name: "Error", Message: refused.Message})
+			refused.Type = failure.Type
+		}
+		return request, err
 	}
 	return nil, &UnsupportedError{What: "api type " + c.Route.APIType}
 }
@@ -246,6 +299,8 @@ func (h *headerSet) set(name, value string) {
 	}
 	*h = append(*h, Header{strings.ToLower(name), value})
 }
+
+func (h headerSet) get(name string) string { return (&Request{Headers: h}).Header(name) }
 
 func (h *headerSet) setAll(headers *js.Object) {
 	for name, value := range headers.All() {

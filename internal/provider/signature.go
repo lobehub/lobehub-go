@@ -37,7 +37,7 @@ func (c *conversion) signatureScope(kind, model, protocol string) string {
 			apiType = "openai"
 		}
 		if channel == "" && c.base != "" {
-			channel = fingerprint("channel", c.base, c.Route.APIKey)
+			channel = fingerprint("channel", c.base, js.Or(c.key, c.Route.APIKey))
 		}
 	}
 	if channel == "" {

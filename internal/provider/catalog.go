@@ -13,6 +13,7 @@ type Model struct {
 	ID            string
 	MaxOutput     any // Undefined when the card does not say
 	ContextWindow float64
+	Pricing       *js.Object
 }
 
 // Catalog is LobeHub's model list in its own order.
@@ -43,7 +44,7 @@ func ParseCatalog(text string) (*Catalog, error) {
 		window, _ := card.Get("contextWindowTokens").(float64)
 		catalog.models = append(catalog.models, Model{
 			Provider: js.AsString(card.Get("providerId")), ID: js.AsString(card.Get("id")),
-			MaxOutput: card.Get("maxOutput"), ContextWindow: window,
+			MaxOutput: card.Get("maxOutput"), ContextWindow: window, Pricing: js.AsObject(card.Get("pricing")),
 		})
 	}
 	return catalog, nil
@@ -60,6 +61,20 @@ func (c *Catalog) find(provider, id string) *Model {
 	for i := range c.models {
 		if m := &c.models[i]; m.ID == id && m.Provider == provider {
 			return m
+		}
+	}
+	return nil
+}
+
+// pricing is getModelPricing: the provider's own card if it has a price, then
+// the first card with that id.
+func (c *Catalog) pricing(provider, id string) *js.Object {
+	if m := c.find(provider, id); m != nil && m.Pricing != nil {
+		return m.Pricing
+	}
+	for i := range c.models {
+		if c.models[i].ID == id {
+			return c.models[i].Pricing
 		}
 	}
 	return nil

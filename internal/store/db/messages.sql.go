@@ -115,7 +115,7 @@ INSERT INTO messages (id, role, content, parent_id, user_id, workspace_id, agent
   topic_id, thread_id, metadata, created_at)
 SELECT r.id, 'tool', r.content, $1, $2, $3, $4,
   $5, $6, $7, r.metadata,
-  now() + r.position * interval '1 millisecond'
+  now() + r.position * interval '1 microsecond'
 FROM jsonb_to_recordset($8::jsonb) AS r(id text, content text, metadata jsonb, position int)
 ON CONFLICT (id) DO NOTHING
 `
