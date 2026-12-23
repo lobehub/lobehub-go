@@ -179,6 +179,8 @@ const inputRate = (pricing: any) => {
   let limit = 0;
   while (planAttachmentPreviews({ ...large, threshold: limit }).previewFileIds.size > 0) limit++;
   for (const threshold of [limit - 1, limit]) await record('previews', { ...large, threshold }, (input: any) => [...planAttachmentPreviews(input).previewFileIds]);
+  for (const key of ['children', 'members', 'tasks', 'compressedMessages', 'pinnedMessages', 'messages', 'tools', 'result', 'other']) for (const nested of [{ id: 'm' }, [{ id: 'm' }]])
+    await record('compress', { messages: [{ id: 'g', role: 'user', [key]: nested }], rows: [{ id: 'm', role: 'assistant', content: 'x', threadId: null }], threadId: null, keep: 0, warm: false, cheapOnly: false, model: MODELS[0], summarizer: MODELS[1], stored: [] }, compress);
   // The first length a preview makes shorter, and the last it does not.
   const isShorter = (length: number) => planAttachmentPreviews({ messages: [{ id: 'u', role: 'user', content: '', fileList: [{ id: 'f', content: 'z'.repeat(length) }] }], threshold: 0 }).previewFileIds.size > 0;
   let edge = 4001;

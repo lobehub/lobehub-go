@@ -43,7 +43,7 @@ const toolFailure = () => pick([
 ])();
 // The raw error stays in the result as it was.
 const settle = (result: any) => ({ ...settleFailedResult(result), ...('errorData' in result && { errorData: undefined }) });
-const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(3999)}😀tail\nmore`, `a\n${'b'.repeat(5000)}\nc`, 'y'.repeat(4000), `${'z'.repeat(3999)}\n${'w'.repeat(4001)}`];
+const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(3999)}😀tail\nmore`, `a\n${'b'.repeat(5000)}\nc`, 'y'.repeat(4000), 'y'.repeat(4001), `${'z'.repeat(3999)}\n${'w'.repeat(4001)}`];
 
 (async () => {
   for (const errorType of TYPES) await record('model', { provider: 'p', error: { errorType, message: 'x' } }, model);
@@ -75,6 +75,9 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
     await record('tool', { error: { code }, fallback: '' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
     await record('settle', { content: 'failed', error: { code } }, settle);
   }
+  for (const diagnostics of [DIAGNOSTICS]) for (const name of ['ModelEmptyError', 'Error']) await record('model', { provider: 'p', error: { exception: { name, errorType: 'ModelEmptyCompletion', message: 'x', diagnostics } } }, model);
+  for (const code of [403, 429]) for (const error of [{ code }, { error: { code } }, { error: { error: { code } } }]) await record('model', { provider: 'p', error }, model);
+  for (const error of [null, 5, true]) for (const fallback of ['', 'x', 'forbidden']) await record('tool', { error, fallback }, (input: any) => normalizeExecutionError(input.error, input.fallback));
   for (const field of ['message', 'code', 'type', 'errorType', 'status', 'statusCode']) {
     const signs = { message: 'forbidden', code: 'FORBIDDEN', type: 'InvalidProviderAPIKey', errorType: 'InvalidProviderAPIKey', status: 403, statusCode: 403 } as Record<string, unknown>;
     const sign = { [field]: signs[field] };
@@ -86,6 +89,7 @@ const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(399
     await record('settle', { content: 'failed', errorData: { statusCode: status } }, settle);
   }
   for (const content of LONG) for (const limit of [4000]) await record('truncate', { content, limit }, (input: any) => truncateToolResult(input.content, input.limit));
+  for (const size of [4000, 4001]) await record('tool', { error: 'e'.repeat(size), fallback: '' }, (input: any) => normalizeExecutionError(input.error, input.fallback));
   await record('tool', { error: { message: LONG[1] }, fallback: LONG[0] }, (input: any) => normalizeExecutionError(input.error, input.fallback));
   for (const kind of ['retry', 'replan', 'stop', undefined]) for (const success of [true, false]) for (const shape of [{ kind }, 'text', undefined]) await record('toolRetry', { success, error: shape }, async (input: any) => (await executeToolWithRetry(async () => input, { maxRetries: 2 })).attempts);
   for (let i = 0; i < rounds * 12; i++) {

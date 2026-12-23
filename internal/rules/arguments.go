@@ -113,8 +113,8 @@ func EffectiveManifests(state *js.Object) *js.Object {
 }
 
 func resourceOf(call *js.Object, argument any) string {
-	name, ok := argument.(string)
-	if !ok || name == "" {
+	name := js.AsString(argument)
+	if name == "" {
 		return ""
 	}
 	arguments, _ := js.Parse(js.AsString(call.Get("arguments")))

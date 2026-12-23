@@ -129,7 +129,7 @@ func NormalizeToolError(err any, fallback string) *js.Object {
 		}
 		return e.With("code", either(e.Get("code"), code), "kind", kind, "message", either(shortText(e.Get("message")), message))
 	}
-	return js.Obj("code", code, "kind", signal.toolKind(), "message", message)
+	return js.Obj("kind", signal.toolKind(), "message", message)
 }
 
 // refusal describes a call that was denied access, or is nil.
