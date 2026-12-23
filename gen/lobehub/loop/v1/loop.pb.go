@@ -349,6 +349,69 @@ func (x *ModelMessage) GetVersion() string {
 	return ""
 }
 
+// The history a turn was admitted with, or its replacement after compaction.
+type HistoryBaseline struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Digest   string                 `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	Messages []*ModelMessage        `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	// Live messages of this turn the snapshot already accounts for. The worker
+	// keeps their records and leaves them out of the next request.
+	CoveredIds    []string `protobuf:"bytes,3,rep,name=covered_ids,json=coveredIds,proto3" json:"covered_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HistoryBaseline) Reset() {
+	*x = HistoryBaseline{}
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HistoryBaseline) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HistoryBaseline) ProtoMessage() {}
+
+func (x *HistoryBaseline) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HistoryBaseline.ProtoReflect.Descriptor instead.
+func (*HistoryBaseline) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *HistoryBaseline) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *HistoryBaseline) GetMessages() []*ModelMessage {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *HistoryBaseline) GetCoveredIds() []string {
+	if x != nil {
+		return x.CoveredIds
+	}
+	return nil
+}
+
 type AcquireResponse struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	TurnId             string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
@@ -377,13 +440,16 @@ type AcquireResponse struct {
 	// Immutable source of an approval-created successor. Send with history_rev
 	// only as an owner hint. A viewer must still re-read the authorized state.
 	OriginActionId *string `protobuf:"bytes,21,opt,name=origin_action_id,json=originActionId,proto3,oneof" json:"origin_action_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Together with messages the same as HistoryBaseline.
+	Baseline      string   `protobuf:"bytes,23,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	CoveredIds    []string `protobuf:"bytes,24,rep,name=covered_ids,json=coveredIds,proto3" json:"covered_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AcquireResponse) Reset() {
 	*x = AcquireResponse{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -395,7 +461,7 @@ func (x *AcquireResponse) String() string {
 func (*AcquireResponse) ProtoMessage() {}
 
 func (x *AcquireResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -408,7 +474,7 @@ func (x *AcquireResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcquireResponse.ProtoReflect.Descriptor instead.
 func (*AcquireResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{3}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AcquireResponse) GetTurnId() string {
@@ -558,6 +624,20 @@ func (x *AcquireResponse) GetOriginActionId() string {
 	return ""
 }
 
+func (x *AcquireResponse) GetBaseline() string {
+	if x != nil {
+		return x.Baseline
+	}
+	return ""
+}
+
+func (x *AcquireResponse) GetCoveredIds() []string {
+	if x != nil {
+		return x.CoveredIds
+	}
+	return nil
+}
+
 type StreamModelRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	TurnId       string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
@@ -579,14 +659,17 @@ type StreamModelRequest struct {
 	AcceptEvidenceDelta bool `protobuf:"varint,14,opt,name=accept_evidence_delta,json=acceptEvidenceDelta,proto3" json:"accept_evidence_delta,omitempty"`
 	// After a handoff the full input still travels to the adapter. It may
 	// return a suffix only after verifying this earlier projected prefix.
-	EvidenceBase  *ProjectionCursor `protobuf:"bytes,15,opt,name=evidence_base,json=evidenceBase,proto3" json:"evidence_base,omitempty"`
+	EvidenceBase *ProjectionCursor `protobuf:"bytes,15,opt,name=evidence_base,json=evidenceBase,proto3" json:"evidence_base,omitempty"`
+	// Empty for an answer. "compaction" asks the host to shorten the history
+	// these messages come from. It reserves an attempt but yields no answer.
+	Purpose       string `protobuf:"bytes,16,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StreamModelRequest) Reset() {
 	*x = StreamModelRequest{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +681,7 @@ func (x *StreamModelRequest) String() string {
 func (*StreamModelRequest) ProtoMessage() {}
 
 func (x *StreamModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +694,7 @@ func (x *StreamModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamModelRequest.ProtoReflect.Descriptor instead.
 func (*StreamModelRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{4}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *StreamModelRequest) GetTurnId() string {
@@ -719,6 +802,13 @@ func (x *StreamModelRequest) GetEvidenceBase() *ProjectionCursor {
 	return nil
 }
 
+func (x *StreamModelRequest) GetPurpose() string {
+	if x != nil {
+		return x.Purpose
+	}
+	return ""
+}
+
 type TokenUsage struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	InputTokens  *uint64                `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3,oneof" json:"input_tokens,omitempty"`
@@ -738,7 +828,7 @@ type TokenUsage struct {
 
 func (x *TokenUsage) Reset() {
 	*x = TokenUsage{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +840,7 @@ func (x *TokenUsage) String() string {
 func (*TokenUsage) ProtoMessage() {}
 
 func (x *TokenUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +853,7 @@ func (x *TokenUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenUsage.ProtoReflect.Descriptor instead.
 func (*TokenUsage) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{5}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TokenUsage) GetInputTokens() uint64 {
@@ -861,7 +951,7 @@ type StreamModelResponse struct {
 
 func (x *StreamModelResponse) Reset() {
 	*x = StreamModelResponse{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -873,7 +963,7 @@ func (x *StreamModelResponse) String() string {
 func (*StreamModelResponse) ProtoMessage() {}
 
 func (x *StreamModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -886,7 +976,7 @@ func (x *StreamModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamModelResponse.ProtoReflect.Descriptor instead.
 func (*StreamModelResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{6}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StreamModelResponse) GetSeq() uint64 {
@@ -1020,7 +1110,7 @@ type ModelResult struct {
 
 func (x *ModelResult) Reset() {
 	*x = ModelResult{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1032,7 +1122,7 @@ func (x *ModelResult) String() string {
 func (*ModelResult) ProtoMessage() {}
 
 func (x *ModelResult) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1045,7 +1135,7 @@ func (x *ModelResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelResult.ProtoReflect.Descriptor instead.
 func (*ModelResult) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{7}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ModelResult) GetAttemptId() string {
@@ -1146,7 +1236,7 @@ type CommitRequest struct {
 
 func (x *CommitRequest) Reset() {
 	*x = CommitRequest{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1248,7 @@ func (x *CommitRequest) String() string {
 func (*CommitRequest) ProtoMessage() {}
 
 func (x *CommitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1261,7 @@ func (x *CommitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitRequest.ProtoReflect.Descriptor instead.
 func (*CommitRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{8}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CommitRequest) GetTurnId() string {
@@ -1286,7 +1376,7 @@ type CommitResponse struct {
 
 func (x *CommitResponse) Reset() {
 	*x = CommitResponse{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1298,7 +1388,7 @@ func (x *CommitResponse) String() string {
 func (*CommitResponse) ProtoMessage() {}
 
 func (x *CommitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1311,7 +1401,7 @@ func (x *CommitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitResponse.ProtoReflect.Descriptor instead.
 func (*CommitResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{9}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CommitResponse) GetCommittedRevision() uint64 {
@@ -1360,7 +1450,7 @@ type ConflictDetail struct {
 
 func (x *ConflictDetail) Reset() {
 	*x = ConflictDetail{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1372,7 +1462,7 @@ func (x *ConflictDetail) String() string {
 func (*ConflictDetail) ProtoMessage() {}
 
 func (x *ConflictDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1385,7 +1475,7 @@ func (x *ConflictDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConflictDetail.ProtoReflect.Descriptor instead.
 func (*ConflictDetail) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{10}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ConflictDetail) GetReason() string {
@@ -1436,7 +1526,7 @@ type RunRecord struct {
 
 func (x *RunRecord) Reset() {
 	*x = RunRecord{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[11]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1448,7 +1538,7 @@ func (x *RunRecord) String() string {
 func (*RunRecord) ProtoMessage() {}
 
 func (x *RunRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[11]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1461,7 +1551,7 @@ func (x *RunRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRecord.ProtoReflect.Descriptor instead.
 func (*RunRecord) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{11}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RunRecord) GetIterationNo() uint32 {
@@ -1611,7 +1701,7 @@ type DeviceBinding struct {
 
 func (x *DeviceBinding) Reset() {
 	*x = DeviceBinding{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1623,7 +1713,7 @@ func (x *DeviceBinding) String() string {
 func (*DeviceBinding) ProtoMessage() {}
 
 func (x *DeviceBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[12]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1636,7 +1726,7 @@ func (x *DeviceBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceBinding.ProtoReflect.Descriptor instead.
 func (*DeviceBinding) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{12}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *DeviceBinding) GetActionId() string {
@@ -1694,7 +1784,7 @@ type RecoveryDelta struct {
 
 func (x *RecoveryDelta) Reset() {
 	*x = RecoveryDelta{}
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1706,7 +1796,7 @@ func (x *RecoveryDelta) String() string {
 func (*RecoveryDelta) ProtoMessage() {}
 
 func (x *RecoveryDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_loop_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1719,7 +1809,7 @@ func (x *RecoveryDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoveryDelta.ProtoReflect.Descriptor instead.
 func (*RecoveryDelta) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{13}
+	return file_lobehub_loop_v1_loop_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RecoveryDelta) GetRuns() []*RunRecord {
@@ -1882,7 +1972,12 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	" \x01(\tR\tsignature\x12\x1a\n" +
 	"\bprovider\x18\v \x01(\tR\bprovider\x12\x1b\n" +
 	"\troute_ref\x18\f \x01(\tR\brouteRef\x12\x18\n" +
-	"\aversion\x18\r \x01(\tR\aversion\"\xba\x06\n" +
+	"\aversion\x18\r \x01(\tR\aversion\"\x85\x01\n" +
+	"\x0fHistoryBaseline\x12\x16\n" +
+	"\x06digest\x18\x01 \x01(\tR\x06digest\x129\n" +
+	"\bmessages\x18\x02 \x03(\v2\x1d.lobehub.loop.v1.ModelMessageR\bmessages\x12\x1f\n" +
+	"\vcovered_ids\x18\x03 \x03(\tR\n" +
+	"coveredIds\"\xf7\x06\n" +
 	"\x0fAcquireResponse\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x17\n" +
@@ -1908,10 +2003,13 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\x0eviewer_user_id\x18\x13 \x01(\tH\x01R\fviewerUserId\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"view_scope\x18\x14 \x01(\tR\tviewScope\x12-\n" +
-	"\x10origin_action_id\x18\x15 \x01(\tH\x02R\x0eoriginActionId\x88\x01\x01B\x0f\n" +
+	"\x10origin_action_id\x18\x15 \x01(\tH\x02R\x0eoriginActionId\x88\x01\x01\x12\x1a\n" +
+	"\bbaseline\x18\x17 \x01(\tR\bbaseline\x12\x1f\n" +
+	"\vcovered_ids\x18\x18 \x03(\tR\n" +
+	"coveredIdsB\x0f\n" +
 	"\r_workspace_idB\x11\n" +
 	"\x0f_viewer_user_idB\x13\n" +
-	"\x11_origin_action_idJ\x04\b\x16\x10\x17\"\xc2\x04\n" +
+	"\x11_origin_action_idJ\x04\b\x16\x10\x17\"\xdc\x04\n" +
 	"\x12StreamModelRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12\x1d\n" +
@@ -1933,7 +2031,8 @@ const file_lobehub_loop_v1_loop_proto_rawDesc = "" +
 	"\vplan_digest\x18\r \x01(\tR\n" +
 	"planDigest\x122\n" +
 	"\x15accept_evidence_delta\x18\x0e \x01(\bR\x13acceptEvidenceDelta\x12F\n" +
-	"\revidence_base\x18\x0f \x01(\v2!.lobehub.loop.v1.ProjectionCursorR\fevidenceBase\"\x94\x04\n" +
+	"\revidence_base\x18\x0f \x01(\v2!.lobehub.loop.v1.ProjectionCursorR\fevidenceBase\x12\x18\n" +
+	"\apurpose\x18\x10 \x01(\tR\apurpose\"\x94\x04\n" +
 	"\n" +
 	"TokenUsage\x12&\n" +
 	"\finput_tokens\x18\x01 \x01(\x04H\x00R\vinputTokens\x88\x01\x01\x12(\n" +
@@ -2093,70 +2192,72 @@ func file_lobehub_loop_v1_loop_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_loop_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_lobehub_loop_v1_loop_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_lobehub_loop_v1_loop_proto_goTypes = []any{
 	(*PreviewRequest)(nil),      // 0: lobehub.loop.v1.PreviewRequest
 	(*AcquireRequest)(nil),      // 1: lobehub.loop.v1.AcquireRequest
 	(*ModelMessage)(nil),        // 2: lobehub.loop.v1.ModelMessage
-	(*AcquireResponse)(nil),     // 3: lobehub.loop.v1.AcquireResponse
-	(*StreamModelRequest)(nil),  // 4: lobehub.loop.v1.StreamModelRequest
-	(*TokenUsage)(nil),          // 5: lobehub.loop.v1.TokenUsage
-	(*StreamModelResponse)(nil), // 6: lobehub.loop.v1.StreamModelResponse
-	(*ModelResult)(nil),         // 7: lobehub.loop.v1.ModelResult
-	(*CommitRequest)(nil),       // 8: lobehub.loop.v1.CommitRequest
-	(*CommitResponse)(nil),      // 9: lobehub.loop.v1.CommitResponse
-	(*ConflictDetail)(nil),      // 10: lobehub.loop.v1.ConflictDetail
-	(*RunRecord)(nil),           // 11: lobehub.loop.v1.RunRecord
-	(*DeviceBinding)(nil),       // 12: lobehub.loop.v1.DeviceBinding
-	(*RecoveryDelta)(nil),       // 13: lobehub.loop.v1.RecoveryDelta
-	(*Plan)(nil),                // 14: lobehub.loop.v1.Plan
-	(*ToolCall)(nil),            // 15: lobehub.loop.v1.ToolCall
-	(*Material)(nil),            // 16: lobehub.loop.v1.Material
-	(*Recovery)(nil),            // 17: lobehub.loop.v1.Recovery
-	(*ProjectionCursor)(nil),    // 18: lobehub.loop.v1.ProjectionCursor
-	(*RequestEvidence)(nil),     // 19: lobehub.loop.v1.RequestEvidence
-	(*Action)(nil),              // 20: lobehub.loop.v1.Action
-	(*InvokeToolRequest)(nil),   // 21: lobehub.loop.v1.InvokeToolRequest
-	(*InvokeToolResponse)(nil),  // 22: lobehub.loop.v1.InvokeToolResponse
-	(*ContextEstimate)(nil),     // 23: lobehub.loop.v1.ContextEstimate
+	(*HistoryBaseline)(nil),     // 3: lobehub.loop.v1.HistoryBaseline
+	(*AcquireResponse)(nil),     // 4: lobehub.loop.v1.AcquireResponse
+	(*StreamModelRequest)(nil),  // 5: lobehub.loop.v1.StreamModelRequest
+	(*TokenUsage)(nil),          // 6: lobehub.loop.v1.TokenUsage
+	(*StreamModelResponse)(nil), // 7: lobehub.loop.v1.StreamModelResponse
+	(*ModelResult)(nil),         // 8: lobehub.loop.v1.ModelResult
+	(*CommitRequest)(nil),       // 9: lobehub.loop.v1.CommitRequest
+	(*CommitResponse)(nil),      // 10: lobehub.loop.v1.CommitResponse
+	(*ConflictDetail)(nil),      // 11: lobehub.loop.v1.ConflictDetail
+	(*RunRecord)(nil),           // 12: lobehub.loop.v1.RunRecord
+	(*DeviceBinding)(nil),       // 13: lobehub.loop.v1.DeviceBinding
+	(*RecoveryDelta)(nil),       // 14: lobehub.loop.v1.RecoveryDelta
+	(*Plan)(nil),                // 15: lobehub.loop.v1.Plan
+	(*ToolCall)(nil),            // 16: lobehub.loop.v1.ToolCall
+	(*Material)(nil),            // 17: lobehub.loop.v1.Material
+	(*Recovery)(nil),            // 18: lobehub.loop.v1.Recovery
+	(*ProjectionCursor)(nil),    // 19: lobehub.loop.v1.ProjectionCursor
+	(*RequestEvidence)(nil),     // 20: lobehub.loop.v1.RequestEvidence
+	(*Action)(nil),              // 21: lobehub.loop.v1.Action
+	(*InvokeToolRequest)(nil),   // 22: lobehub.loop.v1.InvokeToolRequest
+	(*InvokeToolResponse)(nil),  // 23: lobehub.loop.v1.InvokeToolResponse
+	(*ContextEstimate)(nil),     // 24: lobehub.loop.v1.ContextEstimate
 }
 var file_lobehub_loop_v1_loop_proto_depIdxs = []int32{
-	14, // 0: lobehub.loop.v1.PreviewRequest.plan:type_name -> lobehub.loop.v1.Plan
+	15, // 0: lobehub.loop.v1.PreviewRequest.plan:type_name -> lobehub.loop.v1.Plan
 	2,  // 1: lobehub.loop.v1.PreviewRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	15, // 2: lobehub.loop.v1.ModelMessage.tool_calls:type_name -> lobehub.loop.v1.ToolCall
-	16, // 3: lobehub.loop.v1.ModelMessage.parts:type_name -> lobehub.loop.v1.Material
-	2,  // 4: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
-	14, // 5: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
-	17, // 6: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
-	2,  // 7: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
-	14, // 8: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
-	18, // 9: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
-	5,  // 10: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
-	15, // 11: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
-	19, // 12: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
-	5,  // 13: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
-	11, // 14: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
-	20, // 15: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
-	7,  // 16: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
-	2,  // 17: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
-	5,  // 18: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
-	2,  // 19: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
-	2,  // 20: lobehub.loop.v1.RunRecord.adopted:type_name -> lobehub.loop.v1.ModelMessage
-	11, // 21: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
-	2,  // 22: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
-	18, // 23: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
-	12, // 24: lobehub.loop.v1.RecoveryDelta.device_bindings:type_name -> lobehub.loop.v1.DeviceBinding
-	21, // 25: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
-	4,  // 26: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
-	0,  // 27: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
-	22, // 28: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
-	6,  // 29: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
-	23, // 30: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
-	28, // [28:31] is the sub-list for method output_type
-	25, // [25:28] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	16, // 2: lobehub.loop.v1.ModelMessage.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	17, // 3: lobehub.loop.v1.ModelMessage.parts:type_name -> lobehub.loop.v1.Material
+	2,  // 4: lobehub.loop.v1.HistoryBaseline.messages:type_name -> lobehub.loop.v1.ModelMessage
+	2,  // 5: lobehub.loop.v1.AcquireResponse.messages:type_name -> lobehub.loop.v1.ModelMessage
+	15, // 6: lobehub.loop.v1.AcquireResponse.plan:type_name -> lobehub.loop.v1.Plan
+	18, // 7: lobehub.loop.v1.AcquireResponse.recovery:type_name -> lobehub.loop.v1.Recovery
+	2,  // 8: lobehub.loop.v1.StreamModelRequest.messages:type_name -> lobehub.loop.v1.ModelMessage
+	15, // 9: lobehub.loop.v1.StreamModelRequest.plan:type_name -> lobehub.loop.v1.Plan
+	19, // 10: lobehub.loop.v1.StreamModelRequest.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	6,  // 11: lobehub.loop.v1.StreamModelResponse.usage:type_name -> lobehub.loop.v1.TokenUsage
+	16, // 12: lobehub.loop.v1.StreamModelResponse.tool_calls:type_name -> lobehub.loop.v1.ToolCall
+	20, // 13: lobehub.loop.v1.StreamModelResponse.evidence:type_name -> lobehub.loop.v1.RequestEvidence
+	6,  // 14: lobehub.loop.v1.ModelResult.usage:type_name -> lobehub.loop.v1.TokenUsage
+	12, // 15: lobehub.loop.v1.ModelResult.runs:type_name -> lobehub.loop.v1.RunRecord
+	21, // 16: lobehub.loop.v1.ModelResult.actions:type_name -> lobehub.loop.v1.Action
+	8,  // 17: lobehub.loop.v1.CommitRequest.result:type_name -> lobehub.loop.v1.ModelResult
+	2,  // 18: lobehub.loop.v1.RunRecord.response:type_name -> lobehub.loop.v1.ModelMessage
+	6,  // 19: lobehub.loop.v1.RunRecord.usage:type_name -> lobehub.loop.v1.TokenUsage
+	2,  // 20: lobehub.loop.v1.RunRecord.inputs:type_name -> lobehub.loop.v1.ModelMessage
+	2,  // 21: lobehub.loop.v1.RunRecord.adopted:type_name -> lobehub.loop.v1.ModelMessage
+	12, // 22: lobehub.loop.v1.RecoveryDelta.runs:type_name -> lobehub.loop.v1.RunRecord
+	2,  // 23: lobehub.loop.v1.RecoveryDelta.pending:type_name -> lobehub.loop.v1.ModelMessage
+	19, // 24: lobehub.loop.v1.RecoveryDelta.evidence_base:type_name -> lobehub.loop.v1.ProjectionCursor
+	13, // 25: lobehub.loop.v1.RecoveryDelta.device_bindings:type_name -> lobehub.loop.v1.DeviceBinding
+	22, // 26: lobehub.loop.v1.AdapterService.InvokeTool:input_type -> lobehub.loop.v1.InvokeToolRequest
+	5,  // 27: lobehub.loop.v1.AdapterService.StreamModel:input_type -> lobehub.loop.v1.StreamModelRequest
+	0,  // 28: lobehub.loop.v1.ContextService.Preview:input_type -> lobehub.loop.v1.PreviewRequest
+	23, // 29: lobehub.loop.v1.AdapterService.InvokeTool:output_type -> lobehub.loop.v1.InvokeToolResponse
+	7,  // 30: lobehub.loop.v1.AdapterService.StreamModel:output_type -> lobehub.loop.v1.StreamModelResponse
+	24, // 31: lobehub.loop.v1.ContextService.Preview:output_type -> lobehub.loop.v1.ContextEstimate
+	29, // [29:32] is the sub-list for method output_type
+	26, // [26:29] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_loop_proto_init() }
@@ -2168,9 +2269,9 @@ func file_lobehub_loop_v1_loop_proto_init() {
 	file_lobehub_loop_v1_control_proto_init()
 	file_lobehub_loop_v1_plan_proto_init()
 	file_lobehub_loop_v1_loop_proto_msgTypes[1].OneofWrappers = []any{}
-	file_lobehub_loop_v1_loop_proto_msgTypes[3].OneofWrappers = []any{}
-	file_lobehub_loop_v1_loop_proto_msgTypes[5].OneofWrappers = []any{}
-	file_lobehub_loop_v1_loop_proto_msgTypes[8].OneofWrappers = []any{
+	file_lobehub_loop_v1_loop_proto_msgTypes[4].OneofWrappers = []any{}
+	file_lobehub_loop_v1_loop_proto_msgTypes[6].OneofWrappers = []any{}
+	file_lobehub_loop_v1_loop_proto_msgTypes[9].OneofWrappers = []any{
 		(*CommitRequest_InlineDelta)(nil),
 		(*CommitRequest_DeltaRef)(nil),
 		(*CommitRequest_Result)(nil),
@@ -2181,7 +2282,7 @@ func file_lobehub_loop_v1_loop_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_loop_proto_rawDesc), len(file_lobehub_loop_v1_loop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
