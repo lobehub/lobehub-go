@@ -778,6 +778,7 @@ func TestTheModelPicksADevice(t *testing.T) {
 	pick.ManifestJson = strings.Replace(pick.ManifestJson, read.Identifier, "picker", 1)
 	r.Toolset.Tools, r.Toolset.EnabledIds = append(r.Toolset.Tools, pick), append(r.Toolset.EnabledIds, "picker")
 	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true,"scope":"workspace"},`, 1)
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"input":{`, `"input":{"contextReplay":{"actorId":"u","runtimeContext":{"environment":"auto","replyLanguage":""}},`, 1)
 	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
 		c, err := says("", `write {}`)(ctx, r)
 		obj(obj(c.ToolCalls[0]).Get("function")).Set("name", "picker____write____builtin")
@@ -793,6 +794,10 @@ func TestTheModelPicksADevice(t *testing.T) {
 	w.engine()
 	w.finished("done", "done")
 	w.equal(len(w.calls), 2)
+	for i, told := range []bool{false, true, true} {
+		asked := string(js.Stringify(w.requests[i].Payload.Get("messages")))
+		w.equal(strings.Contains(asked, `{\"environment\":\"auto\",\"deviceId\":\"laptop\",\"replyLanguage`), told)
+	}
 	runtime := must(js.Parse(w.calls[1].GetRuntimeJson())).(object)
 	device := obj(runtime.Get("device"))
 	w.equal(string(js.Stringify([]any{device.Get("id"), device.Get("workingDirectory"), device.Get("scope")})), `["laptop","/work","personal"]`)

@@ -85,6 +85,22 @@ func merge(into, patch object) object {
 // picked is the device the model chose while the turn ran, or nil.
 func (p *plan) picked() object { return obj(p.materials.Get("device")) }
 
+// tellDevice puts the device into what the model is told of the run, in the
+// order LobeHub writes it.
+func (p *plan) tellDevice() {
+	replay := obj(p.input().Get("contextReplay"))
+	told := obj(replay.Get("runtimeContext"))
+	if told == nil {
+		return
+	}
+	next := js.Obj()
+	if told.Has("environment") {
+		next.Set("environment", told.Get("environment"))
+	}
+	next.Set("deviceId", p.device.GetId()).Assign(told.Without("deviceId"))
+	p.materials.Set("input", p.input().With("contextReplay", replay.With("runtimeContext", next)))
+}
+
 func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*plan, error) {
 	p := &plan{start: start, route: start.GetRoute(), known: map[string]*loopv1.Tool{}}
 	var err error
@@ -101,6 +117,7 @@ func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*pl
 	p.device = start.GetToolset().GetDevice()
 	if picked := p.picked(); picked != nil {
 		p.device = &loopv1.Device{Id: str(picked.Get("id")), WorkingDirectory: str(obj(picked.Get("systemInfo")).Get("workingDirectory"))}
+		p.tellDevice()
 	}
 	set := start.GetToolset()
 	definitions := any([]any{})

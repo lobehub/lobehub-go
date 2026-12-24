@@ -186,6 +186,22 @@ that session.
 See [gateway deployment and routing](docs/gateway.md) for peer negotiation,
 authorization, relay draining and connection limits.
 
+The host asks a gateway that serves devices itself which ones are connected.
+The request carries `LOOP_DEVICE_RECEIPT_TOKEN` and names up to 64 devices that
+one user enrolled, either as personal ones or in the given workspace. The host
+checks who may see them.
+
+```sh
+curl -X POST "$GATEWAY/internal/v1/devices/presence" \
+  -H "Authorization: Bearer $LOOP_DEVICE_RECEIPT_TOKEN" \
+  -d '{"userId":"user","workspaceId":"","deviceIds":["laptop","studio"]}'
+# {"devices":[{"deviceId":"laptop","authority":"go","routeVersion":1,"sessionEpoch":7,"platform":"darwin","capabilities":{"loopMcpV1":true}}]}
+```
+
+Devices that are not listed are offline. A status of 503 means that the gateway
+could not find out, for example without Redis. Wait 3.5 seconds at most. A
+gateway with a device bridge does not have this route.
+
 ## Verify
 
 ```sh

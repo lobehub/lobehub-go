@@ -40,8 +40,10 @@ func (c Client) LookupMany(ctx context.Context, user, workspace string, ids []st
 	return res.Items, nil
 }
 
+const invalidCandidates = "invalid_candidates"
+
 func lookupMany(parent context.Context, r Request, call func(context.Context, packet) response) response {
-	invalid := response{Error: "invalid_candidates"}
+	invalid := response{Error: invalidCandidates}
 	if len(r.CandidateIDs) == 0 || len(r.CandidateIDs) > 64 || r.DeviceID != "" {
 		return invalid
 	}
