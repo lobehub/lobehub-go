@@ -12,7 +12,6 @@ const { formatSandboxStoragePromptVariables } = load(
   'packages/builtin-tool-cloud-sandbox/src/index.ts',
 );
 const { getShellSyntaxGuidance } = load('packages/builtin-tool-local-system/src/index.ts');
-const { PageAgentIdentifier } = load('packages/builtin-tool-page-agent/src/index.ts');
 const { ModelProvider } = load('packages/model-bank/src/const/modelProvider.ts');
 const { BOT_NO_REPLY_REASONS } = load('packages/types/src/index.ts');
 
@@ -20,7 +19,6 @@ const texts = {
   groupContext: groupContextTemplate,
   inlineVisuals: inlineVisualsPrompt,
   noReplyReasons: BOT_NO_REPLY_REASONS,
-  pageAgent: PageAgentIdentifier,
   providers: Object.values(ModelProvider),
   shellSyntax: getShellSyntaxGuidance(undefined),
   ...formatSandboxStoragePromptVariables(),

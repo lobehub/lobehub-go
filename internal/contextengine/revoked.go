@@ -104,7 +104,7 @@ func readDocumentIDs(identifier, api, arguments, state any) []string {
 		args = obj(parsed)
 	}
 	switch {
-	case identifier == "lobe-knowledge-base" && api == "readKnowledge":
+	case (identifier == "builtin-knowledge-base" || identifier == "lobe-knowledge-base") && api == "readKnowledge":
 		add(list(args.Get("fileIds"))...)
 		for _, file := range list(obj(state).Get("files")) {
 			add(obj(file).Get("fileId"))

@@ -42,6 +42,7 @@ const { ContextEngine } = load('packages/context-engine/src/pipeline.ts');
 const { contextReplayMessageIds, getSlicedMessages, withContextReplays } = load('packages/context-engine/src/index.ts');
 const { stripAssistantReasoningForReplay } = load('packages/agent-runtime/src/utils/replay.ts');
 const { extractSkillImportRoutes } = load('packages/context-engine/src/providers/SkillImportRouteInjector.ts');
+const { normalizeBuiltinToolIdentifier, renamedBuiltinTools } = load('packages/types/src/index.ts');
 const { createToolActivationResolver } = load('apps/server/src/modules/AgentRuntime/adapters/serverToolActivationContext.ts');
 const { createFrozenModelParamsProviders, resolveModelParams } = load('packages/mecha/src/modelParams/index.ts');
 // Not exported, so it is taken from the source.
@@ -178,7 +179,7 @@ const conversation = async (cases: Cases, name: string) => {
   cases.unwritten = cases.chance(0.4);
   const parts = cases.parts();
   const rich = cases.pick([0.03, 0.15, 0.15, 0.4]);
-  let input = cases.input(rich);
+  let input = { ...cases.input(rich), renamedTools: renamedBuiltinTools() };
   if (cases.linked) input = { ...input, enableHistoryCount: true, historyCount: 1 + cases.int(4) };
   if (cases.reading) input = { ...input, revokedDocumentReads: cases.pick([[{ agentId: 'agt_three', documentIds: ['doc_1'] }], [{ documentIds: [] }], cases.revokedReads()]) };
   const group = !!input.agentGroup;
@@ -249,7 +250,7 @@ const conversation = async (cases: Cases, name: string) => {
     messages = [...messages, ...cases.turn(group, size, invocationId, messages.at(-1)?.id, tools && cases.chance(0.7) ? tools.activate() : undefined)];
     const last = messages.findLast((message) => message.plugin?.apiName === 'activateTools');
     if (tools && last && !activated.some((step) => step.afterToolCallId === last.tool_call_id))
-      activated.push(...(last.pluginState?.activatedTools ?? []).filter((tool: Any) => !activated.some((step) => step.id === tool.identifier)).map((tool: Any) => ({ afterToolCallId: cases.chance(0.95) ? last.tool_call_id : undefined, id: tool.identifier })));
+      activated.push(...(last.pluginState?.activatedTools ?? []).map((tool: Any) => ({ identifier: normalizeBuiltinToolIdentifier(tool.identifier) })).filter((tool: Any) => !activated.some((step) => step.id === tool.identifier)).map((tool: Any) => ({ afterToolCallId: cases.chance(0.95) ? last.tool_call_id : undefined, id: tool.identifier })));
     if (tools && cases.chance(0.06)) tools.change();
     if (tools) input = { ...input, toolsConfig: tools.config() };
     if (cases.chance(0.4)) messages.push(cases.user(group));

@@ -455,7 +455,7 @@ func (e *engine) groupStages() []stage {
 				return s
 			}
 			orchestrates := func(tool object) bool {
-				if tool.Get("identifier") != "lobe-group-management" {
+				if identifier := tool.Get("identifier"); identifier != "builtin-group-management" && identifier != "lobe-group-management" {
 					return false
 				}
 				return slices.Contains([]any{"broadcast", "speak", "executeTask", "executeTasks"}, tool.Get("apiName"))

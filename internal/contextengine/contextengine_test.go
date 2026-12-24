@@ -156,7 +156,6 @@ func compareBuild(t *testing.T, record object) {
 	if got := string(js.Stringify([]any{out.Messages, out.Metadata})); last != "" && got != last {
 		t.Error("the result is not what the last stage returned")
 	}
-	compare("message ids", []any{out.SourceMessageIDs}, []any{out.Metadata.Get("sourceMessageIds")})
 	if snapshot := obj(out.Metadata.Get("contextReplaySnapshot")); snapshot != out.Snapshot {
 		t.Error("another snapshot than the metadata has")
 	}

@@ -169,7 +169,7 @@ func opensSkills(done ToolDone) bool {
 	}
 	api := done.Call.Get("apiName")
 	switch done.Call.Get("identifier") {
-	case "lobe-skill-store":
+	case "builtin-skill-store", "lobe-skill-store":
 		return api == "importFromMarket" || api == "importSkill"
 	case activatorTool:
 		return api == "activateTools" && len(array(get(done.Result, "state", "activatedSkills"))) > 0

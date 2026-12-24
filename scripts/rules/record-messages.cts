@@ -109,7 +109,7 @@ const unlocked = (input: any) => {
       return input.results.map((r: any) => files.applyAgentFileDiscovery(r, { blocked: input.blocked, seen, skillsToolAvailable: input.skillsTool }));
     });
     const unlocking = { operationToolSet: { manifestMap: { web: { w: 1 } }, ...maybe({ deferredManifestMap: () => maybe({ 'builtin-skills': () => ({ s: 1 }), mail: () => ({ m: 1 }) }, 0.8) }, 0.8) }, ...maybe({ activatedStepTools: () => some(2, () => ({ id: pick(['web', 'files']), manifest: { old: 1 } })), discoveredAgentFiles: reported }, 0.5) };
-    const results = some(3, () => ({ call: { ...call(), ...maybe({ identifier: () => pick(['lobe-skill-store', 'lobe-activator']), apiName: () => pick(['importSkill', 'importFromMarket', 'search', 'activateTools']) }, 0.5) }, result: { success: chance(0.8), state: { ...maybe({ agentFileDiscovery: reported }), ...maybe({ activatedTools: () => some(3, () => ({ identifier: pick(['web', 'files', 'mail']) })), activatedSkills: () => some(1, skill) }) } } }));
+    const results = some(3, () => ({ call: { ...call(), ...maybe({ identifier: () => pick(['builtin-skill-store', 'lobe-skill-store', 'lobe-activator']), apiName: () => pick(['importSkill', 'importFromMarket', 'search', 'activateTools']) }, 0.5) }, result: { success: chance(0.8), state: { ...maybe({ agentFileDiscovery: reported }), ...maybe({ activatedTools: () => some(3, () => ({ identifier: pick(['web', 'files', 'mail']) })), activatedSkills: () => some(1, skill) }) } } }));
     await record('unlock', { state: unlocking, results }, unlocked);
 
     await record('row', { call: tool, result: RESULTS(), refused: chance(0.2) }, storedRow);
