@@ -50,6 +50,13 @@ func (s *Service) Open(start *loopv1.StartRequest) engine.Record {
 		s.log.Error("a turn is not recorded: its trace has no valid place", "turn", start.GetTurnId())
 		return nil
 	}
+	// The model that was selected, which can differ from the one that serves.
+	var materials struct {
+		Model struct{ Requested struct{ Model string } }
+	}
+	if err := json.Unmarshal([]byte(start.GetContext().GetMaterialsJson()), &materials); err == nil && materials.Model.Requested.Model != "" {
+		a.Model = materials.Model.Requested.Model
+	}
 	r := &record{service: s, path: a.Path, turn: a.Operation, pool: newRecorded()}
 	r.about, _ = json.Marshal(a)
 	r.idle.L = &r.mu

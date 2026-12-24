@@ -153,6 +153,10 @@ func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*pl
 
 func (p *plan) input() object { return obj(p.materials.Get("input")) }
 
+// selected is the model a person selected when another one serves the turn, as
+// with Auto, or nil.
+func (p *plan) selected() object { return obj(obj(p.materials.Get("model")).Get("requested")) }
+
 func (p *plan) policy() *rules.Policy {
 	approval, more := p.approval, obj(p.materials.Get("policy"))
 	allow := make([]any, len(approval.GetAllowList()))
@@ -161,7 +165,7 @@ func (p *plan) policy() *rules.Policy {
 	}
 	out := &rules.Policy{
 		Intervention:     js.Obj("approvalMode", approval.GetMode(), "allowList", allow, "unattended", approval.GetUnattended()),
-		WorkingDirectory: p.device.GetWorkingDirectory(),
+		WorkingDirectory: str(more.Get("workingDirectory")), // The one set for the agent, not the one of its device.
 		HoldEmail:        more.Get("holdEmail") == true,
 		WidgetGrants:     list(more.Get("widgetGrants")),
 	}

@@ -70,6 +70,7 @@ type world struct {
 	denied    string
 	revoked   []string
 	images    []string
+	refreshed []object
 	noFiles   bool
 	snapshots map[string]object
 
@@ -190,6 +191,9 @@ func (w *world) internal(r *loopv1.ExecuteToolRequest, receive func(*loopv1.Exec
 			}
 		}
 		state = js.Obj("revoked", out)
+	case "refresh_materials":
+		w.refreshed = append(w.refreshed, arguments)
+		state = js.Obj("materialsPatch", js.Obj("toolRun", "merged"))
 	case "save_generated_image":
 		if w.noFiles {
 			return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{Content: "no storage"}}})
@@ -624,6 +628,28 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w.is(`true`, `SELECT to_jsonb(p.role = 'assistant' AND p.tools IS NOT NULL) FROM messages m JOIN messages p ON p.id = m.parent_id WHERE m.role = 'user' AND m.id <> 'q'`)
 }
 
+// The rich text of a message stays with it. Two messages that became one have
+// none, because neither describes the text of both.
+func TestSteerKeepsItsRichText(t *testing.T) {
+	const rich = `{"root":{"children":[],"type":"root"}}`
+	for name, want := range map[string]string{"one": rich, "one,two": `null`} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("", `read {}`), says("done")}
+			w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+				for _, text := range strings.Split(name, ",") {
+					w.signal(text, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{Id: text, Text: text, EditorDataJson: rich}}})
+				}
+				return gives("x")(ctx, r, receive)
+			}
+			w.start(w.request())
+			w.engine()
+			w.finished("done", "done")
+			w.is(want, `SELECT coalesce(editor_data, 'null') FROM messages WHERE role = 'user' AND id <> 'q'`)
+		})
+	}
+}
+
 // A message that joins the turn gets the limits on repeated calls anew.
 func TestSteerRenewsTheLimitsOnRepeatedCalls(t *testing.T) {
 	const before, after = 12, 12 // together more than the limit, alone less
@@ -695,7 +721,7 @@ func TestADeviceCall(t *testing.T) {
 	tool.Executor = "device"
 	w.ok(w.ledger("").SaveCatalog(context.Background(), "hash", []byte(`{"files":`+tool.ManifestJson+`}`)))
 	r.Toolset.CatalogHash, tool.ManifestJson = "hash", ""
-	r.Toolset.Device = &loopv1.Device{Id: "laptop", OwnerId: "u", WorkingDirectory: "/work"}
+	r.Toolset.Device = &loopv1.Device{Id: "laptop", WorkingDirectory: "/work"}
 	r.Limits = &loopv1.TurnLimits{ResultMaxLength: 500}
 	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true},`, 1)
 	stopped := make(chan error, 1)
@@ -915,6 +941,117 @@ func TestAsyncToolAnswersThroughASignal(t *testing.T) {
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: child says")
 	// Only calls that somebody waited for count, as in the previous engine.
 	w.is(`0`, `SELECT tool_calls FROM agent_operations WHERE id = 'op'`)
+}
+
+// What a member of the group said follows everything its supervisor did, also
+// what the supervisor did afterwards.
+func TestAMemberSpeaks(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`), says("", `read {}`), says("done")}
+	w.tools["read"] = gives("x")
+	w.tools["write"] = func(_ context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "child", ChildTurnId: "op2"}}})
+	}
+	w.start(w.request())
+	w.engine()
+	event(w, (*loopv1.TurnEvent).GetParked)
+	w.signal("r", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{
+		DispatchId: "a1/0", Content: "spoke", Success: true,
+		MessagesJson: `[{"id":"m1","role":"assistant","content":"I say 42.","agentId":"helper","parentId":"a1","createdAt":1767323046000,"metadata":{"orchestrationRole":"member"}}]`,
+	}}})
+	w.finished("done", "done")
+	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: spoke\nassistant: I say 42.")
+	w.equal(w.sent(2), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: spoke\nassistant:  +1\ntool: x\nassistant: I say 42.")
+	w.is(`0`, `SELECT count(*) FROM messages WHERE id = 'm1'`) // The host stored it.
+}
+
+// Tools that an earlier turn activated are there from the first request on.
+func TestToolsOfEarlierTurnsStayActivated(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `look {}`), says("done")}
+	w.replies[0] = func(context.Context, *Request) (*provider.Completion, error) {
+		return &provider.Completion{FinishReason: "tool_calls", ToolCalls: []object{js.Obj("function", js.Obj("arguments", "{}", "name", "more____look"), "id", "c", "type", "function")}}, nil
+	}
+	w.tools["look"] = gives("x")
+	r := w.request()
+	r.Toolset.Tools = append(r.Toolset.Tools, &loopv1.Tool{
+		Identifier: "more", Source: "builtin", Executor: "server",
+		ManifestJson: `{"identifier":"more","meta":{"title":"More"},"type":"builtin","api":[{"name":"look","description":"Looks","parameters":{"type":"object","properties":{}}}]}`,
+	})
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `{"input"`, `{"activatedStepTools":[{"activatedAtStep":0,"id":"more","source":"discovery"}],"input"`, 1)
+	estimate := &Engine{Config: Config{Snapshots: w, Names: rules.ToolNames{MaxLength: 64}, Now: time.Now, Mark: func() string { return "mark" }, Log: slog.Default()}}
+	with, err := estimate.Estimate(context.Background(), r)
+	w.ok(err)
+	fewer := proto.Clone(r).(*loopv1.StartRequest)
+	fewer.Context.MaterialsJson = w.request().Context.MaterialsJson
+	without, err := estimate.Estimate(context.Background(), fewer)
+	w.ok(err)
+	if with.GetInput() <= without.GetInput() {
+		t.Fatalf("the estimate %d misses the activated tool: %d without", with.GetInput(), without.GetInput())
+	}
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	var names []string
+	for _, tool := range list(w.requests[0].Payload.Get("tools")) {
+		names = append(names, str(obj(obj(tool).Get("function")).Get("name")))
+	}
+	w.equal(names, []string{"files____read____builtin", "files____write____builtin", "files____remove____builtin", "more____look"})
+	w.equal(w.calls[0].GetApiName(), "look")
+}
+
+// Auto picks a model for the request. Everything a person or the model itself
+// sees names the one that was selected.
+func TestTheSelectedModelIsShown(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("done")}
+	w.tools["read"] = gives("x")
+	r := w.request()
+	r.Context.MaterialsJson = strings.Replace(strings.Replace(r.Context.MaterialsJson, `"systemRole":"Be brief."`, `"systemRole":"Be brief. {{model}}"`, 1),
+		`"cards":[{"id":"m",`, `"cards":[{"id":"m","maxOutput":128000,"displayName":"The Real One",`, 1)
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"model":{`, `"model":{"requested":{"model":"auto","modelDisplayName":"Auto","cards":[{"id":"auto","providerId":"p"}]},`, 1)
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.requests), 2)
+	for _, sent := range w.requests {
+		w.equal(sent.Route.GetModel(), "m")
+		w.equal(sent.Payload.Get("model"), "m")
+		w.equal(sent.Payload.Has("max_tokens"), false) // The card of the selected model decides.
+		if text := string(js.Stringify(sent.Payload.Get("messages"))); strings.Contains(text, "The Real One") {
+			t.Fatal("the model reads what serves it: ", text)
+		}
+	}
+	w.is(`["auto"]`, `SELECT jsonb_agg(DISTINCT model) FROM messages WHERE role = 'assistant'`)
+	w.is(`"auto"`, `SELECT model FROM agent_operations WHERE id = 'op'`)
+	for _, u := range w.shown {
+		if u.Kind == "stream_start" {
+			w.equal(obj(u.Data).Get("model"), "auto")
+		}
+	}
+}
+
+// Results that arrive together each know the plan from before. The host puts
+// their changes together.
+func TestChangesOfOneRoundAreMerged(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {"path":"a"}`, `read {"path":"b"}`), says("", `read {"path":"c"}`), says("done")}
+	w.tools["read"] = func(_ context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		path := str(must(js.Parse(r.GetArgumentsJson())).(object).Get("path"))
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{
+			Content: path, Success: true, MaterialsPatchJson: `{"toolRun":"` + path + `"}`,
+		}}})
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.refreshed), 1) // One change alone needs no merging.
+	patches := string(js.Stringify(w.refreshed[0].Get("patches")))
+	if patches != `[{"toolRun":"a"},{"toolRun":"b"}]` && patches != `[{"toolRun":"b"},{"toolRun":"a"}]` {
+		t.Fatal(patches)
+	}
+	last := must(js.Parse(w.calls[2].GetRuntimeJson())).(object)
+	w.equal(last.Get("run"), "merged")
 }
 
 func TestFinishEarly(t *testing.T) {

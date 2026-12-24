@@ -114,6 +114,7 @@ func (t *turn) load(ctx context.Context) error {
 		t.talk.Base = list(t.plan.input().Get("messages"))
 	}
 	if t.Next == "" {
+		t.activate()
 		t.Next, t.Parent = asking, start.GetUserMessageId()
 		if start.GetAssistantMessageId() != "" {
 			t.Answers, t.Answer = 1, start.GetAssistantMessageId()
@@ -123,6 +124,16 @@ func (t *turn) load(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// activate restores the tools that earlier turns activated.
+func (t *turn) activate() {
+	manifests := obj(t.plan.tools.Get("manifestMap"))
+	for _, tool := range list(t.plan.materials.Get("activatedStepTools")) {
+		t.Activated = append(t.Activated, obj(tool).With("manifest", manifests.Get(str(obj(tool).Get("id")))))
+	}
+	// A trace shows what the turn itself activated.
+	t.Trace.Tools = len(t.Activated)
 }
 
 func unreadable(err error) error {

@@ -89,6 +89,7 @@ type UserMessage struct {
 	ParentID  string
 	Content   string
 	Metadata  json.RawMessage
+	Editor    json.RawMessage
 	Files     []string
 	CreatedAt time.Time
 }
@@ -337,11 +338,15 @@ func (s *Store) AddUserMessages(ctx context.Context, t Turn, messages []UserMess
 			if err != nil {
 				return err
 			}
+			editor, err := cleanJSON(m.Editor)
+			if err != nil {
+				return err
+			}
 			content := clean(m.Content)
 			if err := q.OpenUserMessage(ctx, db.OpenUserMessageParams{
 				ID: m.ID, Content: &content, ParentID: opt(m.ParentID), UserID: t.UserID, WorkspaceID: t.WorkspaceID,
 				AgentID: t.AgentID, GroupID: t.GroupID, TopicID: &t.TopicID, ThreadID: t.ThreadID,
-				Metadata: meta, CreatedAt: m.CreatedAt,
+				Metadata: meta, EditorData: editor, CreatedAt: m.CreatedAt,
 			}); err != nil {
 				return err
 			}
