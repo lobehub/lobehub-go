@@ -16,7 +16,6 @@ const { chance, int, load, maybe, pick, record, rounds, some } = createRequire(i
 const server = 'apps/server/src/services';
 const { ToolExecutionService } = load(`${server}/toolExecution/index.ts`);
 const { BuiltinToolsExecutor } = load(`${server}/toolExecution/builtin.ts`);
-const { settleFailedResult } = load(`${server}/toolExecution/normalizeExecutionError.ts`);
 const { detectUnboundedSearch, buildUnboundedSearchResult } = load(`${server}/toolExecution/serverRuntimes/unboundedSearch.ts`);
 const { buildAgentFileScanRequest } = load(`${server}/toolExecution/serverRuntimes/agentFileDiscovery.ts`);
 const { completeDeferredShell } = load(`${server}/agentRuntime/AgentRuntimeService/asyncShellResult.ts`);
@@ -157,15 +156,11 @@ const call = async (input: any) => {
   reply = input.reply;
   const payload = { apiName: input.api, arguments: input.arguments, id: 'tc1', identifier: input.identifier, type: input.identifier.startsWith('lobe-') ? 'builtin' : 'mcp' };
   const builtins = new BuiltinToolsExecutor(undefined, 'u1');
-  let result: any;
-  if (input.scope.workspaceId && input.shared && input.device.id) {
-    // With a database the whole service would want a whole conversation in it.
-    result = await builtins.execute(payload, contextOf(input, { serverDB }));
-    if (!result.success) result = settleFailedResult(result);
-  } else {
-    const service = new ToolExecutionService({ builtinToolsExecutor: builtins, mcpService: undefined });
-    result = await service.executeTool(payload, contextOf(input, {}));
-  }
+  // With a database the whole service would want a whole conversation in it.
+  const shared = input.scope.workspaceId && input.shared && input.device.id;
+  const executor = shared ? { execute: (tool: any, context: any) => builtins.execute(tool, { ...context, serverDB }) } : builtins;
+  const service = new ToolExecutionService({ builtinToolsExecutor: executor, mcpService: undefined });
+  const result = await service.executeTool(payload, contextOf(input, {}));
   const { content, error, state, success } = result;
   return { result: { content, error, state, success }, sent: sent && { apiName: sent.apiName, arguments: JSON.parse(sent.arguments.trim() || 'null'), identifier: sent.identifier } };
 };
