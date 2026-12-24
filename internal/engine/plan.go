@@ -177,6 +177,7 @@ func (p *plan) policy() *rules.Policy {
 		WorkingDirectory: str(more.Get("workingDirectory")), // The one set for the agent, not the one of its device.
 		HoldEmail:        more.Get("holdEmail") == true,
 		WidgetGrants:     list(more.Get("widgetGrants")),
+		Renamed:          obj(p.input().Get("renamedTools")),
 	}
 	if approval.BlacklistJson != nil {
 		value, _ := js.Parse(approval.GetBlacklistJson())

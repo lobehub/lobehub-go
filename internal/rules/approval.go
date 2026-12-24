@@ -3,6 +3,7 @@ package rules
 import (
 	_ "embed"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -42,6 +43,9 @@ type Policy struct {
 	Widgets map[DryRun]*js.Object
 	// WidgetGrants is the user's `widgetDryRunGrants`.
 	WidgetGrants []any
+	// Renamed maps the former identifiers of tools to the present ones. An
+	// approval remembered under either name counts.
+	Renamed *js.Object
 }
 
 // Approval is the decision on one call.
@@ -144,15 +148,28 @@ func needsApproval(call *js.Object, arguments, config any, known bool, mode any,
 		return false, "", nil
 	case !known:
 		return true, "", nil
-	case include(array(policy.Intervention.Get("allowList")), ToolKey(call)):
+	case policy.remembered(call):
 		return false, "", nil
 	}
 	return mode == "allow-list" || decided != "never", "", nil
 }
 
-// ToolKey is how an allow list names an API.
-func ToolKey(call *js.Object) string {
-	return text(call.Get("identifier"), "/", call.Get("apiName"))
+// remembered reports whether the user's allow list names the API of a call.
+func (p *Policy) remembered(call *js.Object) bool {
+	key := p.present(text(call.Get("identifier"), "/", call.Get("apiName")))
+	return slices.ContainsFunc(array(p.Intervention.Get("allowList")), func(item any) bool {
+		name, ok := item.(string)
+		return ok && p.present(name) == key
+	})
+}
+
+// present is an `identifier/apiName` key under the tool's present identifier.
+func (p *Policy) present(key string) string {
+	identifier, api, found := strings.Cut(key, "/")
+	if name, ok := p.Renamed.Get(identifier).(string); ok && found {
+		return name + "/" + api
+	}
+	return key
 }
 
 func blacklisted(blacklist []any, policy string, arguments any) (bool, error) {
