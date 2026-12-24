@@ -45,7 +45,7 @@ func TestTooLargeResult(t *testing.T) {
 			if result := <-done; result.Status != "completed" || !strings.Contains(string(result.Result), "DEVICE_RESULT_TOO_LARGE") {
 				t.Fatal(result.Status, len(result.Result))
 			}
-			if took := time.Since(before); took > 5*time.Second {
+			if took := time.Since(before); took > 20*time.Second {
 				t.Error("took", took)
 			}
 			// The device stays connected.

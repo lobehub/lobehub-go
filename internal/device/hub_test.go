@@ -103,13 +103,24 @@ func (f *fixture) read(t *testing.T, ws *websocket.Conn, kind string) map[string
 	return m
 }
 
+// device connects as a device does: it tries again when it is turned away, which
+// happens while a call is still being written to its previous connection.
 func (f *fixture) device(t *testing.T) (*websocket.Conn, Request) {
 	t.Helper()
-	ws := f.dial(t, "/ws?userId=alice&deviceId=laptop&platform=test", "")
-	if err := send(f.ctx, ws, envelope{Type: "auth", TokenType: "jwt", Token: f.ticket(t, owner, "")}); err != nil {
-		t.Fatal(err)
+	var ws *websocket.Conn
+	var ack map[string]any
+	for ; ack == nil; time.Sleep(10 * time.Millisecond) {
+		ws = f.dial(t, "/ws?userId=alice&deviceId=laptop&platform=test", "")
+		if err := send(f.ctx, ws, envelope{Type: "auth", TokenType: "jwt", Token: f.ticket(t, owner, "")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wsjson.Read(f.ctx, ws, &ack); err != nil && f.ctx.Err() != nil {
+			t.Fatal(err)
+		}
 	}
-	ack := f.read(t, ws, "auth_success")
+	if ack["type"] != "auth_success" {
+		t.Fatal(ack)
+	}
 	epoch := uint64(ack["sessionEpoch"].(float64))
 	return ws, Request{Target: owner, OperationID: "op", ActionID: "act", DispatchID: "disp", ToolCallID: "tool", SessionEpoch: epoch, ToolName: "query", Identifier: "local", Arguments: json.RawMessage(`{"n":1}`), DeadlineMS: time.Now().Add(time.Minute).UnixMilli()}
 }
