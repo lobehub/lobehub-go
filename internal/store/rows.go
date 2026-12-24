@@ -9,8 +9,9 @@ import (
 	"github.com/lobehub/lobehub-go/internal/store/db"
 )
 
-// Placeholder is the content of an answer that has not been written yet.
-const Placeholder = "..."
+// FirstAnswer is the content of the empty answer that LobeHub writes before a
+// turn starts. Later answers start out empty.
+const FirstAnswer = "..."
 
 // Progress is what the turn itself has used so far.
 type Progress struct {
@@ -140,7 +141,7 @@ func (s *Store) OpenAnswer(ctx context.Context, t Turn, a NewAnswer) error {
 }
 
 func openAnswer(ctx context.Context, q *db.Queries, t Turn, a NewAnswer, meta []byte) error {
-	content := Placeholder
+	content := ""
 	return q.OpenAnswer(ctx, db.OpenAnswerParams{
 		ID: a.ID, Content: &content, ParentID: opt(a.ParentID), UserID: t.UserID,
 		WorkspaceID: t.WorkspaceID, AgentID: t.AgentID, GroupID: t.GroupID, TopicID: &t.TopicID,
@@ -361,7 +362,6 @@ func (s *Store) AddUserMessages(ctx context.Context, t Turn, messages []UserMess
 // DropAnswer removes an answer nothing was written to.
 func (s *Store) DropAnswer(ctx context.Context, t Turn, id string) error {
 	return s.write(ctx, t, rowsOnly, func(q *db.Queries) error {
-		content := Placeholder
-		return q.DeleteEmptyAnswer(ctx, db.DeleteEmptyAnswerParams{ID: id, Content: &content})
+		return q.DeleteEmptyAnswer(ctx, id)
 	})
 }

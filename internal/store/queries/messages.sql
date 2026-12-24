@@ -88,4 +88,4 @@ VALUES (@id, 'user', @content, @parent_id, @user_id, @workspace_id, @agent_id, @
 ON CONFLICT (id) DO NOTHING;
 
 -- name: DeleteEmptyAnswer :exec
-DELETE FROM messages WHERE id = @id AND role = 'assistant' AND content = @content AND tools IS NULL;
+DELETE FROM messages WHERE id = @id AND role = 'assistant' AND content IN ('', '...') AND tools IS NULL;

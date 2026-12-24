@@ -144,6 +144,10 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 	if offer.Discovery != nil {
 		input.Set("toolDiscoveryConfig", t.discovery(offer.Discovery))
 	}
+	// The list lives in the results of the tools that change it.
+	if todos := rules.LatestTodos(messages, t.nowText()); todos != nil {
+		input.Set("planTodo", js.Obj("enabled", true).Assign(obj(input.Get("planTodo"))).Set("todos", todos))
+	}
 	if todo := obj(input.Get("planTodo")); todo != nil {
 		input.Set("planTodo", todo.With("injectTodos", contextengine.InjectTodos(shown, t.Step-1)))
 	}
@@ -166,7 +170,7 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 		summary := plan.start.GetCompression().GetSummaryRoute()
 		summaryCard, _ := parseObject(summary.GetCardJson(), "model card")
 		if compress := rules.ChooseCompression(rules.CompressionInput{
-			Accounting: accounting, Messages: messages, Previews: previews, Window: window, Model: model, PendingID: t.Answer,
+			Accounting: accounting, Messages: t.withFirstAnswer(messages), Previews: previews, Window: window, Model: model, PendingID: t.Answer,
 			Summarizer: rules.Model{Provider: summary.GetProvider(), ID: summary.GetModel()},
 			ModelRate:  rules.InputRate(card.Get("pricing")), SummarizerRate: rules.InputRate(summaryCard.Get("pricing")),
 			Now: float64(t.millis()),
@@ -617,6 +621,7 @@ func (t *turn) answered(ctx context.Context, p *prompt, completion *provider.Com
 		Answer: t.Answer, Sent: js.Array(out.ToolCalls), Calls: js.Array(out.Calls), Refused: refused, Offered: p.offer.Names(),
 	}
 	t.Parent, t.Answer, t.Call, t.Failed, t.Next, t.Begun, t.Summarized = t.Answer, "", nil, 0, acting, false, false
+	t.Fresh = false
 	t.change.Progress = true
 	return nil
 }
@@ -638,9 +643,10 @@ func (t *turn) keepAnswer(message object, thrown object) {
 		row.Set("error", thrown)
 	}
 	t.put(row)
+	// The usage has a column of its own.
 	answer := &store.Answer{
 		ID: t.Answer, Tools: rawOf(message.Get("tools")), Reasoning: rawOf(message.Get("reasoning")), Search: rawOf(message.Get("search")),
-		Usage: rawOf(obj(message.Get("metadata")).Get("usage")), Metadata: rawOf(metadata), Error: rawOf(thrown), Model: t.model().ID, Provider: t.model().Provider,
+		Usage: rawOf(obj(message.Get("metadata")).Get("usage")), Metadata: rawOf(metadata.Without("usage")), Error: rawOf(thrown), Model: t.model().ID, Provider: t.model().Provider,
 	}
 	if content, ok := message.Get("content").(string); ok {
 		answer.Content = &content

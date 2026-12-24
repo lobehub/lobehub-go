@@ -151,6 +151,21 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	return true, nil
 }
 
+// lastDecisions applies what people decided before the turn was stopped. A call
+// they allowed does not start any more, but a refusal and its reason stay.
+func (t *turn) lastDecisions(ctx context.Context) error {
+	if t.Round == nil || len(t.Decisions) == 0 {
+		return nil
+	}
+	for i := range t.Round.Steps {
+		if s := &t.Round.Steps[i]; s.Cards != nil && !s.Done {
+			_, err := t.decide(ctx, i)
+			return err
+		}
+	}
+	return nil
+}
+
 func countBatch(answered map[*card]*loopv1.SignalRequest, resolution string) (n int) {
 	for _, signal := range answered {
 		if signal.GetDecision().GetResolutionId() == resolution {
@@ -167,6 +182,7 @@ func newRunOf(p place) *run { return &run{place: p, Attempt: 1} }
 func (t *turn) newRun() {
 	t.Step, t.Begun, t.Guard, t.Forced, t.Unresolved, t.Summarized, t.Before = 0, false, nil, "", 0, false, t.Progress.Cost
 	t.Track = tracking{Reported: t.Track.Reported}
+	t.Fresh = true
 }
 
 func (t *turn) decisionMark(d *loopv1.Decision, status string) object {

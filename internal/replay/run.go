@@ -67,19 +67,23 @@ type Request struct {
 
 // Turn is the result of one line of input. It follows its requests.
 type Turn struct {
-	Record   string           `json:"record"`
-	V        int              `json:"v"`
-	Engine   string           `json:"engine"`
-	Line     int              `json:"line"`
-	Commit   string           `json:"commit,omitempty"`
-	Op       string           `json:"op,omitempty"`
-	Status   string           `json:"status"`
-	Requests int              `json:"requests"`
-	End      *End             `json:"end,omitempty"`
-	Missing  []string         `json:"missing"`
-	Problems []string         `json:"problems"`
-	Warnings []string         `json:"warnings"`
-	Error    *offline.Failure `json:"error,omitempty"`
+	Record   string `json:"record"`
+	V        int    `json:"v"`
+	Engine   string `json:"engine"`
+	Line     int    `json:"line"`
+	Commit   string `json:"commit,omitempty"`
+	Op       string `json:"op,omitempty"`
+	Status   string `json:"status"`
+	Requests int    `json:"requests"`
+	End      *End   `json:"end,omitempty"`
+	// Rows are the messages the turn wrote, in that order, as they are stored in
+	// the end. Groups are its summaries.
+	Rows     []json.RawMessage `json:"rows,omitempty"`
+	Groups   []json.RawMessage `json:"groups,omitempty"`
+	Missing  []string          `json:"missing"`
+	Problems []string          `json:"problems"`
+	Warnings []string          `json:"warnings"`
+	Error    *offline.Failure  `json:"error,omitempty"`
 }
 
 // End is how the engine left the turn.
@@ -172,6 +176,7 @@ func (config Config) replay(ctx context.Context, line string, number int) (done 
 	err = p.play(ctx)
 	done.requests = p.requests
 	turn.Requests, turn.End = len(p.requests), p.end
+	turn.Rows, turn.Groups = table(p.rows.rows), table(p.rows.groups)
 	turn.Missing = append(turn.Missing, p.missing...)
 	turn.Problems = append(turn.Problems, p.problems...)
 	turn.Warnings = append(turn.Warnings, p.warnings...)

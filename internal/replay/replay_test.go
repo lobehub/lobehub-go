@@ -296,6 +296,27 @@ func TestTurns(t *testing.T) {
 }
 
 // The answer of an earlier turn's question starts a turn of its own.
+// What a person decided before they stopped the turn stays. An allowed call that
+// did not start does not run any more.
+func TestADecisionAndThenAStop(t *testing.T) {
+	for kind, want := range map[string]string{
+		"reject_continue": "rejected User reject this tool calling with reason: because",
+		"approve":         "aborted Tool execution was aborted by user.",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			got := play(t, Config{}, recording(round("a1", 0, says("may I?", `remove c1 {}`), `"toolResults":[{"toolCallId":"c1","messageId":"t1"}]`), `{"at":1767323105000,"before":[`+decision(kind, "t1")+`,{"stop":{}}]}`))[0]
+			rows, _ := js.AsArray(got.turn.Get("rows"))
+			card := js.AsObject(rows[slices.IndexFunc(rows, func(row any) bool { return js.AsObject(row).Get("id") == "t1" })])
+			if state := js.AsString(at(card, "plugin.intervention").Get("status")) + " " + js.AsString(card.Get("content")); state != want {
+				t.Errorf("the card is %s\nwant %s", state, want)
+			}
+			if status := at(got.turn, "end").Get("status"); status != "interrupted" || len(got.requests) != 1 {
+				t.Errorf("the turn is %v after %d requests", status, len(got.requests))
+			}
+		})
+	}
+}
+
 func TestATurnThatBeginsWithADecision(t *testing.T) {
 	input := recording(round("a2", 1, says("done"), ""))
 	input.Set("toolResults", []any{parse(gives("c1", "t1", "removed"))}).Set("snapshots", js.Obj("a0", nil))
@@ -421,6 +442,24 @@ func TestAnActivationIsPlannedInTheMessages(t *testing.T) {
 	}
 	if !strings.Contains(payloads.String(), `"toolActivationContext":{"additions":[{`) {
 		t.Fatal(payloads.String())
+	}
+}
+
+// Several calls of one step can change the context. The host merges what they
+// say, and the recording has its answer.
+func TestChangesOfSeveralCallsAreMerged(t *testing.T) {
+	changed := func(call, row, role string) string {
+		return strings.Replace(gives(call, row, "x"), `"success":true`, `"success":true,"contextChanges":{"input":{"systemRole":"`+role+`"}}`, 1)
+	}
+	turn := func(more string) *js.Object {
+		return recording(round("a1", 0, says("", read, `write c2 {}`), results(changed("c1", "t1", "One."), changed("c2", "t2", "Two."))+more), round("a2", 2, says("done"), ""))
+	}
+	got := play(t, Config{}, turn(`,"contextChanges":{"input":{"systemRole":"Both."}}`), turn(""))
+	if status := got[0].turn.Get("status"); status != Replayed || len(got[0].requests) != 2 || !strings.HasPrefix(told(got[0].requests[1]), "system: Both.") {
+		t.Errorf("got %s", js.Stringify(got[0].turn))
+	}
+	if missing := texts(got[1].turn.Get("missing")); missing != "iterations[0].contextChanges" {
+		t.Errorf("missing %q", missing)
 	}
 }
 

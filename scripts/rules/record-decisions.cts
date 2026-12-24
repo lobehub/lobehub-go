@@ -1,4 +1,4 @@
-/** Tool names and what the agent decides after a reply, a tool or an abort. */
+/** Tool names and what the agent decides after a reply or a tool. */
 const { FALSY, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
 const { ToolNameResolver, setToolNameMaxLength } = load('packages/context-engine/src/engine/tools/ToolNameResolver.ts');
@@ -57,13 +57,6 @@ const history = () => {
   return messages;
 };
 
-const abort = async (input: any) => {
-  const next: any = await decide({ config: {}, context: { phase: 'tool_result', payload: { parentMessageId: 'p' } }, state: { ...input, status: 'interrupted' } });
-  if (next.type === 'finish') return null;
-  const { existingToolMessageIds: rows, toolsCalling } = next.payload;
-  return { rows: toolsCalling.map((call: any) => rows[call.id] ?? null), toolsCalling };
-};
-
 (async () => {
   for (const raw of ['', undefined, '0', '64', ' 20', '-1', '+7', '12abc', 'abc', '1.9', '\u00a030', '- 5']) await record('nameLength', { raw }, (input: any) => parseToolNameMaxLength(input.raw) ?? 64);
   for (const identifier of IDENTIFIERS)
@@ -97,7 +90,6 @@ const abort = async (input: any) => {
     for (const row of [{ id: empty }, { plugin: empty }, { plugin: { id: empty } }, { tool_call_id: empty }, { pluginIntervention: { status: 'pending', batchId: empty } }, { pluginIntervention: { status: 'pending', operationId: empty } }, { pluginIntervention: { status: 'pending', batchId: empty, operationId: empty } }]) {
       const messages = [{ id: 'a', role: 'assistant', tools: [{ id: 'c' }] }, { ...waiting, ...row }];
       await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
-      await record('abort', { messages }, abort);
     }
   }
   for (const calls of [[{ id: 'c' }], [{ id: 'c' }, { id: 'd' }]]) await record('reply', { config: {}, context: { phase: 'llm_result', payload: { hasToolsCalling: false, parentMessageId: 'p', result: { content: '', tool_calls: calls }, toolsCalling: [] } }, state: { messages: [], plan: {}, operationToolSet: { manifestMap: {}, tools: [] } }, maxLength: 64 }, decide);
@@ -133,7 +125,6 @@ const abort = async (input: any) => {
 
     const messages = history();
     await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
-    await record('abort', { messages }, abort);
   }
   process.exit(0);
 })();

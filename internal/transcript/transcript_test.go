@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"compress/gzip"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -100,6 +101,15 @@ func TestSummariesCoverWhatOthersSaid(t *testing.T) {
 	}
 	if got := ids(conversation.Messages()); got != "q a1 m1 " {
 		t.Fatal(got)
+	}
+	// Of two that spoke side by side, the one that began first comes first.
+	for _, m := range []string{`{"id":"m4","createdAt":1767323000200}`, `{"id":"m3","createdAt":1767323000100}`} {
+		both := &Transcript{Base: conversation.Base, Rows: slices.Clone(conversation.Rows[:2])}
+		both.Put(Join(read(m)))
+		both.Put(Join(read(`{"id":"m5","createdAt":1767323000150}`)))
+		if got, want := ids(both.Messages()), map[string]string{"m4": "q a1 m5 m4 ", "m3": "q a1 m3 m5 "}[js.AsString(read(m).Get("id"))]; got != want {
+			t.Fatal(got, want)
+		}
 	}
 	if got := ids(conversation.Flat()); got != "q a1 t1 m1 t2 m2 a2 " {
 		t.Fatal(got)

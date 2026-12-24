@@ -50,6 +50,9 @@ type state struct {
 	Answers int    `json:"answers"`
 	Answer  string `json:"answer,omitempty"`
 	Parent  string `json:"parent"`
+	// Fresh is set until the first reply of the turn, and of what follows a
+	// decision.
+	Fresh bool `json:"fresh,omitempty"`
 	// Summarized is set for the request after a compression, which is sent
 	// without asking whether to compress.
 	Summarized bool               `json:"summarized,omitempty"`
@@ -208,8 +211,9 @@ const (
 func rowPart(i int) string { return fmt.Sprintf("%s%08d", rowPrefix, i) }
 
 // put adds a row to the conversation, or replaces it, and saves it with the
-// next change.
+// next change. The next request shows it as a reader of the database sees it.
 func (t *turn) put(row object) {
+	row = obj(store.Kept(row, js.Stringify(row)))
 	before := len(t.talk.Rows)
 	t.talk.Put(row)
 	at := before

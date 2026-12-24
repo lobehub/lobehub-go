@@ -735,6 +735,29 @@ func TestStopWhileAToolRuns(t *testing.T) {
 	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
 }
 
+// A card of an earlier turn that nobody answered is not part of this one.
+func TestAStopLeavesTheCardsOfEarlierTurns(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`INSERT INTO messages (id, role, content, user_id, topic_id, parent_id) VALUES ('a0', 'assistant', 'may I?', 'u', 'tpc', NULL), ('t0', 'tool', '', 'u', 'tpc', 'a0')`)
+	w.exec(`INSERT INTO message_plugins (id, user_id, tool_call_id, identifier, api_name, arguments, type, intervention) VALUES ('t0', 'u', 'c0', 'files', 'remove', '{}', 'builtin', '{"status":"pending"}')`)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, _ func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	r := w.request()
+	call := `{"id":"c0","identifier":"files","apiName":"remove","arguments":"{}","type":"builtin"}`
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, `"messages":[`, `"messages":[`+
+		`{"id":"a0","role":"assistant","content":"may I?","tools":[`+call+`],"createdAt":1767323000000,"updatedAt":1767323000000},`+
+		`{"id":"t0","role":"tool","content":"","parentId":"a0","tool_call_id":"c0","plugin":`+call+`,"pluginIntervention":{"status":"pending"},"createdAt":1767323000001,"updatedAt":1767323000001},`, 1)
+	w.start(r)
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	w.is(`{"content":"","status":"pending"}`, `SELECT jsonb_build_object('content', m.content, 'status', p.intervention -> 'status') FROM messages m JOIN message_plugins p USING (id) WHERE m.id = 't0'`)
+	w.is(`"aborted"`, `SELECT intervention -> 'status' FROM message_plugins WHERE id <> 't0'`)
+}
+
 func TestADeviceCall(t *testing.T) {
 	w := newWorld(t)
 	r := w.request()
@@ -1587,6 +1610,30 @@ func TestLongHistoryIsSummarized(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The empty answer counts towards the summary, but it must not follow itself.
+func TestTheAnswerAfterTheFirstSummary(t *testing.T) {
+	w := newWorld(t)
+	var parents []string
+	w.look = func(u Update) {
+		if data, ok := u.Data.(object); ok && u.Kind == "stream_start" {
+			parents = append(parents, js.AsString(obj(data.Get("assistantMessage")).Get("parentId")))
+		}
+	}
+	w.start(w.long(func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		if r.Summary {
+			return says("they talked")(ctx, r)
+		}
+		return says("done")(ctx, r)
+	}))
+	w.engine()
+	w.finished("done", "done")
+	w.is(`"they talked"`, `SELECT content FROM message_groups`)
+	for _, parent := range parents {
+		w.equal(parent != "a1" && parent != "", true)
+	}
+	w.equal(len(parents) > 0, true)
 }
 
 func child(state string) tool {

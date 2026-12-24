@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -34,8 +35,11 @@ func (t *turn) compress(ctx context.Context) error {
 	t.openStep(modelStep)
 	messages := t.talk.Messages()
 	keep := rules.KeepRecentTokens(rules.CompressionThreshold(t.window(), messages))
-	plan := rules.PlanSummary(messages, t.talk.Flat(), threadOf(t), keep)
-	if plan == nil {
+	plan := rules.PlanSummary(t.withFirstAnswer(messages), t.withFirstAnswer(t.talk.Flat()), threadOf(t), keep)
+	if plan != nil && plan.ParentID == t.Answer {
+		plan.ParentID = t.Parent
+	}
+	if plan == nil || len(plan.MessageIDs)+len(plan.SourceGroupIDs) == 0 {
 		return t.compressed(ctx, t.Parent)
 	}
 	if t.Summary == nil {
@@ -80,6 +84,20 @@ func (t *turn) compress(ctx context.Context) error {
 	t.happened(modelStep, js.Obj("error", errorOf(cause), "type", "compression_error"))
 	t.write(write{Ungroup: s.ID})
 	return t.compressed(ctx, t.Parent)
+}
+
+// withFirstAnswer adds the empty answer LobeHub wrote before a turn started or
+// went on after a decision. Its sizes and counts include that row; answers
+// opened later are not in them. Messages that joined since come after it.
+func (t *turn) withFirstAnswer(rows []any) []any {
+	if t.Answer == "" || !t.Fresh {
+		return rows
+	}
+	at := len(rows)
+	for at > 0 && obj(rows[at-1]).Get("role") == "user" && obj(obj(rows[at-1]).Get("metadata")).Get("steer") == true {
+		at--
+	}
+	return slices.Insert(slices.Clone(rows), at, any(js.Obj("id", t.Answer, "role", "assistant", "content", store.FirstAnswer)))
 }
 
 // failedAttempt reports an error that is about the summary and not the turn.

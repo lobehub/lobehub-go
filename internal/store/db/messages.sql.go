@@ -56,16 +56,11 @@ func (q *Queries) CorrectCall(ctx context.Context, arg CorrectCallParams) error 
 }
 
 const deleteEmptyAnswer = `-- name: DeleteEmptyAnswer :exec
-DELETE FROM messages WHERE id = $1 AND role = 'assistant' AND content = $2 AND tools IS NULL
+DELETE FROM messages WHERE id = $1 AND role = 'assistant' AND content IN ('', '...') AND tools IS NULL
 `
 
-type DeleteEmptyAnswerParams struct {
-	ID      string
-	Content *string
-}
-
-func (q *Queries) DeleteEmptyAnswer(ctx context.Context, arg DeleteEmptyAnswerParams) error {
-	_, err := q.db.Exec(ctx, deleteEmptyAnswer, arg.ID, arg.Content)
+func (q *Queries) DeleteEmptyAnswer(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteEmptyAnswer, id)
 	return err
 }
 
