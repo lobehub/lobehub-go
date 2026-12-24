@@ -132,13 +132,14 @@ func newAxis(n int, shrink float64) *axis {
 	return a
 }
 
-// fused is set by tests with images from an arm64 machine. There libvips rounds
-// once where x86-64, which LobeHub runs on, rounds the product too. That moves
-// a sample when it lies exactly between two phases.
-var fused = false
+// arm is set by tests with images from an arm64 machine. LobeHub runs on
+// x86-64, and that is what the code repeats everywhere. On arm64 libvips rounds
+// a product and a sum only once, which moves a sample that lies exactly between
+// two phases, and libwebp scales with 31 bits instead of 32.
+var arm = false
 
 func multiplyAdd(a, b, c float64) float64 {
-	if fused {
+	if arm {
 		return math.FMA(a, b, c)
 	}
 	// The conversion keeps the compiler from doing the same on arm64.

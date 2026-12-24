@@ -5,14 +5,21 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
+	"math/bits"
 )
 
 // loaded is a decoded image with 8 or 16 bits a sample. It has one band when it
 // is gray, three with colors, and four when the file has an alpha channel, even
 // one that hides nothing.
 type loaded struct {
+	size   image.Point
+	format string
 	narrow raster[uint8]
 	wide   raster[uint16]
+	frame  *webpFrame  // of a WebP, instead of the two
+	planes image.Image // of a JPEG, which may be read smaller
+	colors *conversion
 }
 
 // fit makes the image smaller, so that its long edge is at most edge.
@@ -20,7 +27,39 @@ func (l *loaded) fit(edge int) *pixels {
 	if l.wide.row != nil {
 		return fit(l.wide, edge)
 	}
-	return fit(l.narrow, edge)
+	source := l.narrow
+	switch size := sizeOnLoad(l.format, l.size, edge); {
+	case l.frame != nil && size != l.size && l.frame.scales:
+		source = l.frame.scaled(size.X, size.Y)
+	case l.frame != nil:
+		source = l.frame.raster()
+	case size != l.size:
+		source = rasterOf(halved(l.planes, l.size, size), false).narrow
+	}
+	return fit(l.colors.on(source), edge)
+}
+
+// sizeOnLoad is the size in which sharp reads an image that has to fit an edge.
+// A WebP gets its new size at once, and a large JPEG becomes smaller by a power
+// of two, so that at least a factor of two is left.
+func sizeOnLoad(format string, size image.Point, edge int) image.Point {
+	across, down := shrinkOf(size.X, size.Y, edge)
+	shrink := min(across, down)
+	switch {
+	case format == "webp" && shrink > 1:
+		scale := 1 / shrink
+		small := image.Pt(int(math.RoundToEven(float64(size.X)*scale)), int(math.RoundToEven(float64(size.Y)*scale)))
+		if small.X > 0 && small.Y > 0 {
+			return small
+		}
+	case format == "jpeg" && shrink >= 3:
+		by := 1 << min(bits.Len(uint(shrink))-1, 3)
+		if int(shrink) == by {
+			by /= 2
+		}
+		return image.Pt(max(size.X/by, 1), max(size.Y/by, 1))
+	}
+	return size
 }
 
 func fit[T sample](source raster[T], edge int) *pixels {
@@ -62,7 +101,19 @@ func byteOf[T sample](v T) uint8 {
 	return uint8(uint16(v) >> 8)
 }
 
-func load(m image.Image, alpha bool) *loaded {
+func load(m image.Image, data []byte, format string) *loaded {
+	out := &loaded{}
+	if frame, ok := m.(*webpFrame); ok {
+		out.frame, out.size = frame, frame.size
+	} else {
+		out = rasterOf(m, hasAlpha(data, format, m))
+		out.size, out.planes = m.Bounds().Size(), m
+	}
+	out.format, out.colors = format, newConversion(profileOf(data))
+	return out
+}
+
+func rasterOf(m image.Image, alpha bool) *loaded {
 	b := m.Bounds()
 	narrow := raster[uint8]{width: b.Dx(), height: b.Dy(), bands: 3}
 	wide := raster[uint16]{width: b.Dx(), height: b.Dy(), bands: 3}
@@ -118,7 +169,7 @@ func load(m image.Image, alpha bool) *loaded {
 	}
 	plain := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(plain, plain.Rect, m, b.Min, draw.Src)
-	return load(plain, alpha)
+	return rasterOf(plain, alpha)
 }
 
 // unpack reads samples of two bytes from pixels of size bytes.
@@ -160,6 +211,73 @@ func colorRows(m *image.YCbCr) func(y int, out []uint8) {
 			to[2] = limited(l + 116130*u)
 		}
 	}
+}
+
+// halved reads the planes of a JPEG smaller. libjpeg leaves out the parts of
+// the cosine transform that vanish in the mean of neighbors, so those means are
+// the same. It takes half of a plane that already has half the size.
+func halved(m image.Image, size, small image.Point) image.Image {
+	by := 1
+	for max(size.X/by, 1) != small.X || max(size.Y/by, 1) != small.Y {
+		by *= 2
+	}
+	switch m := m.(type) {
+	case *image.Gray:
+		return &image.Gray{Pix: means(m.Pix, m.Stride, small, by), Stride: small.X, Rect: image.Rectangle{Max: small}}
+	case *image.YCbCr:
+		out := &image.YCbCr{Y: means(m.Y, m.YStride, small, by), YStride: small.X, SubsampleRatio: m.SubsampleRatio, Rect: image.Rectangle{Max: small}}
+		chroma := small
+		switch m.SubsampleRatio {
+		case image.YCbCrSubsampleRatio444:
+		case image.YCbCrSubsampleRatio420:
+			by /= 2
+			out.SubsampleRatio = image.YCbCrSubsampleRatio444
+		case image.YCbCrSubsampleRatio422:
+			chroma.X = (small.X + 1) / 2
+		case image.YCbCrSubsampleRatio440:
+			chroma.Y = (small.Y + 1) / 2
+		default:
+			return smaller(m, small, by)
+		}
+		out.Cb, out.Cr, out.CStride = means(m.Cb, m.CStride, chroma, by), means(m.Cr, m.CStride, chroma, by), chroma.X
+		return out
+	}
+	return smaller(m, small, by)
+}
+
+// smaller reads an image with rare planes.
+func smaller(m image.Image, small image.Point, by int) image.Image {
+	source := rasterOf(m, false).narrow
+	a := &axis{in: source.width, out: small.X, box: by}
+	out := image.NewNRGBA(image.Rectangle{Max: small})
+	resample(source, &axis{in: source.height, out: small.Y, box: by, step: 1}, &axis{in: a.in, out: a.out, box: by, step: 1}, func(y int, row []uint8) {
+		for x := range small.X {
+			to := out.Pix[y*out.Stride+4*x:][:4]
+			copy(to[:3], row[x*source.bands:])
+			to[3] = 255
+		}
+	})
+	return out
+}
+
+// means makes one sample of a square. The last squares may reach into the
+// padding of a plane, but not beyond it.
+func means(plane []uint8, stride int, size image.Point, by int) []uint8 {
+	out := make([]uint8, size.X*size.Y)
+	rows := (len(plane) + stride - 1) / stride
+	for y := range size.Y {
+		for x := range size.X {
+			sum := 0
+			for i := range by {
+				row := plane[min(y*by+i, rows-1)*stride:]
+				for k := range by {
+					sum += int(row[min(x*by+k, stride-1, len(row)-1)])
+				}
+			}
+			out[y*size.X+x] = uint8((sum + by*by/2) / (by * by))
+		}
+	}
+	return out
 }
 
 func limited(v int32) uint8 { return uint8(min(max(v>>16, 0), 255)) }
@@ -241,6 +359,10 @@ func hasAlpha(data []byte, format string, m image.Image) bool {
 	case "jpeg":
 		return false
 	case "tiff":
+		switch m.(type) {
+		case *image.NRGBA, *image.NRGBA64:
+			return true
+		}
 		m, ok := m.(interface{ Opaque() bool })
 		return !ok || !m.Opaque()
 	case "gif":
@@ -258,17 +380,6 @@ func hasAlpha(data []byte, format string, m image.Image) bool {
 			}
 		}
 		return false
-	case "webp":
-		for name, chunk := range webPChunks(data) {
-			switch {
-			case name == "VP8X" && len(chunk) > 0:
-				return chunk[0]&0x10 != 0
-			case name == "VP8L" && len(chunk) > 4:
-				return chunk[4]&0x10 != 0
-			case name == "VP8 ":
-				return false
-			}
-		}
 	}
 	return true
 }
