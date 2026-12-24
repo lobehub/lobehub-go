@@ -39,6 +39,9 @@ func (t *turn) ask(ctx context.Context) error {
 	if t.leaving() {
 		return t.handOver(ctx)
 	}
+	if err := t.switchModel(ctx); err != nil {
+		return err
+	}
 	t.begin()
 	if t.Answer == "" {
 		if err := t.openAnswer(ctx); err != nil {
