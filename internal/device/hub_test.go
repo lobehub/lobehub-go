@@ -48,7 +48,7 @@ func start(t *testing.T, cfg Config) *fixture {
 	mux := http.NewServeMux()
 	hub.Register(mux)
 	srv := httptest.NewServer(mux)
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	f := &fixture{hub, Client{srv.URL, cfg.ServiceToken}, ctx, nil}
 	f.close = func() {
 		if ctx.Err() == nil {

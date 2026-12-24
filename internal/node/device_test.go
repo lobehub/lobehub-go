@@ -18,8 +18,8 @@ import (
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/durable"
-	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/gateway"
+	"github.com/lobehub/lobehub-go/internal/rules"
 )
 
 // laptop is a device of the user at the real gateway.
