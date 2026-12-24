@@ -16,18 +16,20 @@ SELECT
     WHERE t.id = $2
       AND t.is_deleted IS NOT TRUE AND a.is_deleted IS NOT TRUE
       -- A sub-agent works in the topic of another agent, and a group has several.
-      AND ($3::boolean OR t.agent_id = a.id OR t.group_id IS NOT NULL)
-      AND ($4::text IS NULL OR t.sender_id = $4)
-      AND CASE WHEN $5::text IS NULL
-        THEN t.workspace_id IS NULL AND a.workspace_id IS NULL AND t.user_id = $6 AND a.user_id = $6
-        ELSE t.workspace_id = $5 AND a.workspace_id = $5 END
+      -- An agent that was mentioned in the topic answers in a thread of its own.
+      AND ($3::boolean OR t.agent_id = a.id OR t.group_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM threads h WHERE h.id = $4 AND h.topic_id = t.id AND h.agent_id = a.id))
+      AND ($5::text IS NULL OR t.sender_id = $5)
+      AND CASE WHEN $6::text IS NULL
+        THEN t.workspace_id IS NULL AND a.workspace_id IS NULL AND t.user_id = $7 AND a.user_id = $7
+        ELSE t.workspace_id = $6 AND a.workspace_id = $6 END
   ) AS conversation,
-  ($7::text IS NULL OR EXISTS (
+  ($4::text IS NULL OR EXISTS (
     SELECT 1 FROM threads h
-    WHERE h.id = $7 AND h.topic_id = $2 AND h.is_deleted IS NOT TRUE
-      AND CASE WHEN $5::text IS NULL
-        THEN h.workspace_id IS NULL AND h.user_id = $6
-        ELSE h.workspace_id = $5 END
+    WHERE h.id = $4 AND h.topic_id = $2 AND h.is_deleted IS NOT TRUE
+      AND CASE WHEN $6::text IS NULL
+        THEN h.workspace_id IS NULL AND h.user_id = $7
+        ELSE h.workspace_id = $6 END
   ))::boolean AS thread,
   ($8::text IS NULL OR EXISTS (
     SELECT 1 FROM agent_shares s
@@ -39,10 +41,10 @@ type ReadAccessParams struct {
 	AgentID     string
 	TopicID     string
 	Child       bool
+	ThreadID    *string
 	VisitorID   *string
 	WorkspaceID *string
 	UserID      string
-	ThreadID    *string
 	ShareID     *string
 }
 
@@ -58,10 +60,10 @@ func (q *Queries) ReadAccess(ctx context.Context, arg ReadAccessParams) (ReadAcc
 		arg.AgentID,
 		arg.TopicID,
 		arg.Child,
+		arg.ThreadID,
 		arg.VisitorID,
 		arg.WorkspaceID,
 		arg.UserID,
-		arg.ThreadID,
 		arg.ShareID,
 	)
 	var i ReadAccessRow
@@ -237,8 +239,8 @@ WITH member AS (
     AND p.code IN ('ai_model:invoke:all', 'ai_model:invoke:owner', 'agent:update:all')
 ), agent AS (
   SELECT $3::text AS id
-  -- A sub-agent also needs the agent whose topic it works in.
-  UNION SELECT t.agent_id FROM topics t WHERE $4::boolean AND t.id = $5 AND t.agent_id IS NOT NULL
+  -- Whoever works in the topic of another agent also needs that one.
+  UNION SELECT t.agent_id FROM topics t WHERE ($4::boolean OR t.group_id IS NULL) AND t.id = $5 AND t.agent_id IS NOT NULL
 ), used AS (
   SELECT 'agent' AS type, agent.id FROM agent
   UNION SELECT 'agentGroup', $6::text WHERE $6::text IS NOT NULL

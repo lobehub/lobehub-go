@@ -6,7 +6,9 @@ SELECT
     WHERE t.id = @topic_id
       AND t.is_deleted IS NOT TRUE AND a.is_deleted IS NOT TRUE
       -- A sub-agent works in the topic of another agent, and a group has several.
-      AND (@child::boolean OR t.agent_id = a.id OR t.group_id IS NOT NULL)
+      -- An agent that was mentioned in the topic answers in a thread of its own.
+      AND (@child::boolean OR t.agent_id = a.id OR t.group_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM threads h WHERE h.id = sqlc.narg(thread_id) AND h.topic_id = t.id AND h.agent_id = a.id))
       AND (sqlc.narg(visitor_id)::text IS NULL OR t.sender_id = sqlc.narg(visitor_id))
       AND CASE WHEN sqlc.narg(workspace_id)::text IS NULL
         THEN t.workspace_id IS NULL AND a.workspace_id IS NULL AND t.user_id = @user_id AND a.user_id = @user_id
@@ -40,8 +42,8 @@ WITH member AS (
     AND p.code IN ('ai_model:invoke:all', 'ai_model:invoke:owner', 'agent:update:all')
 ), agent AS (
   SELECT @agent_id::text AS id
-  -- A sub-agent also needs the agent whose topic it works in.
-  UNION SELECT t.agent_id FROM topics t WHERE @child::boolean AND t.id = @topic_id AND t.agent_id IS NOT NULL
+  -- Whoever works in the topic of another agent also needs that one.
+  UNION SELECT t.agent_id FROM topics t WHERE (@child::boolean OR t.group_id IS NULL) AND t.id = @topic_id AND t.agent_id IS NOT NULL
 ), used AS (
   SELECT 'agent' AS type, agent.id FROM agent
   UNION SELECT 'agentGroup', sqlc.narg(group_id)::text WHERE sqlc.narg(group_id)::text IS NOT NULL
