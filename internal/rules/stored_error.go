@@ -12,6 +12,7 @@ import (
 
 const (
 	unnamedError = "AgentRuntimeError"
+	agentError   = "HeteroAgentRuntimeError"
 	maxStack     = 1000
 	// A message is looked for this many layers below the error.
 	maxErrorDepth = 5
@@ -221,7 +222,12 @@ func withSpec(e *js.Object) *js.Object {
 		kind = refined
 	}
 	if _, spec := loadErrorCodes().spec(kind); spec != nil {
-		return e.Assign(spec).Set("type", kind)
+		known := e.Without("errorRef")
+		// The reference of the type the error had would name another failure.
+		if ref := e.Get("errorRef"); js.Truthy(ref) && kind == e.Get("type") {
+			known.Set("errorRef", ref)
+		}
+		return known.Assign(spec).Set("type", kind)
 	}
 	if kind == "403" {
 		return withRefusal(e)
@@ -256,9 +262,25 @@ func withRefusal(e *js.Object) *js.Object {
 // withAgentFailure adds what is known about a failure of a local CLI agent.
 func withAgentFailure(e *js.Object) *js.Object {
 	t, body := loadStoredErrors(), js.AsObject(e.Get("body"))
-	if !include(t.agents, body.Get("agentType")) {
-		return e
+	var known *js.Object
+	local := include(t.agents, body.Get("agentType"))
+	if local {
+		if body, known = t.failure(e, body); known != nil {
+			e = e.With("body", body)
+		}
 	}
+	if known == nil {
+		if kind := e.Get("type"); kind != agentError && (!local || kind != unnamedError) {
+			return e
+		}
+		known = js.AsObject(t.kinds.Get("agent_failed"))
+	}
+	return e.Clone().Assign(js.AsObject(known.Get("spec"))).Set("type", agentError)
+}
+
+// failure classifies the failure and completes the body the chat explains it
+// with. It returns nil when nothing tells the kind.
+func (t storedErrorTables) failure(e, body *js.Object) (*js.Object, *js.Object) {
 	details, window := js.AsObject(body.Get("details")).Clone(), ""
 	kind := js.AsString(details.Get("kind"))
 	if !t.kinds.Has(kind) {
@@ -277,7 +299,7 @@ func withAgentFailure(e *js.Object) *js.Object {
 	}
 	known := js.AsObject(t.kinds.Get(kind))
 	if known == nil {
-		return e
+		return nil, nil
 	}
 	guide, message := known.Get("guideCode"), body.Get("message")
 	if _, ok := message.(string); !ok {
@@ -290,7 +312,7 @@ func withAgentFailure(e *js.Object) *js.Object {
 	if window != "" && js.AsObject(body.Get("rateLimitInfo")) == nil {
 		body.Set("rateLimitInfo", js.Obj("rateLimitType", window, "status", "rejected"))
 	}
-	return e.With("body", body).Assign(js.AsObject(known.Get("spec"))).Set("type", unnamedError)
+	return body, known
 }
 
 func matchesAny(patterns []*js.Regexp, text string) bool {

@@ -38,7 +38,7 @@ const row = (role: string, parentId: string | null, more: object) => ({
 
 const usage = () => {
   const out: any = {};
-  for (const key of ['totalInputTokens', 'totalOutputTokens', 'totalTokens', 'inputCachedTokens', 'cost', 'credits'])
+  for (const key of ['totalInputTokens', 'totalOutputTokens', 'totalTokens', 'inputCachedTokens', 'inputWriteCacheTokens1h', 'cost', 'credits'])
     if (chance(0.6)) out[key] = key === 'cost' ? int(1000) / 1e5 : int(5000);
   return out;
 };

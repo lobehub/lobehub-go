@@ -58,7 +58,8 @@ func (u *Upstream) prepare(ctx context.Context, request *engine.Request, route *
 		Catalog: u.Catalog,
 		Version: u.Version,
 	}}
-	if most, ok := options.Get("maxRetries").(float64); ok {
+	// The runtime for Copilot does not know the option.
+	if most, ok := options.Get("maxRetries").(float64); ok && api != "githubcopilot" {
 		ch.retries = int(most)
 	}
 	if api == "opencodecodingplan" {

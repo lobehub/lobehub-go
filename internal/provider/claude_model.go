@@ -78,15 +78,21 @@ func (m *claudeModel) is55OrLater() bool {
 	return m.in("opus", "sonnet") && (m.major > 5 || m.major == 5 && m.minor >= 5)
 }
 
-func isAlwaysThinkingClaude(model string) bool {
+// IsAlwaysThinkingClaude reports whether thinking cannot be turned off.
+func IsAlwaysThinkingClaude(model string) bool {
 	m := parseClaudeModel(model)
 	return m != nil && (m.in("fable", "mythos") && m.major >= 5 || m.is55OrLater())
 }
 
-func omitsThinkingDisplay(model string) bool {
+// rejectsThinkingBudget is rejectsManualThinkingBudget: adaptive thinking is the
+// only kind these models take.
+func rejectsThinkingBudget(model string) bool {
 	m := parseClaudeModel(model)
 	return m != nil && (m.major >= 5 || m.family == "opus" && m.major == 4 && m.minor >= 7)
 }
+
+// omitsThinkingDisplay holds for the same models.
+func omitsThinkingDisplay(model string) bool { return rejectsThinkingBudget(model) }
 
 var commonEfforts = []string{"low", "medium", "high"}
 

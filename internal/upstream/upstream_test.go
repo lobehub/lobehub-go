@@ -208,11 +208,9 @@ func TestTheBodyIsToldBeforeItLeaves(t *testing.T) {
 }
 
 func TestSingleAttempt(t *testing.T) {
-	for _, api := range []string{"openai", "anthropic", "githubcopilot"} {
+	for _, api := range []string{"openai", "anthropic"} {
 		u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 429, "busy") })
-		_, err := u.Call(t.Context(), ask(u.route(api, `{"maxRetries":0}`, js.Obj(
-			"apiKey", "sk-one", "copilotToken", "kept", "copilotTokenExpiresAt", float64(time.Now().Add(time.Hour).UnixMilli()),
-		))), none)
+		_, err := u.Call(t.Context(), ask(u.route(api, `{"maxRetries":0}`, js.Obj("apiKey", "sk-one"))), none)
 		if failure := failureOf(t, err); failure.Status != 429 || len(w.said) != 1 {
 			t.Errorf("%s: %+v after %d requests", api, failure, len(w.said))
 		}
@@ -232,6 +230,10 @@ func TestNextChannel(t *testing.T) {
 		{"begun", func(out http.ResponseWriter) {
 			_, _ = io.WriteString(out, `data: {"id":"c","choices":[{"index":0,"delta":{"content":"hel"}}]}`+"\n\n"+`data: {"error":{"message":"quota"}}`+"\n\n")
 		}, "one", "hel"},
+		// Another channel would think just as long.
+		{"thought up to the limit", func(out http.ResponseWriter) {
+			_, _ = io.WriteString(out, `data: {"id":"c","choices":[{"index":0,"delta":{"content":""},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+		}, "one", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			u, w, _ := lonely(t, nil, func(out http.ResponseWriter, r *http.Request) {

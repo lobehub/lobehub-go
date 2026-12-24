@@ -23,13 +23,13 @@ const TOOLS: [string, string[]][] = [
   ['lobe-activator', ['activateTools', 'activateSkill']],
   ['builtin-skills', ['activateSkill', 'readReference']],
   ['lobe-skills', ['activateSkill']],
-  ['lobe-knowledge-base', ['readKnowledge', 'searchKnowledgeBase']],
+  ['builtin-knowledge-base', ['readKnowledge', 'searchKnowledgeBase']],
   ['lobe-agent-documents', ['readDocument', 'createDocument', 'listDocuments']],
-  ['lobe-attachments', ['readAttachment']],
+  ['builtin-attachments', ['readAttachment']],
   ['lobe-agent', ['createTodos', 'updateTodos', 'clearTodos', 'createPlan']],
-  ['lobe-group-management', ['broadcast', 'speak', 'executeTask', 'executeTasks', 'vote']],
-  ['lobe-page-agent', ['modifyNodes']],
-  ['lobe-skill-store', ['importSkill', 'importFromMarket']],
+  ['builtin-group-management', ['broadcast', 'speak', 'executeTask', 'executeTasks', 'vote']],
+  ['builtin-page-agent', ['modifyNodes']],
+  ['builtin-skill-store', ['importSkill', 'importFromMarket']],
   ['lobe-a2ui', ['render']],
   ['builtin-agent-mail', ['sendMail']],
   ['my mcp/server', ['do it', 'a-very-long-api-name-that-goes-over-the-limit-of-names']],
@@ -189,9 +189,12 @@ export class Cases {
     };
   };
 
+  /** Some of LobeHub's tools had another name when a history was written. */
+  recorded = (identifier: string) => (this.chance(0.3) ? identifier.replace(/^builtin-(?=knowledge|attach|group|page|skill)/, 'lobe-') : identifier);
+
   /** One tool call with the result it got. `size` makes results that trimming acts on. */
   call = (size: number, activate?: string[]): { result: Any; tool: Any } => {
-    const [identifier, all] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['lobe-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
+    const [identifier, all] = activate ? (['lobe-activator', ['activateTools']] as const) : this.chance(this.reading ? 0.5 : 0.06) ? this.pick([['builtin-knowledge-base', ['readKnowledge']], ['lobe-agent-documents', ['readDocument']]] as const) : size > 0 && this.webby ? (['lobe-web-browsing', ['search', 'crawlSinglePage']] as const) : size > 0 && this.chance(0.8) ? this.pick(this.files ? TOOLS.slice(0, 2) : TOOLS.slice(0, 5)) : this.pick(TOOLS);
     const apis = this.unwritten ? all.filter((name) => name !== 'writeFile' && name !== 'editFile') : all;
     const apiName = size > 0 && this.files && this.chance(0.4) ? apis[0] : this.pick(apis);
     const path = this.pick(size > 0 ? ['/w/a.ts', '/w/b.md'] : ['/w/a.ts', '/w/b.md', 'c.txt']);
@@ -236,7 +239,7 @@ export class Cases {
         break;
       }
       case 'activateTools': {
-        const ids = activate ?? this.some(3, () => this.pick(TOOLS)[0]);
+        const ids = (activate ?? this.some(3, () => this.pick(TOOLS)[0])).map(this.recorded);
         args = { identifiers: ids };
         const skills = this.chance(0.25) ? this.some(2, () => this.pick([{ identifier: 'skl_a', name: 'Alpha' }, { name: 'alpha' }, { identifier: 'skl_b', name: 'beta' }, { identifier: 'nope' }]), 1) : undefined;
         state = {
@@ -279,7 +282,7 @@ export class Cases {
     const json = JSON.stringify(args);
     const id = this.chance(0.95) ? this.id('call') : 'call_same';
     const tool = {
-      apiName, arguments: this.pick<unknown>([json, json, json, json, json, json, JSON.stringify(args, null, 2), json.replaceAll(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`), json.slice(0, -1), json.slice(0, json.length / 2), '', 'nonsense', this.chance(0.3) ? args : json]), id, identifier, type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
+      apiName, arguments: this.pick<unknown>([json, json, json, json, json, json, JSON.stringify(args, null, 2), json.replaceAll(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`), json.slice(0, -1), json.slice(0, json.length / 2), '', 'nonsense', this.chance(0.3) ? args : json]), id, identifier: this.recorded(identifier), type: this.pick(['builtin', 'builtin', 'default', 'plugin', 'mcp server', undefined]),
       ...this.opt(0.1, { thoughtSignature: () => 'sig' }),
     };
     const result = {
@@ -434,7 +437,7 @@ export class Cases {
   };
   tools = (): Any => {
     const picked = TOOLS.map((_, i) => i).filter(() => this.chance(0.4));
-    return { manifests: picked.map(this.manifest), tools: picked.map((i) => TOOLS[i][0]), ...this.opt(0.05, { disabledToolIdentifiers: () => this.pick([[], ['lobe-message', 'my mcp/server', 'lobe-page-agent']]) }) };
+    return { manifests: picked.map(this.manifest), tools: picked.map((i) => TOOLS[i][0]), ...this.opt(0.05, { disabledToolIdentifiers: () => this.pick([[], ['lobe-message', 'my mcp/server', 'builtin-page-agent']]) }) };
   };
 
   document = (): Any => {
@@ -555,7 +558,7 @@ export class Cases {
 
   /** What a run knows about its model, and the agent's settings for it. */
   modelRequest = (): [Any, Any] => {
-    const model = this.pick(['gpt-5.5', 'claude-opus-4-8', 'deepseek-v4-pro', 'deepseek/deepseek-flash', 'DeepSeek-Reasoner', 'kimi-k2.7-code', 'kimi-k2-code', 'moonshotai/kimi-k3', 'kimi-k2.6-code-x', 'gemini-3.5-flash']);
+    const model = this.pick(['gpt-5.5', 'claude-opus-4-8', 'deepseek-v4-pro', 'deepseek/deepseek-flash', 'DeepSeek-Reasoner', 'kimi-k2.7-code', 'kimi-k2-code', 'moonshotai/kimi-k3', 'kimi-k2.6-code-x', 'gemini-3.5-flash', 'claude-fable-5-2', 'anthropic/claude-sonnet-5.6', 'claude-sonnet-5']);
     const provider = this.pick(['openai', 'lobehub', 'moonshot', 'deepseek', 'meta', 'anthropic', 'my-provider']);
     const params = ['enableReasoning', 'reasoningBudgetToken', 'reasoningBudgetToken32k', 'reasoningBudgetToken80k', 'enableAdaptiveThinking', 'disableContextCaching', 'preserveThinking', 'textVerbosity', 'thinking', 'thinkingBudget', 'reasoningMode', 'urlContext', 'imageAspectRatio', 'imageAspectRatio2', 'imageResolution', 'imageResolution2'];
     const extend = () => this.pick<unknown>([[], null, params.filter(() => this.chance(0.3)), params.filter(() => this.chance(0.15)), ['preserveThinking']]);

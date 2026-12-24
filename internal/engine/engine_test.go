@@ -915,6 +915,29 @@ func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
 	w.equal(strings.Contains(f.GetErrorJson(), "InvalidProviderAPIKey"), true)
 }
 
+// Trying again would use up the same limit. What the user saw of it stays.
+func TestThinkingThatUsesUpTheLimitIsKept(t *testing.T) {
+	for _, thinking := range []string{"let me see", ""} {
+		t.Run(thinking, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{func(context.Context, *Request) (*provider.Completion, error) {
+				return &provider.Completion{Thinking: thinking, FinishReason: "max_tokens"}, &provider.Failure{
+					Type: "ModelOutputLimitReached", Name: "ModelOutputLimitError", Message: "used up", Detail: js.Obj("errorType", "ModelOutputLimitReached"),
+				}
+			}}
+			w.start(w.request())
+			w.engine()
+			w.finished("error", "error")
+			w.equal(len(w.requests), 1)
+			want := `{"content":"","reasoning":{"content":"let me see"},"interrupted":true,"type":"ModelOutputLimitReached"}`
+			if thinking == "" {
+				want = `{"content":"...","reasoning":null,"interrupted":null,"type":"ModelOutputLimitReached"}`
+			}
+			w.is(want, `SELECT jsonb_build_object('content', content, 'reasoning', reasoning, 'interrupted', metadata -> 'interruptedMidStream', 'type', error -> 'type') FROM messages WHERE id = 'a1'`)
+		})
+	}
+}
+
 func TestAnotherWorkerTakesOver(t *testing.T) {
 	w := newWorld(t)
 	started := make(chan struct{}, 2)
@@ -1040,6 +1063,21 @@ func TestAsyncToolAnswersThroughASignal(t *testing.T) {
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: child says")
 	// Only calls that somebody waited for count, as in the previous engine.
 	w.is(`0`, `SELECT tool_calls FROM agent_operations WHERE id = 'op'`)
+}
+
+// No step is left to end such a turn. Its thread takes no message before.
+func TestAStopEndsATurnThatWaitsForAChild(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = child(`{"threadId":"thd","status":"running"}`)
+	w.start(w.request())
+	w.engine()
+	w.equal(event(w, (*loopv1.TurnEvent).GetParked).GetStatus(), "waiting_for_async_tool")
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
+	w.is(`{"s":"interrupted","r":"interrupted","i":"async_tool","ended":true}`,
+		`SELECT jsonb_build_object('s', status, 'r', completion_reason, 'i', interruption -> 'reason', 'ended', completed_at IS NOT NULL) FROM agent_operations WHERE id = 'op'`)
+	w.equal(len(w.requests), 1)
 }
 
 // What a member of the group said follows everything its supervisor did, also

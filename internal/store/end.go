@@ -103,7 +103,7 @@ func (s *Store) finish(ctx context.Context, t Turn, end End, sc scope) error {
 		StepCount: &end.Steps, HumanInterventions: &end.Approvals, HumanWaitingTimeMs: &waited,
 		ProcessingTimeMs: elapsed(t.StartedAt, end.At), Usage: e.json(end.UsageDetail), Cost: e.json(end.CostDetail),
 		Error: e.json(end.Error), Interruption: e.json(end.Interruption), Model: opt(end.Model),
-		Provider: opt(end.Provider), TraceS3Key: opt(end.TraceS3Key), LoopMetadata: commit,
+		Provider: opt(end.Provider), TraceS3Key: opt(end.TraceS3Key), LoopMetadata: e.json(commit),
 	}
 	if end.ForceFinish {
 		p.ForceFinish = &end.ForceFinish

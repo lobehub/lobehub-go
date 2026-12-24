@@ -17,22 +17,27 @@ import (
 var brokenEscape = regexp.MustCompile("\x00([0-9a-fA-F]{2})")
 
 func clean(s string) string {
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "\uFFFD")
+	if strings.Contains(s, "\x00") {
+		s = brokenEscape.ReplaceAllStringFunc(s, func(m string) string {
+			n, _ := strconv.ParseUint(m[1:], 16, 8)
+			return string(rune(n))
+		})
+		s = strings.ReplaceAll(s, "\x00", "")
 	}
-	if !strings.Contains(s, "\x00") {
+	if utf8.ValidString(s) {
 		return s
 	}
-	s = brokenEscape.ReplaceAllStringFunc(s, func(m string) string {
-		n, _ := strconv.ParseUint(m[1:], 16, 8)
-		return string(rune(n))
-	})
-	return strings.ReplaceAll(s, "\x00", "")
+	// Writing half of a surrogate pair, as a cut string can hold, gives U+FFFD.
+	var b strings.Builder
+	for r := range js.CodePoints(s) {
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Kept is a value as the database gives it back. Raw is the JSON of it.
 func Kept(value any, raw []byte) any {
-	if !bytes.Contains(raw, []byte(`\u0000`)) && !loneSurrogate(raw) {
+	if storable(raw) {
 		return value
 	}
 	return kept(value)
@@ -63,37 +68,20 @@ func cleanJSON(raw json.RawMessage) ([]byte, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
-	if !bytes.Contains(raw, []byte(`\u0000`)) && !loneSurrogate(raw) {
+	if storable(raw) {
 		return raw, nil
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var v any
-	if err := d.Decode(&v); err != nil {
+	value, err := js.Parse(string(raw))
+	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(cleanValue(v))
+	return js.Stringify(kept(value)), nil
 }
 
-// jsonb also rejects half of a surrogate pair, which a cut string can end with.
-func loneSurrogate(raw []byte) bool {
-	return bytes.Contains(raw, []byte(`\ud`)) || bytes.Contains(raw, []byte(`\uD`))
-}
-
-func cleanValue(v any) any {
-	switch v := v.(type) {
-	case string:
-		return clean(v)
-	case []any:
-		for i := range v {
-			v[i] = cleanValue(v[i])
-		}
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, x := range v {
-			out[clean(k)] = cleanValue(x)
-		}
-		return out
-	}
-	return v
+// storable reports whether jsonb can take the text as it is. It refuses NUL and
+// half of a surrogate pair. Text that only spells such an escape out counts too:
+// it is read like the rest and keeps its characters.
+func storable(raw []byte) bool {
+	return utf8.Valid(raw) && !bytes.Contains(raw, []byte(`\u0000`)) &&
+		!bytes.Contains(raw, []byte(`\ud`)) && !bytes.Contains(raw, []byte(`\uD`))
 }

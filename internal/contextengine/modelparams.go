@@ -97,7 +97,7 @@ func ModelParams(request, facts *js.Object) *js.Object {
 
 	var extended any = js.Undefined
 	if effective != nil {
-		extended = extendParams(effective, supported, list(resolutions), keep, effort)
+		extended = extendParams(model, effective, supported, list(resolutions), keep, effort)
 	}
 	if search := obj(request.Get("searchDecision")); js.Truthy(search.Get("enabledSearch")) && js.Truthy(search.Get("useModelSearch")) {
 		next := js.Obj()
@@ -175,7 +175,7 @@ func effortLevel(settings object, picked any) any {
 
 // extendParams is applyModelExtendParams: the settings of a chat that the model
 // supports, as fields of the call.
-func extendParams(chat object, supported, resolutions []any, keep any, effort object) object {
+func extendParams(model string, chat object, supported, resolutions []any, keep any, effort object) object {
 	out := js.Obj()
 	if len(supported) == 0 && effort == nil {
 		return out
@@ -188,10 +188,19 @@ func extendParams(chat object, supported, resolutions []any, keep any, effort ob
 		enabled := chat.Get("enableReasoning")
 		if !chat.Has("enableReasoning") {
 			// The setting that came before the switch.
-			enabled = chat.Get("thinking") == "enabled"
+			switch chat.Get("thinking") {
+			case "enabled":
+				enabled = true
+			case "disabled":
+				enabled = false
+			}
 		}
 		if !js.Truthy(enabled) {
-			out.Set("thinking", js.Obj("budget_tokens", 0.0, "type", "disabled"))
+			// A Claude that always thinks has no off, only a way to hide its
+			// reasoning. That is for users who asked for it.
+			if enabled == false || !provider.IsAlwaysThinkingClaude(model) {
+				out.Set("thinking", js.Obj("budget_tokens", 0.0, "type", "disabled"))
+			}
 			break
 		}
 		name := "reasoningBudgetToken"
@@ -211,7 +220,7 @@ func extendParams(chat object, supported, resolutions []any, keep any, effort ob
 	if has("enableAdaptiveThinking") {
 		if adaptive := chat.Get("enableAdaptiveThinking"); js.Truthy(adaptive) {
 			out.Set("thinking", js.Obj("type", "adaptive"))
-		} else if adaptive == false && !has("enableReasoning") {
+		} else if adaptive == false && (!has("enableReasoning") || !out.Has("thinking")) {
 			out.Set("thinking", js.Obj("type", "disabled"))
 		}
 	}

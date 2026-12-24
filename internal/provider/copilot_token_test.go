@@ -80,7 +80,7 @@ func replayCopilot(t *testing.T, sample *js.Object, key string) {
 
 	results, _ := js.AsArray(sample.Get("results"))
 	for index, want := range results {
-		text, failure := callCopilot(t, client, tokens, js.Truthy(sample.Get("single")), func(wait time.Duration) {
+		text, failure := callCopilot(t, client, tokens, func(wait time.Duration) {
 			waits = append(waits, float64(wait.Milliseconds()))
 			now = now.Add(wait)
 		})
@@ -107,7 +107,7 @@ func replayCopilot(t *testing.T, sample *js.Object, key string) {
 	}
 }
 
-func callCopilot(t *testing.T, client *http.Client, tokens *CopilotTokens, single bool, sleep func(time.Duration)) (string, *Failure) {
+func callCopilot(t *testing.T, client *http.Client, tokens *CopilotTokens, sleep func(time.Duration)) (string, *Failure) {
 	var retry CopilotRetry
 	for {
 		token, err := tokens.Token(context.Background())
@@ -146,9 +146,6 @@ func callCopilot(t *testing.T, client *http.Client, tokens *CopilotTokens, singl
 		}
 		if !errors.As(err, &failure) {
 			t.Fatal(err)
-		}
-		if single {
-			return "", failure
 		}
 		again, wait, renew := retry.Next(failure.Status, tokens.GitHubToken != "")
 		if !again {

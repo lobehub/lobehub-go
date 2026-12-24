@@ -156,7 +156,6 @@ func compareBuild(t *testing.T, record object) {
 	if got := string(js.Stringify([]any{out.Messages, out.Metadata})); last != "" && got != last {
 		t.Error("the result is not what the last stage returned")
 	}
-	compare("message ids", []any{out.SourceMessageIDs}, []any{out.Metadata.Get("sourceMessageIds")})
 	if snapshot := obj(out.Metadata.Get("contextReplaySnapshot")); snapshot != out.Snapshot {
 		t.Error("another snapshot than the metadata has")
 	}
@@ -286,6 +285,10 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 				routes = append(routes, []any{route.method, route.url, route.detail})
 			}
 			got = routes
+		case "documents":
+			got = combineDocuments(list(args[0]), toMillis(args[1]))
+		case "documentChanges":
+			got = documentChanges(list(args[0]))
 		case "modelParams":
 			got = ModelParams(obj(args[0]), obj(args[1]))
 		default:
@@ -299,7 +302,7 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			t.Errorf("%s changed its arguments", name)
 		}
 	})
-	if len(counts) < 7 {
+	if len(counts) < 9 {
 		t.Errorf("only %v", counts)
 	}
 	t.Log(counts)

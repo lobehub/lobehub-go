@@ -87,6 +87,9 @@ func TestToolUseIDsOfOtherProviders(t *testing.T) {
 		{"Moonshot", "kimi-k2.6", moonshot, kimi, kimi},
 		{"Kimi Coding Plan", "k2p5", messages("kimicodingplan"), kimi, kimi},
 		{"Kimi at an Anthropic provider", "moonshotai/kimi-k3", messages("anthropic"), kimi, kimi},
+		{"Kimi in capitals", "KIMI-K3", messages("anthropic"), kimi, kimi},
+		{"a letter that only folds to one of Kimi's", "\u212aimi-k3", messages("anthropic"), kimi, claude},
+		{"mapped to Claude in capitals", "kimi-latest", messages("anthropic", "kimi-latest", "CLAUDE-SONNET-5-5"), kimi, claude},
 		{"mapped to Claude", "kimi-latest", messages("anthropic", "kimi-latest", "claude-sonnet-5-5"), kimi, claude},
 		{"mapped to Kimi", "my-model", messages("anthropic", "my-model", "kimi-k2.6"), kimi, kimi},
 		{"Kimi mapped to an endpoint", "kimi-k2.6", messages("anthropic", "kimi-k2.6", "ep-20261224-abc"), kimi, kimi},
@@ -113,4 +116,36 @@ func TestToolUseIDsOfOtherProviders(t *testing.T) {
 			seen[id] = true
 		}
 	})
+}
+
+// The case is that of LobeHub's index.toolActivation.test.ts.
+func TestAnAddedToolFollowsTheCallOfAnotherProvider(t *testing.T) {
+	const id = "functions.activateTools:0"
+	tool := func(name string) *js.Object {
+		return js.Obj("function", js.Obj("name", name, "parameters", js.Obj("type", "object")), "type", "function")
+	}
+	env := "1"
+	request, err := Convert(&Call{
+		Version: "1", Route: Route{Provider: "anthropic", APIType: "anthropic", APIKey: "k"},
+		Env: func(string) (*string, bool) { return &env, true },
+		Options: Options{ToolActivationContext: js.Obj("additions", []any{
+			js.Obj("afterToolCallId", id, "names", []any{"readDocument"}),
+		})},
+		Payload: js.Obj(
+			"messages", append([]any{js.Obj("content", "hi", "role", "user")}, step(id)...),
+			"model", "claude-sonnet-5-5", "tools", []any{tool("activateTools"), tool("readDocument")},
+		),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := js.Parse(string(request.Body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, _ := js.AsArray(js.AsObject(body).Get("tools"))
+	sent, _ := js.AsArray(js.AsObject(body).Get("messages"))
+	if len(tools) != 1 || js.AsObject(sent[len(sent)-1]).Get("role") != "system" {
+		t.Errorf("sends %s", request.Body)
+	}
 }

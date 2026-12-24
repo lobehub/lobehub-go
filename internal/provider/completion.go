@@ -335,7 +335,11 @@ func (c *Completion) settle(r *reading, options ReadOptions) *Failure {
 			blank = false
 		}
 	}
-	if blank {
+	// Thinking that used up the limit is not an answer, shown or not.
+	limit := strings.ToLower(c.FinishReason)
+	limited := (limit == "length" || limit == "max_tokens") && js.Trim(c.Content) == "" &&
+		len(c.ToolCalls) == 0 && images(c.ContentParts) == 0
+	if blank || limited {
 		reason := js.Undefined
 		if c.FinishReason != "" {
 			reason = c.FinishReason
@@ -356,6 +360,8 @@ func (c *Completion) settle(r *reading, options ReadOptions) *Failure {
 		failure := &Failure{Type: "ModelEmptyCompletion", Name: "ModelEmptyError", Message: "The model provider returned an empty completion."}
 		if refused {
 			failure = &Failure{Type: "ModelRefusal", Name: "ModelRefusalError", Message: "The model declined to answer this request."}
+		} else if limited {
+			failure = &Failure{Type: "ModelOutputLimitReached", Name: "ModelOutputLimitError", Message: "The model used up its output limit before writing an answer."}
 		}
 		failure.Detail = js.Obj("errorType", failure.Type, "name", failure.Name, "diagnostics", diagnostics)
 		return failure

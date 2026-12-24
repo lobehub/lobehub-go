@@ -353,7 +353,7 @@ func (e *engine) skillImportRoutes(s *state) *state {
 	for i, route := range routes {
 		urls[i] = route.url
 	}
-	return lastUser("", "skill_import_route", func([]any) string { return formatSkillRoutes(routes) },
+	return lastUser("", "skill_import_route", func([]any) string { return formatSkillRoutes(routes, e.params.current(skillStore)) },
 		"skillImportRoute", js.Obj("injected", true, "urls", urls)).must(s)
 }
 
@@ -363,7 +363,9 @@ func (s stage) must(from *state) *state {
 	return next
 }
 
-func formatSkillRoutes(routes []*skillRoute) string {
+const skillStore = "lobe-skill-store"
+
+func formatSkillRoutes(routes []*skillRoute, store string) string {
 	var installs, pages, lines []string
 	for _, route := range routes {
 		switch route.method {
@@ -383,7 +385,7 @@ the Skill Store call that installs it — no browsing needed to work that out.
 		lines = append(lines, installs...)
 		lines = append(lines, "</detected_skills>\n\n"+
 			"To install or use one, go down this ladder, never skip up it:\n"+
-			"1. Activate `lobe-skill-store` if it is not active yet, then make the `install` call named for\n"+
+			"1. Activate `"+store+"` if it is not active yet, then make the `install` call named for\n"+
 			"   each entry above: `importFromMarket` with its identifier, or `importSkill` with its url and\n"+
 			"   type. Do this before anything else in this turn.\n"+
 			"2. If an `importFromMarket` call fails, retry that skill with `importSkill` and its url.\n"+
@@ -404,7 +406,7 @@ the Skill Store call that installs it — no browsing needed to work that out.
 		lines = append(lines, "</skill_pages>\n\n"+
 			"Read the page. To install or use the skill, find its installable source on the page (a\n"+
 			"SKILL.md, GitHub or LobeHub skill link), install that with the Skill Store\n"+
-			"(`lobe-skill-store`), then activate it. If the page has no installable source, follow the\n"+
+			"(`"+store+"`), then activate it. If the page has no installable source, follow the\n"+
 			"instructions it shows for this request.\n")
 	}
 	lines = append(lines, `A linked skill is not in <available_skills>, even when a listed skill has the same name: do not

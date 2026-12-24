@@ -129,8 +129,7 @@ func copilotRefused(cause *js.Object, name, message string) *Failure {
 	)}
 }
 
-// CopilotRetry decides whether a refused Copilot call is made again. It is not
-// used for a channel that asks for a single attempt.
+// CopilotRetry decides whether a refused Copilot call is made again.
 type CopilotRetry struct {
 	limited   int
 	refreshed bool

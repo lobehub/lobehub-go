@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -71,6 +72,11 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 		return nil, err
 	}
 
+	// Another address may refuse a cache lifetime or ignore it.
+	if runtime.anthropicCache && base == runtime.baseURL {
+		canonical = withLongStepCache(canonical)
+	}
+
 	var headers headerSet
 	headers.set("accept", "application/json")
 	headers.set("anthropic-version", "2023-06-01")
@@ -111,7 +117,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	if messages, ok := js.AsArray(body.Get("messages")); ok {
 		body.Set("messages", stripAssistantPrefill(upstream, messages))
 	}
-	if js.AsObject(body.Get("thinking")).Get("type") == "disabled" && isAlwaysThinkingClaude(upstream) {
+	if js.AsObject(body.Get("thinking")).Get("type") == "disabled" && IsAlwaysThinkingClaude(upstream) {
 		body.Delete("thinking")
 	}
 	metadata := js.Undefined
@@ -137,6 +143,36 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	}, nil
 }
 
+// withLongStepCache is withLongStepCacheTTL: a step at the highest efforts can
+// outlast the usual 5 minutes, and the next one would write the cache again.
+func withLongStepCache(body *js.Object) *js.Object {
+	effort := js.AsObject(body.Get("output_config")).Get("effort")
+	tools, _ := js.AsArray(body.Get("tools"))
+	if effort != "xhigh" && effort != "max" || js.AsObject(body.Get("thinking")).Get("type") == "disabled" ||
+		!slices.ContainsFunc(tools, func(tool any) bool { return js.AsObject(tool).Has("input_schema") }) {
+		return body
+	}
+	hour := func(item any) any {
+		block := js.AsObject(item)
+		control := js.AsObject(block.Get("cache_control"))
+		if control == nil {
+			return item
+		}
+		return block.With("cache_control", control.With("ttl", "1h"))
+	}
+	messages, _ := js.AsArray(body.Get("messages"))
+	body = body.With("tools", mapped(tools, hour), "messages", mapped(messages, func(item any) any {
+		if content, ok := js.AsArray(js.AsObject(item).Get("content")); ok {
+			return js.AsObject(item).With("content", mapped(content, hour))
+		}
+		return item
+	}))
+	if system, ok := js.AsArray(body.Get("system")); ok {
+		body.Set("system", mapped(system, hour))
+	}
+	return body
+}
+
 var smallContextClaude = regexp.MustCompile(`claude-3-opus-20240229|claude-3-haiku-20240307|claude-v2(:1)?$`)
 
 func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model, vendor string) any {
@@ -160,7 +196,8 @@ func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model, vendor s
 }
 
 // resolveClaudeThinking returns nil when the request carries no thinking field.
-func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js.Object {
+// upstream is the model a channel maps to, where the caller resolves it.
+func resolveClaudeThinking(thinking *js.Object, maxTokens any, model, upstream string) *js.Object {
 	display := js.Obj()
 	if value := thinking.Get("display"); js.Truthy(value) {
 		display.Set("display", value)
@@ -169,6 +206,10 @@ func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js
 	}
 	switch thinking.Get("type") {
 	case "enabled":
+		// How much these models think is set by the effort.
+		if rejectsThinkingBudget(model) || rejectsThinkingBudget(upstream) {
+			return js.Obj("type", "adaptive").Assign(display)
+		}
 		budget, _ := thinking.Get("budget_tokens").(float64)
 		if budget == 0 {
 			budget = 1024
@@ -178,7 +219,7 @@ func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js
 	case "adaptive":
 		return js.Obj("type", "adaptive").Assign(display)
 	case "disabled":
-		if !isAlwaysThinkingClaude(model) && isAdaptiveThinkingDefault(model) {
+		if !IsAlwaysThinkingClaude(model) && !IsAlwaysThinkingClaude(upstream) && isAdaptiveThinkingDefault(model) {
 			return js.Obj("type", "disabled")
 		}
 		return nil
@@ -235,7 +276,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 		caching = js.Truthy(value)
 	}
 	maxTokens := resolveMessagesMaxTokens(c, payload, model, "anthropic")
-	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model)
+	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model, "")
 	thinks := thinking != nil && thinking.Get("type") != "disabled"
 
 	tools := anthropicTools(payload.Get("tools"), caching)

@@ -45,9 +45,6 @@ type Output struct {
 	Metadata *js.Object
 	// Snapshot records the context this request added. Nil without replay.
 	Snapshot *js.Object
-	// SourceMessageIDs has the id behind each of Messages, which do not carry
-	// one. An added message has an id of its own or undefined.
-	SourceMessageIDs []any
 	// Reset is set when earlier messages had to be left out.
 	Reset *HistoryReset
 }
@@ -95,6 +92,14 @@ type params struct {
 	renamed object
 }
 
+// current is the name LobeHub has now for one of its tools.
+func (p *params) current(identifier string) string {
+	if name, ok := p.renamed.Get(identifier).(string); ok {
+		return name
+	}
+	return identifier
+}
+
 // Build runs the whole pipeline.
 func Build(ctx context.Context, input Input, env Env) (Output, error) {
 	return build(ctx, input, env, nil)
@@ -126,11 +131,10 @@ func build(ctx context.Context, input Input, env Env, observe func(name string, 
 		return Output{}, err
 	}
 	return Output{
-		Messages:         s.messages,
-		Metadata:         s.metadata,
-		Snapshot:         obj(s.metadata.Get("contextReplaySnapshot")),
-		SourceMessageIDs: list(s.metadata.Get("sourceMessageIds")),
-		Reset:            e.reset,
+		Messages: s.messages,
+		Metadata: s.metadata,
+		Snapshot: obj(s.metadata.Get("contextReplaySnapshot")),
+		Reset:    e.reset,
 	}, nil
 }
 
@@ -161,12 +165,8 @@ func (e *engine) read(input Input) error {
 		disabledTools: list(tools.Get("disabledToolIdentifiers")), replay: obj(get("contextReplay")),
 		renamed: obj(get("renamedTools")),
 	}
-	if p.renamed == nil {
-		// A LobeHub that does not list them had renamed only this one.
-		p.renamed = js.Obj("lobe-skills", "builtin-skills")
-	}
-	if js.Nullish(tools.Get("disabledToolIdentifiers")) && !slices.Contains(p.toolIDs, any("lobe-page-agent")) {
-		p.disabledTools = []any{"lobe-page-agent"}
+	if pageAgent := any(p.current("lobe-page-agent")); js.Nullish(tools.Get("disabledToolIdentifiers")) && !slices.Contains(p.toolIDs, pageAgent) {
+		p.disabledTools = []any{pageAgent}
 	}
 	// A provider the app does not know speaks the OpenAI protocol.
 	p.anchor = p.replay != nil || slices.Contains(anchoringProviders, p.provider) || !slices.Contains(texts.Providers, p.provider)
@@ -280,7 +280,8 @@ func (e *engine) stages() ([]stage, error) {
 	skills := find(p.manifests, func(m object) bool { return m.Get("identifier") == "builtin-skills" })
 	e.canActivateSkill = e.canUseTool("builtin-skills") &&
 		(skills == nil || find(list(skills.Get("api")), func(api object) bool { return api.Get("name") == "activateSkill" }) != nil)
-	e.skillStore = hasManifest(p.manifests, "lobe-skill-store") || hasManifest(p.discoverable, "lobe-skill-store")
+	store := p.current(skillStore)
+	e.skillStore = hasManifest(p.manifests, store) || hasManifest(p.discoverable, store)
 
 	stages := slices.Concat(
 		[]stage{

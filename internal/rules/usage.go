@@ -48,7 +48,8 @@ func add(o *js.Object, key string, amount float64) { o.Set(key, number(o.Get(key
 
 // The order in which merged counts are written.
 var tokenFields = []string{
-	"inputCachedTokens", "inputCacheMissTokens", "inputWriteCacheTokens", "inputTextTokens", "inputImageTokens", "inputAudioTokens",
+	"inputCachedTokens", "inputCacheMissTokens", "inputWriteCacheTokens", "inputWriteCacheTokens1h", "inputTextTokens",
+	"inputImageTokens", "inputAudioTokens",
 	"inputVideoTokens", "inputCitationTokens", "inputToolTokens", "outputTextTokens", "outputImageTokens", "outputAudioTokens",
 	"outputReasoningTokens", "acceptedPredictionTokens", "rejectedPredictionTokens", "totalInputTokens", "totalOutputTokens", "totalTokens", "cost",
 }
