@@ -10,13 +10,14 @@ import (
 )
 
 // How the rows of a JPEG get their colors (colorRow and colorRows) is based on
-// jdsample.c and jdcolor.c of mozjpeg, a fork of libjpeg-turbo, and altered.
+// jdsample.c, jdcolor.c and jdcolext.c of mozjpeg, a fork of libjpeg-turbo, and
+// altered.
 // NOTICE has the authors, and licenses/README.ijg the terms.
 //
 //	This software is based in part on the work of the Independent JPEG Group.
 //
 //	Copyright (C) 1991-1997, Thomas G. Lane.
-//	Copyright (C) 2009-2022, D. R. Commander.
+//	Copyright (C) 2009-2023, D. R. Commander.
 
 // loaded is a decoded image with 8 or 16 bits a sample. It has one band when it
 // is gray, three with colors, and four when the file has an alpha channel, even

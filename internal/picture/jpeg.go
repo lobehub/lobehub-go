@@ -8,13 +8,16 @@ import (
 // A baseline JPEG writer with the numbers of mozjpeg without its optimizations.
 // It is new, but these parts are based on code of mozjpeg, a fork of
 // libjpeg-turbo, and altered: the transform of jfdctint.c, the subsampling of
-// jcsample.c, the colors of jccolor.c and the making of Huffman tables of
-// jchuff.c. NOTICE has the authors, and licenses/README.ijg the terms.
+// jcsample.c, the colors of jccolor.c and jccolext.c, the quality of jcparam.c,
+// the division of jcdctmgr.c, what fills up the last blocks of jcprepct.c and
+// jccoefct.c, and the making of Huffman tables of jchuff.c. NOTICE has the
+// authors, and licenses/README.ijg the terms.
 //
 //	This software is based in part on the work of the Independent JPEG Group.
 //
-//	Copyright (C) 1991-1997, Thomas G. Lane.
+//	Copyright (C) 1991-1998, Thomas G. Lane.
 //	Copyright (C) 2009-2024, D. R. Commander.
+//	Copyright (C) 2014, Mozilla Corporation.
 
 // zigzag is the order in which coefficients are written (ITU-T T.81, figure A.6).
 var zigzag = [64]uint8{

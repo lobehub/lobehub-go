@@ -1,7 +1,8 @@
 package picture
 
 // The conversion is a translation of parts of Little CMS 2.17 (cmsopt.c,
-// cmsgamma.c, cmsintrp.c and lcms2_internal.h). The reading of profiles is new.
+// cmsgamma.c, cmsintrp.c, cmsmtrx.c, cmstypes.c and lcms2_internal.h). Finding a
+// profile and its tags is new.
 //
 //	Copyright (c) 1998-2024 Marti Maria Saguer
 //
