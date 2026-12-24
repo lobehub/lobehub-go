@@ -18,6 +18,7 @@ import (
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/durable"
+	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/gateway"
 )
 
@@ -186,7 +187,8 @@ func TestStopOnADevice(t *testing.T) {
 	if f := l.finished(); f.GetStatus() != "interrupted" {
 		t.Fatal(f)
 	}
-	if got := l.toolRow(); got != "half of it " {
+	// What the device had done by then is not used.
+	if got := l.toolRow(); got != rules.AbortedText+" " {
 		t.Errorf("%q", got)
 	}
 	d.alone()
