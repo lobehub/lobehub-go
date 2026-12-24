@@ -39,7 +39,6 @@ type world struct {
 	mu     sync.Mutex
 	hosted []*loopv1.ExecuteToolRequest
 	host   func(*loopv1.ExecuteToolRequest) (*loopv1.ToolResult, error)
-	stuck  bool
 	access access
 	routes SharedRoutes
 	// signs makes a token, or nil without a key.
@@ -91,10 +90,6 @@ func (w *world) ExecuteTool(ctx context.Context, request *loopv1.ExecuteToolRequ
 	}
 	w.hosted = append(w.hosted, request)
 	w.mu.Unlock()
-	if w.stuck {
-		<-ctx.Done()
-		return ctx.Err()
-	}
 	if w.host == nil {
 		return connect.NewError(connect.CodeInternal, errors.New("the host is broken"))
 	}
@@ -568,7 +563,7 @@ func TestTakeoverBeforeTheGatewayBreaks(t *testing.T) {
 	}
 }
 
-// The host hears of a stop from the engine and still says what the tool did.
+// The engine does not wait for the outcome of a call that was stopped.
 func TestStopAtTheHost(t *testing.T) {
 	for name, cause := range map[string]error{"stop": engine.ErrStopped, "the worker leaves": context.Canceled} {
 		t.Run(name, func(t *testing.T) {
@@ -583,66 +578,25 @@ func TestStopAtTheHost(t *testing.T) {
 			done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`))
 			<-asked
 			stop(cause)
-			if cause == engine.ErrStopped {
-				expect(t, <-done, "half", false, "")
-			} else if got := <-done; got.err == nil {
-				t.Error("held the line for a worker that left")
+			if got := <-done; got.err == nil {
+				t.Error("held the line")
 			}
 		})
 	}
 }
 
 func TestStop(t *testing.T) {
-	for name, answers := range map[string]bool{"the device says what it did": true, "the device is silent": false} {
-		t.Run(name, func(t *testing.T) {
-			w := newWorld(t)
-			l := w.connect()
-			ctx, stop := context.WithCancelCause(t.Context())
-			done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`))
-			id := l.next("tool_call_request").RequestID
-			stop(engine.ErrStopped)
-			if cancel := l.next("tool_call_cancel"); cancel.RequestID != id {
-				t.Error(cancel)
-			}
-			before := time.Now()
-			if answers {
-				l.answer(id, `{"content":"half","success":false,"error":"killed"}`)
-			}
-			got := <-done
-			if answers {
-				expect(t, got, "half", false, "killed")
-			} else {
-				expect(t, got, "Tool execution was aborted by user.", false, "")
-			}
-			if aborted := field(got.result().GetMetadataJson(), "aborted") == true; aborted == answers {
-				t.Error(got.result().GetMetadataJson())
-			}
-			if took := time.Since(before); took > 3*time.Second {
-				t.Errorf("took %v, and the engine left", took)
-			}
-			w.sent(1)
-		})
-	}
-}
-
-// Storing the result takes from the same time as waiting for it.
-func TestStopWithALongResult(t *testing.T) {
 	w := newWorld(t)
-	w.stuck = true
 	l := w.connect()
 	ctx, stop := context.WithCancelCause(t.Context())
-	done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`, "resultMaxLength", 100.0))
+	done := w.start(ctx, request(localSystem, "runCommand", `{"command":"sleep 9"}`))
 	id := l.next("tool_call_request").RequestID
 	stop(engine.ErrStopped)
-	l.next("tool_call_cancel")
-	before := time.Now()
-	time.Sleep(1200 * time.Millisecond)
-	l.answer(id, fmt.Sprintf(`{"content":%q,"success":true}`, strings.Repeat("0123456789\n", 200)))
-	if got := (<-done).result(); !got.GetSuccess() || !strings.HasPrefix(got.GetContent(), "0123456789\n") {
-		t.Error(got)
+	if cancel := l.next("tool_call_cancel"); cancel.RequestID != id {
+		t.Error(cancel)
 	}
-	if took := time.Since(before); took > 3*time.Second {
-		t.Errorf("took %v, and the engine left", took)
+	if got := <-done; !errors.Is(got.err, engine.ErrStopped) {
+		t.Error(got.err)
 	}
 	w.sent(1)
 }

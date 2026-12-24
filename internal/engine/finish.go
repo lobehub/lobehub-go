@@ -119,17 +119,18 @@ func (t *turn) withdraw() {
 			t.cancelled(s)
 			for j, r := range s.Runs {
 				if r.Status != settled {
-					t.closeRow(r.Row, obj(s.Calls[j]))
+					// LobeHub had no row yet for a call that just runs.
+					t.closeRow(r.Row, obj(s.Calls[j]), r.Status != waits && obj(t.rowOf(r.Row).Get("pluginIntervention")) == nil)
 				}
 				for id, done := range r.Anchors {
 					if !done {
-						t.closeRow(id, obj(t.rowOf(id).Get("plugin")))
+						t.closeRow(id, obj(t.rowOf(id).Get("plugin")), false)
 					}
 				}
 			}
 		case s.Cards != nil:
 			for j, c := range s.Cards {
-				t.closeRow(c.Row, obj(s.Calls[j]))
+				t.closeRow(c.Row, obj(s.Calls[j]), false)
 			}
 		default:
 			var rows []store.NewTool
@@ -142,9 +143,13 @@ func (t *turn) withdraw() {
 	}
 }
 
-// closeRow stores that a call was given up.
-func (t *turn) closeRow(id string, call object) {
+// closeRow stores that a call was given up. Fresh is set when nothing was shown
+// of the call before.
+func (t *turn) closeRow(id string, call object, fresh bool) {
 	row := rules.AbortedRow(call)
+	if fresh {
+		row.Set("pluginIntervention", serverCard(obj(row.Get("pluginIntervention"))))
+	}
 	t.settleRow(id, js.Obj("content", row.Get("content"), "pluginIntervention", row.Get("pluginIntervention"), "updatedAt", t.nowText()))
 	progress := t.Progress
 	t.write(write{Result: &store.ToolOutcome{ID: id, Content: str(row.Get("content")), Intervention: rawOf(row.Get("pluginIntervention")), GivenUp: true}, Progress: &progress})

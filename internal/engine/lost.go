@@ -90,7 +90,7 @@ func (t *turn) salvage(ctx context.Context) error {
 		t.put(js.Obj("id", left.Answer, "role", "assistant", "content", "", "createdAt", isoTime(time.UnixMilli(0))))
 	}
 	for _, id := range left.Open {
-		t.closeRow(id, js.Obj())
+		t.closeRow(id, js.Obj(), false)
 	}
 	return nil
 }
