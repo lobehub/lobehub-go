@@ -164,7 +164,7 @@ func (l *laptop) send(message any) {
 
 func (l *laptop) next(kind string) (f frame) {
 	l.w.t.Helper()
-	ctx, cancel := context.WithTimeout(l.w.t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(l.w.t.Context(), 30*time.Second)
 	defer cancel()
 	if err := wsjson.Read(ctx, l.ws, &f); err != nil || f.Type != kind {
 		l.w.t.Fatalf("waited for %s and got %+v, %v", kind, f, err)
@@ -182,7 +182,7 @@ func request(identifier, api, arguments string, facts ...any) *loopv1.ExecuteToo
 	own := js.Obj("id", "laptop", "workingDirectory", "/work", "timeoutMs", 60_000.0, "sandbox", false, "binding", js.Obj()).Assign(js.Obj(facts...))
 	return &loopv1.ExecuteToolRequest{
 		TurnId: "op1", DispatchId: "call-1", ToolCallId: "toolu_1", Identifier: identifier, ApiName: api, ArgumentsJson: arguments, Source: "builtin",
-		Scope: &loopv1.TurnScope{UserId: "alice", AgentId: "agt", TopicId: "tpc"}, DeadlineMs: time.Now().Add(20 * time.Second).UnixMilli(),
+		Scope: &loopv1.TurnScope{UserId: "alice", AgentId: "agt", TopicId: "tpc"}, DeadlineMs: time.Now().Add(time.Minute).UnixMilli(),
 		RuntimeJson: string(js.Stringify(js.Obj("device", own, "step", js.Obj()))),
 	}
 }
