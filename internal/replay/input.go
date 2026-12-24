@@ -193,6 +193,11 @@ func (r reader) start(in *input, from object) error {
 		}
 		in.first, in.start.Context.FirstMessagesJson = list, ""
 	}
+	if route := in.start.GetRoute(); route.GetProvider() == "lobehub" && route.GetModel() == "auto" {
+		// The engine is told the model that Auto picked. What the model gets, its
+		// own reasoning included, follows from that one.
+		in.lacks = append(in.lacks, "start.route.model that Auto picked, with start.context.materialsJson.model.requested")
+	}
 	if set := in.start.GetToolset(); set.GetCatalogJson() != "" && set.GetCatalogHash() == "" {
 		sum := sha256.Sum256([]byte(set.GetCatalogJson()))
 		set.CatalogHash = hex.EncodeToString(sum[:])

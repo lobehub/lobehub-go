@@ -619,3 +619,13 @@ func TestOneBadLineDoesNotStopTheOthers(t *testing.T) {
 		t.Fatalf("%v %s", err, lines[len(lines)-1])
 	}
 }
+
+// A recording names what the user selected. The engine is told what it became.
+func TestAutoHasToNameItsModel(t *testing.T) {
+	input := recording(round("a1", 0, says("done"), ""))
+	at(input, "start.route").Set("provider", "lobehub").Set("model", "auto")
+	got := play(t, Config{}, input)[0]
+	if missing := texts(got.turn.Get("missing")); !strings.Contains(missing, "start.route.model") {
+		t.Errorf("missing %q", missing)
+	}
+}
