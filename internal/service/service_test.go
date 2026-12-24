@@ -263,6 +263,7 @@ func TestSignal(t *testing.T) {
 	w.equal(len(signals) > 0, true)
 	w.ok(claim.Seal(t.Context(), ledger.Change{}))
 	w.equal(status("late1", stop), "unavailable")
+	s.closing = 10 * time.Second
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		_ = claim.Finish(context.Background(), []byte("finished"))
