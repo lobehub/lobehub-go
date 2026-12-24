@@ -7,6 +7,7 @@ package provider
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -194,7 +195,26 @@ func Convert(call *Call) (*Request, error) {
 	if err != nil {
 		return nil, err
 	}
+	request.URL = sentAddress(request.URL)
 	return request, nil
+}
+
+// sentAddress is an address as fetch asks for it: the host in lower case, and
+// no port that the scheme implies.
+func sentAddress(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return address
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Host), ":")
+	if implied := map[string]string{"http": ":80", "https": ":443"}[u.Scheme]; implied != "" {
+		host = strings.TrimSuffix(host, implied)
+	}
+	if host == u.Host {
+		return address
+	}
+	u.Host = host
+	return u.String()
 }
 
 func (c *conversion) convert() (*Request, error) {

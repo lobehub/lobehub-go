@@ -236,3 +236,17 @@ func TestStoppedMidStream(t *testing.T) {
 		t.Errorf("%v %+v", err, completion)
 	}
 }
+
+// A server may refuse a Host with a port that fetch leaves out.
+func TestTheHostHasNoImpliedPort(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://Models.test:443": "models.test", "https://models.test": "models.test", "https://models.test:8443": "models.test:8443",
+	} {
+		u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 400, "invalid request") })
+		_, err := u.Call(t.Context(), ask(u.route("ollama", "", js.Obj("baseURL", base))), none)
+		failureOf(t, err)
+		if w.said[0].host != want {
+			t.Errorf("%s is asked as %s, want %s", base, w.said[0].host, want)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
+	"github.com/lobehub/lobehub-go/internal/picture"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
@@ -96,8 +97,8 @@ func New(c Config) (*Upstream, error) {
 		googleClient: &http.Client{Timeout: 30 * time.Second},
 	}
 	u.media = &media{
-		web: u.web, agent: "lobehub/" + c.Version, files: newLRU[*provider.Media](mediaKept), heads: newLRU[*provider.Head](headsKept),
-		encoders: make(chan struct{}, encoding), warn: c.Log.Warn,
+		web: u.web, agent: "lobehub/" + c.Version, files: newLRU[*provider.Media](mediaKept), heads: newLRU[*provider.Head](headsKept), made: newLRU[string](headsKept),
+		encoders: make(chan struct{}, encoding), fit: picture.Fit, warn: c.Log.Warn,
 	}
 	return u, nil
 }

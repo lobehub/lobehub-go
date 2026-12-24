@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lobehub/lobehub-go/internal/picture"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
 const (
 	// mediaKept is how many bytes of files are remembered, so that a picture is
 	// not loaded again and has the same bytes in every request of a conversation.
+	// Of a picture over the limits only what is sent counts.
 	mediaKept = 256 << 20
 	headsKept = 10_000
 	// videoTime is the limit of videoToBase64.ts.
@@ -36,6 +36,13 @@ type media struct {
 	agent string
 	files *lru[*provider.Media]
 	heads *lru[*provider.Head]
+	// made names the content that is sent of a large picture, by address.
+	made *lru[string]
+	// loads and fits are under way. Who needs the same waits for them.
+	loads flights[provider.Asset]
+	fits  flights[*provider.Media]
+	// fit is picture.Fit.
+	fit func(source provider.Media, maxEdge, maxBase64 int) (provider.Media, int, error)
 	// encoders limits how much memory and time pictures take.
 	encoders chan struct{}
 	warn     func(message string, args ...any)
@@ -68,12 +75,10 @@ func (f *files) Asset(address string, use provider.Use) (provider.Asset, bool) {
 		return provider.Asset{}, false
 	}
 	f.want[key] = func() provider.Asset {
-		source, err := f.load(f.ctx, address, use == provider.Video)
-		asset := provider.Asset{Source: source, Err: err}
-		if err == nil && use == provider.Picture {
-			asset.Sent = f.fitted(f.ctx, provider.Media{MIME: provider.FileType(source.MIME, source.Data), Data: source.Data})
+		if use == provider.Picture {
+			return f.picture(f.ctx, address)
 		}
-		return asset
+		return f.file(f.ctx, address, use == provider.Video)
 	}
 	return provider.Asset{}, false
 }
@@ -121,6 +126,42 @@ func contentKey(m provider.Media) string {
 	return "content " + m.MIME + " " + hex.EncodeToString(sum[:])
 }
 
+// picture loads a file to be sent as base64. The original of a large one is not
+// remembered: a few of them would push out what other conversations need.
+func (m *media) picture(ctx context.Context, address string) provider.Asset {
+	if content, ok := m.made.get(address); ok {
+		if kept, ok := m.files.get(content); ok {
+			return provider.Asset{Sent: kept}
+		}
+	}
+	if kept, ok := m.files.get("file " + address); ok {
+		return m.asSent(ctx, address, kept)
+	}
+	asset, err := m.loads.do(ctx, "picture "+address, func(ctx context.Context) (provider.Asset, error) {
+		source, err := m.download(ctx, address, false)
+		if err != nil {
+			return provider.Asset{}, err
+		}
+		asset := m.asSent(ctx, address, source)
+		if asset.Sent == nil {
+			m.files.put("file "+address, source, len(source.Data))
+		}
+		return asset, nil
+	})
+	asset.Err = err
+	return asset
+}
+
+func (m *media) asSent(ctx context.Context, address string, source *provider.Media) provider.Asset {
+	typed := provider.Media{MIME: provider.FileType(source.MIME, source.Data), Data: source.Data}
+	sent := m.fitted(ctx, typed)
+	if sent == nil {
+		return provider.Asset{Source: source}
+	}
+	m.made.put(address, contentKey(typed), 1)
+	return provider.Asset{Sent: sent}
+}
+
 // fitted is a picture within the limits for base64, nil when it is so already.
 // Formats only sharp reads are sent as they came.
 func (m *media) fitted(ctx context.Context, source provider.Media) *provider.Media {
@@ -131,30 +172,49 @@ func (m *media) fitted(ctx context.Context, source provider.Media) *provider.Med
 	if kept, ok := m.files.get(key); ok {
 		return kept
 	}
-	select {
-	case m.encoders <- struct{}{}:
-		defer func() { <-m.encoders }()
-	case <-ctx.Done():
+	out, err := m.fits.do(ctx, key, func(ctx context.Context) (*provider.Media, error) {
+		select {
+		case m.encoders <- struct{}{}:
+			defer func() { <-m.encoders }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		out, _, err := m.fit(source, provider.MaxImageEdge, provider.MaxImageBase64)
+		if err != nil {
+			m.warn("a picture was not resized", "type", source.MIME, "bytes", len(source.Data), "error", err)
+		}
+		m.files.put(key, &out, len(out.Data))
+		return &out, nil
+	})
+	if err != nil { // Nobody waits for the request any more.
 		return &source
 	}
-	out, _, err := picture.Fit(source, provider.MaxImageEdge, provider.MaxImageBase64)
-	if err != nil {
-		m.warn("a picture was not resized", "type", source.MIME, "bytes", len(source.Data), "error", err)
-	}
-	m.files.put(key, &out, len(out.Data))
-	return &out
+	return out
 }
 
-// load downloads a file. Like TypeScript it asks for a good status and a type
-// only of a video.
-func (m *media) load(ctx context.Context, address string, video bool) (*provider.Media, error) {
+// file loads a file to be sent as it is.
+func (m *media) file(ctx context.Context, address string, video bool) provider.Asset {
 	key := "file " + address
 	if video {
 		key = "video " + address
 	}
 	if kept, ok := m.files.get(key); ok {
-		return kept, nil
+		return provider.Asset{Source: kept}
 	}
+	asset, err := m.loads.do(ctx, key, func(ctx context.Context) (provider.Asset, error) {
+		source, err := m.download(ctx, address, video)
+		if err == nil {
+			m.files.put(key, source, len(source.Data))
+		}
+		return provider.Asset{Source: source}, err
+	})
+	asset.Err = err
+	return asset
+}
+
+// download gets a file. Like TypeScript it asks for a good status and a type
+// only of a video.
+func (m *media) download(ctx context.Context, address string, video bool) (*provider.Media, error) {
 	if video {
 		limited, cancel := context.WithTimeout(ctx, videoTime)
 		defer cancel()
@@ -182,9 +242,7 @@ func (m *media) load(ctx context.Context, address string, video bool) (*provider
 	if len(data) > provider.DownloadLimit {
 		return nil, provider.ErrTooLarge
 	}
-	file := &provider.Media{MIME: kind, Data: data}
-	m.files.put(key, file, len(data))
-	return file, nil
+	return &provider.Media{MIME: kind, Data: data}, nil
 }
 
 // head asks whether a file is there for everyone. A failure is remembered for

@@ -73,7 +73,8 @@ globalThis.fetch = (async (target: any, init: any) => {
     body: typeof body === 'string' ? body : Buffer.from(body ?? '').toString('utf8'),
     headers,
     method: init?.method ?? request?.method ?? 'GET',
-    url: String(request?.url ?? target),
+    // As fetch sends it, for example without a port the scheme implies.
+    url: new Request(String(request?.url ?? target)).url,
   };
   return new Response('{"error":{"message":"recorded","type":"invalid_request_error"}}', {
     headers: { 'content-type': 'application/json' },
