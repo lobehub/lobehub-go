@@ -122,9 +122,14 @@ func TestManyStepsAreUploadedAtOnce(t *testing.T) {
 	l := f.worker("w", "")
 	f.start(l, "t")
 	c := f.claimed(l)
+	began := time.Now()
 	for i := range 64 {
 		f.ok(c.Save(f.ctx, Change{Trace: &Trace{About: []byte("a"), Items: []TraceItem{item(i, true, "s")}}}))
-		if due := f.traced("t").due["upload"]; (due <= 0) != (i == 63) {
+		due := f.traced("t").due["upload"]
+		if time.Since(began) > 9*time.Second {
+			t.Skip("this machine is too busy: the first step is due by itself after ten seconds")
+		}
+		if (due <= 0) != (i == 63) {
 			t.Fatalf("after %d steps in %v", i+1, due)
 		}
 	}

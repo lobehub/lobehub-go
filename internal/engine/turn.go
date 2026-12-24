@@ -345,16 +345,27 @@ func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from led
 			t.Stop = &stopped{Reason: kind.Stop.GetReason(), At: signal.GetSentAtMs()}
 		}
 	case *loopv1.SignalRequest_SwitchModel:
-		next := kind.SwitchModel
-		t.amend.Route = next.GetRoute()
-		if next.GetDefinitionsJson() != "" {
-			value, err := js.Parse(next.GetDefinitionsJson())
+		// Until the next request, all there is comes from the model so far.
+		next := &otherModel{Route: kind.SwitchModel.GetRoute()}
+		if text := kind.SwitchModel.GetDefinitionsJson(); text != "" {
+			value, err := js.Parse(text)
 			if err != nil {
 				return err
 			}
-			t.amend.Definitions = append(js.Array{}, list(value)...)
+			next.Definitions = append(js.Array{}, list(value)...)
 		}
-		return t.amended(ctx, next.GetMaterialsPatchJson())
+		var err error
+		if next.Materials, err = parseObject(kind.SwitchModel.GetMaterialsPatchJson(), "materials patch"); err != nil {
+			return err
+		}
+		if last := t.amend.Model; last != nil {
+			next.Materials = merge(last.Materials, next.Materials)
+			if next.Definitions == nil {
+				next.Definitions = last.Definitions
+			}
+		}
+		t.amend.Model = next
+		return t.keepPlan()
 	case *loopv1.SignalRequest_FinishEarly:
 		t.Early = &early{Entry: kind.FinishEarly.GetEntryId(), Seq: from.Seq}
 	case *loopv1.SignalRequest_WithdrawSteer:
@@ -407,12 +418,40 @@ func (t *turn) amended(ctx context.Context, patch string) error {
 	}
 	if changes.Len() > 0 {
 		t.amend.Materials = merge(t.amend.Materials, changes)
+		if next := t.amend.Model; next != nil {
+			// What came later counts after the switch as well.
+			next.Materials = merge(next.Materials, changes)
+		}
 	}
-	encoded, err := marshal(&t.amend)
-	if err != nil {
+	if err = t.keepPlan(); err != nil {
 		return err
 	}
-	t.change.Set[planPart] = encoded
+	return t.replan(ctx)
+}
+
+func (t *turn) keepPlan() error {
+	encoded, err := marshal(&t.amend)
+	if err == nil {
+		t.change.Set[planPart] = encoded
+	}
+	return err
+}
+
+// switchModel goes on with the model that somebody chose since the last
+// request.
+func (t *turn) switchModel(ctx context.Context) error {
+	next := t.amend.Model
+	if next == nil {
+		return nil
+	}
+	t.amend.Model, t.amend.Route = nil, next.Route
+	if next.Definitions != nil {
+		t.amend.Definitions = next.Definitions
+	}
+	t.amend.Materials = merge(t.amend.Materials, next.Materials)
+	if err := t.keepPlan(); err != nil {
+		return err
+	}
 	return t.replan(ctx)
 }
 
@@ -427,7 +466,7 @@ func (t *turn) commit(ctx context.Context) error {
 		if t.Stop != nil {
 			return ErrStopped
 		}
-		if t.plan != plan {
+		if t.plan != plan || t.amend.Model != nil && t.Next == asking {
 			return errChanged
 		}
 		if err := t.save(ctx, true); !errors.Is(err, ledger.ErrAhead) {
