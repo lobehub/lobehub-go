@@ -10,7 +10,10 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lobehub/lobehub-go/internal/engine"
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -81,6 +84,105 @@ func TestPicturesAreLoadedOnce(t *testing.T) {
 	}
 	if len(sizes) != 3 || sizes[0] != image.Pt(30, 20) || sizes[1] != image.Pt(2000, 1000) || sizes[2] != image.Pt(2000, 667) {
 		t.Errorf("%v", sizes)
+	}
+}
+
+// pictures asks for files the way a conversion does.
+func pictures(ctx context.Context, m *media, addresses ...string) []provider.Asset {
+	f := m.open(ctx)
+	for {
+		out := make([]provider.Asset, len(addresses))
+		for i, address := range addresses {
+			out[i], _ = f.Asset(address, provider.Picture)
+		}
+		if !f.fetch() {
+			return out
+		}
+	}
+}
+
+// counted counts how often pictures are encoded.
+func counted(m *media) *atomic.Int64 {
+	var times atomic.Int64
+	fit := m.fit
+	m.fit = func(source provider.Media, edge, size int) (provider.Media, int, error) {
+		times.Add(1)
+		return fit(source, edge, size)
+	}
+	return &times
+}
+
+func waitFor(t *testing.T, met func() bool) {
+	t.Helper()
+	for range 2000 {
+		if met() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("it did not happen")
+}
+
+func (f *flights[V]) waiting(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if one := f.open[key]; one != nil {
+		return one.waiting
+	}
+	return 0
+}
+
+func TestANewPictureInTwoRequestsIsMadeOnce(t *testing.T) {
+	large, both := drawn(t, 2400, 1200), make(chan struct{})
+	u, _, shelf := library(t, func(out http.ResponseWriter, _ *http.Request) {
+		<-both
+		_, _ = out.Write(large)
+	})
+	times := counted(u.media)
+	gone, leave := context.WithCancel(t.Context())
+	var all sync.WaitGroup
+	all.Go(func() { pictures(gone, u.media, "https://files/new") })
+	waitFor(t, func() bool { shelf.mu.Lock(); defer shelf.mu.Unlock(); return len(shelf.said) == 1 })
+	got := make([][]provider.Asset, 3)
+	for i := range got {
+		all.Go(func() { got[i] = pictures(t.Context(), u.media, "https://files/new") })
+	}
+	waitFor(t, func() bool { return u.media.loads.waiting("picture https://files/new") == 4 })
+	// The one who asked first gives up. The others still get the file.
+	leave()
+	waitFor(t, func() bool { return u.media.loads.waiting("picture https://files/new") == 3 })
+	close(both)
+	all.Wait()
+	if len(shelf.said) != 1 || times.Load() != 1 {
+		t.Errorf("%d downloads, encoded %d times", len(shelf.said), times.Load())
+	}
+	for _, assets := range got {
+		if assets[0].Err != nil || assets[0].Sent == nil || assets[0].Sent != got[0][0].Sent {
+			t.Errorf("%+v", assets[0])
+		}
+	}
+}
+
+// Conversations that take turns must not push out each other's pictures as
+// long as what is sent of them fits.
+func TestLargeOriginalsAreNotKept(t *testing.T) {
+	large := append(drawn(t, 2400, 1200), make([]byte, 1<<20)...)
+	u, _, shelf := library(t, func(out http.ResponseWriter, r *http.Request) {
+		_, _ = out.Write(append(bytes.Clone(large), r.URL.Path...))
+	})
+	u.media.files = newLRU[*provider.Media](4 << 20)
+	times := counted(u.media)
+	for range 3 {
+		for _, talk := range []string{"a", "b"} {
+			for _, asset := range pictures(t.Context(), u.media, "https://files/"+talk+"/1", "https://files/"+talk+"/2", "https://files/"+talk+"/3") {
+				if asset.Sent == nil || asset.Err != nil {
+					t.Fatalf("%+v", asset)
+				}
+			}
+		}
+	}
+	if len(shelf.said) != 6 || times.Load() != 6 {
+		t.Errorf("%d downloads, encoded %d times", len(shelf.said), times.Load())
 	}
 }
 
@@ -162,18 +264,18 @@ func TestVideosAreChecked(t *testing.T) {
 		out.Header().Set("Content-Type", kind)
 		out.WriteHeader(status)
 	})
-	if _, err := u.media.load(t.Context(), "https://files/1", true); err != nil {
+	if err := u.media.file(t.Context(), "https://files/1", true).Err; err != nil {
 		t.Error(err)
 	}
 	kind = "text/html"
-	if _, err := u.media.load(t.Context(), "https://files/2", true); err == nil {
+	if err := u.media.file(t.Context(), "https://files/2", true).Err; err == nil {
 		t.Error("a page is no video")
 	}
-	if _, err := u.media.load(t.Context(), "https://files/2", false); err != nil {
+	if err := u.media.file(t.Context(), "https://files/2", false).Err; err != nil {
 		t.Error(err)
 	}
 	kind, status = "video/mp4", 404
-	if _, err := u.media.load(t.Context(), "https://files/3", true); err == nil {
+	if err := u.media.file(t.Context(), "https://files/3", true).Err; err == nil {
 		t.Error("a missing video was taken")
 	}
 }

@@ -60,7 +60,7 @@ func (c *conversion) anthropicBlock(part *js.Object) (*js.Object, error) {
 		}
 		// Remote images were inlined with the budget. What is left is mostly a
 		// file without content, which is dropped unless it is declared a picture.
-		source, err := c.download(uri, Picture, DownloadLimit)
+		source, err := c.download(uri, Content, DownloadLimit)
 		if source == nil {
 			return nil, err
 		}
