@@ -97,7 +97,6 @@ type SignalRequest struct {
 	//	*SignalRequest_ToolResult
 	//	*SignalRequest_ToolInput
 	//	*SignalRequest_ClaimClientTool
-	//	*SignalRequest_PlanUpdate
 	Kind          isSignalRequest_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -249,15 +248,6 @@ func (x *SignalRequest) GetClaimClientTool() *ClaimClientTool {
 	return nil
 }
 
-func (x *SignalRequest) GetPlanUpdate() *PlanUpdate {
-	if x != nil {
-		if x, ok := x.Kind.(*SignalRequest_PlanUpdate); ok {
-			return x.PlanUpdate
-		}
-	}
-	return nil
-}
-
 type isSignalRequest_Kind interface {
 	isSignalRequest_Kind()
 }
@@ -298,10 +288,6 @@ type SignalRequest_ClaimClientTool struct {
 	ClaimClientTool *ClaimClientTool `protobuf:"bytes,13,opt,name=claim_client_tool,json=claimClientTool,proto3,oneof"`
 }
 
-type SignalRequest_PlanUpdate struct {
-	PlanUpdate *PlanUpdate `protobuf:"bytes,14,opt,name=plan_update,json=planUpdate,proto3,oneof"`
-}
-
 func (*SignalRequest_Stop) isSignalRequest_Kind() {}
 
 func (*SignalRequest_SwitchModel) isSignalRequest_Kind() {}
@@ -319,8 +305,6 @@ func (*SignalRequest_ToolResult) isSignalRequest_Kind() {}
 func (*SignalRequest_ToolInput) isSignalRequest_Kind() {}
 
 func (*SignalRequest_ClaimClientTool) isSignalRequest_Kind() {}
-
-func (*SignalRequest_PlanUpdate) isSignalRequest_Kind() {}
 
 type SignalResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -731,7 +715,10 @@ type Decision struct {
 	ToolMessageId string `protobuf:"bytes,9,opt,name=tool_message_id,json=toolMessageId,proto3" json:"tool_message_id,omitempty"`
 	// How many decisions share resolution_id. 0 and 1 mean a single one. A batch
 	// takes effect once all of it arrived.
-	BatchSize     uint32 `protobuf:"varint,10,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
+	BatchSize uint32 `protobuf:"varint,10,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
+	// What the turn goes on with, as a run started now would get it. One decision
+	// of a batch carries it.
+	Plan          *Plan `protobuf:"bytes,11,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -836,6 +823,102 @@ func (x *Decision) GetBatchSize() uint32 {
 	return 0
 }
 
+func (x *Decision) GetPlan() *Plan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+// Plan replaces what the start said of the same. The conversation stays, and so
+// do the limits that are not named here.
+type Plan struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// TurnContext.materials_json without input.messages.
+	MaterialsJson string `protobuf:"bytes,1,opt,name=materials_json,json=materialsJson,proto3" json:"materials_json,omitempty"`
+	// Its tools come with their manifests, because the engine may not know the
+	// catalog of this server yet.
+	Toolset         *Toolset     `protobuf:"bytes,2,opt,name=toolset,proto3" json:"toolset,omitempty"`
+	Route           *ModelRoute  `protobuf:"bytes,3,opt,name=route,proto3" json:"route,omitempty"`
+	Compression     *Compression `protobuf:"bytes,4,opt,name=compression,proto3" json:"compression,omitempty"`
+	MaxSteps        uint32       `protobuf:"varint,5,opt,name=max_steps,json=maxSteps,proto3" json:"max_steps,omitempty"`
+	ResultMaxLength uint32       `protobuf:"varint,6,opt,name=result_max_length,json=resultMaxLength,proto3" json:"result_max_length,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *Plan) Reset() {
+	*x = Plan{}
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Plan) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Plan) ProtoMessage() {}
+
+func (x *Plan) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Plan.ProtoReflect.Descriptor instead.
+func (*Plan) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Plan) GetMaterialsJson() string {
+	if x != nil {
+		return x.MaterialsJson
+	}
+	return ""
+}
+
+func (x *Plan) GetToolset() *Toolset {
+	if x != nil {
+		return x.Toolset
+	}
+	return nil
+}
+
+func (x *Plan) GetRoute() *ModelRoute {
+	if x != nil {
+		return x.Route
+	}
+	return nil
+}
+
+func (x *Plan) GetCompression() *Compression {
+	if x != nil {
+		return x.Compression
+	}
+	return nil
+}
+
+func (x *Plan) GetMaxSteps() uint32 {
+	if x != nil {
+		return x.MaxSteps
+	}
+	return 0
+}
+
+func (x *Plan) GetResultMaxLength() uint32 {
+	if x != nil {
+		return x.ResultMaxLength
+	}
+	return 0
+}
+
 type ToolAnswer struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Content   string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
@@ -848,7 +931,7 @@ type ToolAnswer struct {
 
 func (x *ToolAnswer) Reset() {
 	*x = ToolAnswer{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -860,7 +943,7 @@ func (x *ToolAnswer) String() string {
 func (*ToolAnswer) ProtoMessage() {}
 
 func (x *ToolAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -873,7 +956,7 @@ func (x *ToolAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolAnswer.ProtoReflect.Descriptor instead.
 func (*ToolAnswer) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{8}
+	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ToolAnswer) GetContent() string {
@@ -907,7 +990,7 @@ type ToolInput struct {
 
 func (x *ToolInput) Reset() {
 	*x = ToolInput{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -919,7 +1002,7 @@ func (x *ToolInput) String() string {
 func (*ToolInput) ProtoMessage() {}
 
 func (x *ToolInput) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -932,7 +1015,7 @@ func (x *ToolInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolInput.ProtoReflect.Descriptor instead.
 func (*ToolInput) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{9}
+	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ToolInput) GetDispatchId() string {
@@ -959,7 +1042,7 @@ type ClaimClientTool struct {
 
 func (x *ClaimClientTool) Reset() {
 	*x = ClaimClientTool{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -971,7 +1054,7 @@ func (x *ClaimClientTool) String() string {
 func (*ClaimClientTool) ProtoMessage() {}
 
 func (x *ClaimClientTool) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -984,7 +1067,7 @@ func (x *ClaimClientTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimClientTool.ProtoReflect.Descriptor instead.
 func (*ClaimClientTool) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{10}
+	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ClaimClientTool) GetDispatchId() string {
@@ -999,67 +1082,6 @@ func (x *ClaimClientTool) GetClientId() string {
 		return x.ClientId
 	}
 	return ""
-}
-
-type PlanUpdate struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Replaces the named material values. Null removes one.
-	MaterialsPatchJson string   `protobuf:"bytes,1,opt,name=materials_patch_json,json=materialsPatchJson,proto3" json:"materials_patch_json,omitempty"`
-	Tools              []*Tool  `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
-	RemovedToolIds     []string `protobuf:"bytes,3,rep,name=removed_tool_ids,json=removedToolIds,proto3" json:"removed_tool_ids,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
-}
-
-func (x *PlanUpdate) Reset() {
-	*x = PlanUpdate{}
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[11]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PlanUpdate) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PlanUpdate) ProtoMessage() {}
-
-func (x *PlanUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_signal_proto_msgTypes[11]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PlanUpdate.ProtoReflect.Descriptor instead.
-func (*PlanUpdate) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_signal_proto_rawDescGZIP(), []int{11}
-}
-
-func (x *PlanUpdate) GetMaterialsPatchJson() string {
-	if x != nil {
-		return x.MaterialsPatchJson
-	}
-	return ""
-}
-
-func (x *PlanUpdate) GetTools() []*Tool {
-	if x != nil {
-		return x.Tools
-	}
-	return nil
-}
-
-func (x *PlanUpdate) GetRemovedToolIds() []string {
-	if x != nil {
-		return x.RemovedToolIds
-	}
-	return nil
 }
 
 type ToolResult struct {
@@ -1203,7 +1225,7 @@ var File_lobehub_loop_v1_signal_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\n" +
-	"\x1clobehub/loop/v1/signal.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\"\xf8\x05\n" +
+	"\x1clobehub/loop/v1/signal.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\"\xb8\x05\n" +
 	"\rSignalRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x1b\n" +
 	"\tsignal_id\x18\x02 \x01(\tR\bsignalId\x12\x19\n" +
@@ -1221,9 +1243,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"toolResult\x12;\n" +
 	"\n" +
 	"tool_input\x18\f \x01(\v2\x1a.lobehub.loop.v1.ToolInputH\x00R\ttoolInput\x12N\n" +
-	"\x11claim_client_tool\x18\r \x01(\v2 .lobehub.loop.v1.ClaimClientToolH\x00R\x0fclaimClientTool\x12>\n" +
-	"\vplan_update\x18\x0e \x01(\v2\x1b.lobehub.loop.v1.PlanUpdateH\x00R\n" +
-	"planUpdateB\x06\n" +
+	"\x11claim_client_tool\x18\r \x01(\v2 .lobehub.loop.v1.ClaimClientToolH\x00R\x0fclaimClientToolB\x06\n" +
 	"\x04kind\"\xa3\x01\n" +
 	"\x0eSignalResponse\x125\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x1d.lobehub.loop.v1.SignalStatusR\x06status\x12!\n" +
@@ -1254,7 +1274,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\rWithdrawSteer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"(\n" +
 	"\vFinishEarly\x12\x19\n" +
-	"\bentry_id\x18\x01 \x01(\tR\aentryId\"\x90\x03\n" +
+	"\bentry_id\x18\x01 \x01(\tR\aentryId\"\xbb\x03\n" +
 	"\bDecision\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
@@ -1267,8 +1287,16 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x0ftool_message_id\x18\t \x01(\tR\rtoolMessageId\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\n" +
-	" \x01(\rR\tbatchSizeB\x11\n" +
-	"\x0f_arguments_json\"d\n" +
+	" \x01(\rR\tbatchSize\x12)\n" +
+	"\x04plan\x18\v \x01(\v2\x15.lobehub.loop.v1.PlanR\x04planB\x11\n" +
+	"\x0f_arguments_json\"\x9d\x02\n" +
+	"\x04Plan\x12%\n" +
+	"\x0ematerials_json\x18\x01 \x01(\tR\rmaterialsJson\x122\n" +
+	"\atoolset\x18\x02 \x01(\v2\x18.lobehub.loop.v1.ToolsetR\atoolset\x121\n" +
+	"\x05route\x18\x03 \x01(\v2\x1b.lobehub.loop.v1.ModelRouteR\x05route\x12>\n" +
+	"\vcompression\x18\x04 \x01(\v2\x1c.lobehub.loop.v1.CompressionR\vcompression\x12\x1b\n" +
+	"\tmax_steps\x18\x05 \x01(\rR\bmaxSteps\x12*\n" +
+	"\x11result_max_length\x18\x06 \x01(\rR\x0fresultMaxLength\"d\n" +
 	"\n" +
 	"ToolAnswer\x12\x18\n" +
 	"\acontent\x18\x01 \x01(\tR\acontent\x12\x1d\n" +
@@ -1284,12 +1312,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x0fClaimClientTool\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
 	"dispatchId\x12\x1b\n" +
-	"\tclient_id\x18\x02 \x01(\tR\bclientId\"\x95\x01\n" +
-	"\n" +
-	"PlanUpdate\x120\n" +
-	"\x14materials_patch_json\x18\x01 \x01(\tR\x12materialsPatchJson\x12+\n" +
-	"\x05tools\x18\x02 \x03(\v2\x15.lobehub.loop.v1.ToolR\x05tools\x12(\n" +
-	"\x10removed_tool_ids\x18\x03 \x03(\tR\x0eremovedToolIds\"\x8f\x03\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\"\x8f\x03\n" +
 	"\n" +
 	"ToolResult\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
@@ -1340,14 +1363,15 @@ var file_lobehub_loop_v1_signal_proto_goTypes = []any{
 	(*WithdrawSteer)(nil),   // 6: lobehub.loop.v1.WithdrawSteer
 	(*FinishEarly)(nil),     // 7: lobehub.loop.v1.FinishEarly
 	(*Decision)(nil),        // 8: lobehub.loop.v1.Decision
-	(*ToolAnswer)(nil),      // 9: lobehub.loop.v1.ToolAnswer
-	(*ToolInput)(nil),       // 10: lobehub.loop.v1.ToolInput
-	(*ClaimClientTool)(nil), // 11: lobehub.loop.v1.ClaimClientTool
-	(*PlanUpdate)(nil),      // 12: lobehub.loop.v1.PlanUpdate
+	(*Plan)(nil),            // 9: lobehub.loop.v1.Plan
+	(*ToolAnswer)(nil),      // 10: lobehub.loop.v1.ToolAnswer
+	(*ToolInput)(nil),       // 11: lobehub.loop.v1.ToolInput
+	(*ClaimClientTool)(nil), // 12: lobehub.loop.v1.ClaimClientTool
 	(*ToolResult)(nil),      // 13: lobehub.loop.v1.ToolResult
 	(*ModelRoute)(nil),      // 14: lobehub.loop.v1.ModelRoute
 	(*Approval)(nil),        // 15: lobehub.loop.v1.Approval
-	(*Tool)(nil),            // 16: lobehub.loop.v1.Tool
+	(*Toolset)(nil),         // 16: lobehub.loop.v1.Toolset
+	(*Compression)(nil),     // 17: lobehub.loop.v1.Compression
 }
 var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	3,  // 0: lobehub.loop.v1.SignalRequest.stop:type_name -> lobehub.loop.v1.Stop
@@ -1357,19 +1381,21 @@ var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	7,  // 4: lobehub.loop.v1.SignalRequest.finish_early:type_name -> lobehub.loop.v1.FinishEarly
 	8,  // 5: lobehub.loop.v1.SignalRequest.decision:type_name -> lobehub.loop.v1.Decision
 	13, // 6: lobehub.loop.v1.SignalRequest.tool_result:type_name -> lobehub.loop.v1.ToolResult
-	10, // 7: lobehub.loop.v1.SignalRequest.tool_input:type_name -> lobehub.loop.v1.ToolInput
-	11, // 8: lobehub.loop.v1.SignalRequest.claim_client_tool:type_name -> lobehub.loop.v1.ClaimClientTool
-	12, // 9: lobehub.loop.v1.SignalRequest.plan_update:type_name -> lobehub.loop.v1.PlanUpdate
-	0,  // 10: lobehub.loop.v1.SignalResponse.status:type_name -> lobehub.loop.v1.SignalStatus
-	14, // 11: lobehub.loop.v1.SwitchModel.route:type_name -> lobehub.loop.v1.ModelRoute
-	9,  // 12: lobehub.loop.v1.Decision.answer:type_name -> lobehub.loop.v1.ToolAnswer
-	15, // 13: lobehub.loop.v1.Decision.approval:type_name -> lobehub.loop.v1.Approval
-	16, // 14: lobehub.loop.v1.PlanUpdate.tools:type_name -> lobehub.loop.v1.Tool
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	11, // 7: lobehub.loop.v1.SignalRequest.tool_input:type_name -> lobehub.loop.v1.ToolInput
+	12, // 8: lobehub.loop.v1.SignalRequest.claim_client_tool:type_name -> lobehub.loop.v1.ClaimClientTool
+	0,  // 9: lobehub.loop.v1.SignalResponse.status:type_name -> lobehub.loop.v1.SignalStatus
+	14, // 10: lobehub.loop.v1.SwitchModel.route:type_name -> lobehub.loop.v1.ModelRoute
+	10, // 11: lobehub.loop.v1.Decision.answer:type_name -> lobehub.loop.v1.ToolAnswer
+	15, // 12: lobehub.loop.v1.Decision.approval:type_name -> lobehub.loop.v1.Approval
+	9,  // 13: lobehub.loop.v1.Decision.plan:type_name -> lobehub.loop.v1.Plan
+	16, // 14: lobehub.loop.v1.Plan.toolset:type_name -> lobehub.loop.v1.Toolset
+	14, // 15: lobehub.loop.v1.Plan.route:type_name -> lobehub.loop.v1.ModelRoute
+	17, // 16: lobehub.loop.v1.Plan.compression:type_name -> lobehub.loop.v1.Compression
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_signal_proto_init() }
@@ -1388,7 +1414,6 @@ func file_lobehub_loop_v1_signal_proto_init() {
 		(*SignalRequest_ToolResult)(nil),
 		(*SignalRequest_ToolInput)(nil),
 		(*SignalRequest_ClaimClientTool)(nil),
-		(*SignalRequest_PlanUpdate)(nil),
 	}
 	file_lobehub_loop_v1_signal_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
