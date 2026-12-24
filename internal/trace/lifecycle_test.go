@@ -297,20 +297,6 @@ func TestTheRecordingGoesOnceTheSnapshotIsThere(t *testing.T) {
 	f.gone(p.id)
 }
 
-func TestARecordingOfAnOlderVersionGoesAsWell(t *testing.T) {
-	f := setup(t)
-	s := f.service()
-	p := f.ended(s, "op_go_1")
-	f.store(s, p.id)
-	f.ok(f.db.ZAdd(f.ctx, f.keys(p.id)[4], redis.Z{Member: p.id, Score: float64(time.Now().Add(30 * 24 * time.Hour).UnixMilli())}).Err())
-	_, err := Check(f.ctx, f.db, f.dep)
-	f.ok(err)
-	f.ok(s.ship(f.ctx, p.id))
-	if left := f.s3.Keys(""); len(left) != 0 {
-		t.Fatalf("left: %q", left)
-	}
-}
-
 func TestAResultAfterTheCleanup(t *testing.T) {
 	for _, swept := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before the second look", true: "after it"}[swept], func(t *testing.T) {

@@ -52,16 +52,6 @@ func Check(ctx context.Context, db *redis.Client, deployment string) (Report, er
 			}
 			out.Closed += closed
 		}
-		// Older versions kept recordings for days.
-		later, err := db.ZRangeArgs(ctx, redis.ZRangeArgs{Key: sets[expirySet], Start: now.Add(2 * recheck).UnixMilli(), Stop: "+inf", ByScore: true, Count: 256}).Result()
-		if err != nil {
-			return out, err
-		}
-		for _, turn := range later {
-			if err = db.ZAddXX(ctx, sets[expirySet], redis.Z{Member: turn, Score: float64(now.UnixMilli())}).Err(); err != nil {
-				return out, err
-			}
-		}
 		const most = 512
 		for from := int64(0); ; from += most {
 			waiting, err := db.ZRangeWithScores(ctx, sets[endedSet], from, from+most-1).Result()
