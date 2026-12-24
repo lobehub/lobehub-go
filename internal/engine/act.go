@@ -85,13 +85,15 @@ func (t *turn) toolMetadata(p place) object {
 	return js.Obj("loopAction", js.Obj("actionId", p.Action, "dispatchId", p.Action), "operationId", t.id)
 }
 
+// serverCard marks a card that clients leave to the server.
+func serverCard(mark object) object { return mark.With("runtimeType", "server") }
+
 // openRow adds the row of a call to the conversation and returns it for the
 // database. Change is what the row holds besides the call.
 func (t *turn) openRow(p place, call, change object) store.NewTool {
 	metadata := t.toolMetadata(p).Assign(obj(change.Get("metadata")))
 	if mark := obj(change.Get("pluginIntervention")); mark != nil {
-		// Clients leave these cards to the server.
-		change = change.With("pluginIntervention", mark.With("runtimeType", "server"))
+		change = change.With("pluginIntervention", serverCard(mark))
 	}
 	row := js.Obj(
 		"id", p.Row, "role", "tool", "content", "", "parentId", t.Round.Answer, "createdAt", t.nowText(), "updatedAt", t.nowText(),
