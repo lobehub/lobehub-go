@@ -77,9 +77,13 @@ type End struct {
 }
 
 // Finish commits the end of the turn and releases the topic. Repeating a commit
-// that already landed succeeds.
+// that already landed succeeds. When the conversation is gone the operation ends
+// without it, and the error is ErrGone only if that is gone as well.
 func (s *Store) Finish(ctx context.Context, t Turn, end End) error {
-	err := s.finish(ctx, t, end)
+	err := s.finish(ctx, t, end, withTopic)
+	if errors.Is(err, ErrGone) {
+		err = s.finish(ctx, t, end, rowsOnly)
+	}
 	var ended *EndedError
 	if errors.As(err, &ended) && end.CommitID != "" && ended.CommitID == end.CommitID {
 		return nil
@@ -87,7 +91,7 @@ func (s *Store) Finish(ctx context.Context, t Turn, end End) error {
 	return err
 }
 
-func (s *Store) finish(ctx context.Context, t Turn, end End) error {
+func (s *Store) finish(ctx context.Context, t Turn, end End, sc scope) error {
 	var e encoder
 	commit, err := json.Marshal(map[string]string{"commitId": end.CommitID, "finishReason": end.FinishReason})
 	if err != nil {
@@ -117,7 +121,10 @@ func (s *Store) finish(ctx context.Context, t Turn, end End) error {
 	if e.err != nil {
 		return e.err
 	}
-	return s.write(ctx, t, withTopic, func(q *db.Queries) error {
+	if sc == rowsOnly {
+		end.Answer, end.Closed = nil, nil
+	}
+	return s.write(ctx, t, sc, func(q *db.Queries) error {
 		if end.Answer != nil {
 			// The user may have deleted the answer. The turn still has to end.
 			if err := saveAnswer(ctx, q, t, *end.Answer, answer); err != nil && !errors.Is(err, ErrGone) {
@@ -138,7 +145,7 @@ func (s *Store) finish(ctx context.Context, t Turn, end End) error {
 		}
 		p.LlmCalls, p.ToolCalls, p.TotalCost = &sum.LLMCalls, &sum.ToolCalls, &sum.Cost
 		p.TotalInputTokens, p.TotalOutputTokens, p.TotalTokens = &sum.InputTokens, &sum.OutputTokens, &sum.TotalTokens
-		if err := q.FinishOperation(ctx, p); err != nil {
+		if err := q.FinishOperation(ctx, p); err != nil || sc == rowsOnly {
 			return err
 		}
 		return release(ctx, q, t, end)

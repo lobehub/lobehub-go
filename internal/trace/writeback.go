@@ -29,39 +29,40 @@ func (s *Service) writeBack(ctx context.Context, turn string) error {
 }
 
 func (s *Service) final(ctx context.Context, turn, token string, raw []string) error {
-	src := source{about: &about{}, end: &ending{}}
-	if json.Unmarshal([]byte(raw[0]), src.about) != nil || raw[1] != "" && json.Unmarshal([]byte(raw[1]), &src.newest) != nil || json.Unmarshal([]byte(raw[2]), src.end) != nil {
-		return errCorrupt
+	src := source{about: &about{}}
+	for i, into := range []any{src.about, &src.newest, &src.end} {
+		if raw[i] != "" && json.Unmarshal([]byte(raw[i]), into) != nil {
+			return errCorrupt
+		}
 	}
-	src.received, _ = strconv.ParseUint(raw[4], 10, 64)
-	now, _ := strconv.ParseInt(raw[5], 10, 64)
-	again, retired := raw[6] != "", raw[7] != ""
-	for i := 8; i < len(raw); i += 2 {
+	src.received, _ = strconv.ParseUint(raw[3], 10, 64)
+	now, _ := strconv.ParseInt(raw[4], 10, 64)
+	again, attached := raw[5] != "", raw[6]
+	for i := 7; i < len(raw); i += 2 {
 		events, err := eventsOf([]byte(raw[i+1]))
 		if err != nil {
 			return err
 		}
 		src.results = append(src.results, result{raw[i], events})
 	}
-	// Without a single step there is nothing to read, and the turn has no path to
-	// a trace.
-	if src.received > 0 {
-		var err error
-		if again {
-			err = s.addResults(ctx, turn, &src)
-		} else {
-			err = s.create(ctx, turn, &src)
-		}
-		if err != nil {
-			return err
-		}
-		if err = s.tell(ctx, turn, token, &src, now, retired); err != nil {
-			return err
-		}
+	var err error
+	switch {
+	case again:
+		err = s.addResults(ctx, turn, &src)
+	case src.received > 0:
+		// Without a single step there is nothing to read, and the turn has no path
+		// to a trace.
+		err = s.create(ctx, turn, &src)
+	}
+	if err == nil && src.newest != nil {
+		err = s.tell(ctx, turn, token, &src, now)
+	}
+	if err != nil {
+		return err
 	}
 	call, cancel := short(ctx)
 	defer cancel()
-	if ok, err := s.run(call, finishScript, turn, token, len(src.results), src.about.Days).Int(); err != nil {
+	if ok, err := s.run(call, finishScript, turn, token, attached).Int(); err != nil {
 		return err
 	} else if ok != 1 {
 		return errLost
@@ -94,6 +95,10 @@ func (s *Service) create(ctx context.Context, turn string, src *source) error {
 func (s *Service) addResults(ctx context.Context, turn string, src *source) error {
 	in, tag, err := s.snapshots.Open(ctx, src.about.Path)
 	if errors.Is(err, errMissing) {
+		if src.newest == nil {
+			s.log.Warn("a result came after its trace was deleted", "turn", turn)
+			return nil
+		}
 		s.log.Warn("a finished trace was deleted, and is written once more", "turn", turn)
 		return s.create(ctx, turn, src)
 	}
@@ -106,33 +111,24 @@ func (s *Service) addResults(ctx context.Context, turn string, src *source) erro
 		return err
 	}
 	defer out.Abort()
-	if changed, err := amend(in, src.results, out); err != nil || !changed {
+	var revision uint64
+	if src.newest != nil {
+		revision = src.newest.Revision
+	}
+	if changed, err := amend(in, src.results, revision, out); err != nil || !changed {
 		return err
 	}
 	return out.Commit()
 }
 
-// tell lets readers know that the snapshot is there.
-func (s *Service) tell(ctx context.Context, turn, token string, src *source, now int64, retired bool) error {
-	file := written{Key: src.about.Path, WrittenAt: dateOf(now)}
-	if src.newest != nil {
-		file.Revision = src.newest.Revision
-	}
-	if !retired {
-		hour := time.UnixMilli(now).UTC().Format("2006010215")
-		state, err := s.run(ctx, indexScript, turn, token, hour).Int()
-		if err != nil {
-			return err
-		}
-		if state < 0 {
-			return errLost
-		}
-		if state > 0 {
-			body := encode(indexed{Operation: turn, CompletedAt: dateOf(src.end.CompletedAt), SnapshotKey: file.Key, Revision: file.Revision})
-			if err = s.recordings.PutIndex(ctx, indexKey(hour, turn), body); err != nil {
-				return err
-			}
-		}
+// tell lets readers know that the snapshot is there, unless another writer took
+// over.
+func (s *Service) tell(ctx context.Context, turn, token string, src *source, now int64) error {
+	file := written{Key: src.about.Path, Revision: src.newest.Revision, WrittenAt: dateOf(now)}
+	if held, err := s.run(ctx, renewScript, turn, token, s.writeLease.Milliseconds()).Int(); err != nil {
+		return err
+	} else if held != 1 {
+		return errLost
 	}
 	// When someone emptied the bucket, readers find the snapshot without it.
 	return updateLatest(ctx, s.recordings, src.about.Root, func(doc *latest) bool {

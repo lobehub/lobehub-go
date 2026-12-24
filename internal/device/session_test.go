@@ -2,6 +2,7 @@ package device
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -100,4 +101,52 @@ func TestTerminalBinaryIsolationAndReplay(t *testing.T) {
 	if _, _, err := reader.Read(f.ctx); err == nil {
 		t.Fatal("reader remained active")
 	}
+}
+
+// A device is remembered for longer than any record of its calls, counted from
+// its last connection or call.
+func TestADeviceIsForgottenAfterAWhile(t *testing.T) {
+	if known <= 48*time.Hour {
+		t.Fatal("the epoch can start again while a record of an older session exists")
+	}
+	f := start(t, setup(t, func(w http.ResponseWriter, _ *http.Request) {}))
+	_, r := f.device(t)
+	k := f.keys(r.Target)
+	f.mu.Lock()
+	s := f.online.best(r.Target)
+	f.mu.Unlock()
+	renewed := func(what string, act func()) {
+		t.Helper()
+		// Those that connected before have no lifetime yet.
+		for _, before := range []time.Duration{0, time.Minute} {
+			if err := f.db.Persist(f.ctx, k.base).Err(); err != nil {
+				t.Fatal(err)
+			}
+			if before > 0 {
+				f.db.PExpire(f.ctx, k.base, before)
+			}
+			act()
+			if ttl := f.db.PTTL(f.ctx, k.base).Val(); ttl < known-time.Minute || ttl > known {
+				t.Fatalf("%s leaves %v", what, ttl)
+			}
+		}
+	}
+	renewed("a connection that stays", func() {
+		if !f.current(s, true) {
+			t.Fatal("not current")
+		}
+	})
+	n := 0
+	renewed("a call", func() {
+		n++
+		r.DispatchID, r.ToolCallID = fmt.Sprint("d", n), fmt.Sprint("c", n)
+		if _, fresh, err := f.reserve(s, r); err != nil || !fresh {
+			t.Fatal(fresh, err)
+		}
+	})
+	renewed("a new connection", func() {
+		if _, err := f.sessionEpoch(r.Target, s.link); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

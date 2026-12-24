@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/provider"
@@ -71,11 +73,24 @@ type vertexToken struct {
 	expires time.Time
 }
 
+// googleAccount is what the deployment uses for Google.
+type googleAccount struct {
+	mu          sync.Mutex
+	credentials *google.Credentials
+}
+
 func (u *Upstream) authorizeVertex(ctx context.Context, ch *channel, key string) error {
 	refuse := func(message string) error {
 		return &provider.RefusedError{Type: "InvalidVertexCredentials", Message: message}
 	}
 	route := &ch.call.Route
+	// The region becomes part of the host name.
+	if region := js.AsString(route.Options.Get("location")); region != "" && !vertexRegion.MatchString(region) {
+		return refuse("Invalid VertexAI region")
+	}
+	if route.Options.Get("deploymentCredential") == true {
+		return u.authorizeDeployment(ctx, route, key)
+	}
 	if key == "" {
 		return &provider.RefusedError{Type: "InvalidProviderAPIKey", Message: "InvalidProviderAPIKey"}
 	}
@@ -85,10 +100,6 @@ func (u *Upstream) authorizeVertex(ctx context.Context, ch *channel, key string)
 	email, private, project := field("client_email"), field("private_key"), field("project_id")
 	if field("type") != "service_account" || email == "" || private == "" || project == "" {
 		return refuse("Expected VertexAI service account credentials")
-	}
-	// The region becomes part of the host name.
-	if region := js.AsString(route.Options.Get("location")); region != "" && !vertexRegion.MatchString(region) {
-		return refuse("Invalid VertexAI region")
 	}
 	if js.AsString(route.Options.Get("project")) == "" {
 		route.Options = route.Options.With("project", project)
@@ -108,6 +119,44 @@ func (u *Upstream) authorizeVertex(ctx context.Context, ch *channel, key string)
 		kept.token, kept.expires = token, u.Now().Add(life)
 	}
 	route.APIKey = kept.token
+	return nil
+}
+
+// authorizeDeployment uses what the deployment itself has for Google: the
+// credentials it configured, of any type, or the ones around this process. They
+// may read files and call addresses, so they never come from a user.
+func (u *Upstream) authorizeDeployment(ctx context.Context, route *provider.Route, key string) error {
+	kept := u.google.getOr(digest(key), func() *googleAccount { return &googleAccount{} })
+	kept.mu.Lock()
+	defer kept.mu.Unlock()
+	if kept.credentials == nil {
+		// The credentials renew their tokens long after this request.
+		around := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient, u.googleClient)
+		var err error
+		if key == "" {
+			kept.credentials, err = google.FindDefaultCredentials(around, googleCloudScope)
+		} else {
+			value, _ := js.Parse(key)
+			kind := google.CredentialsType(js.AsString(js.AsObject(value).Get("type")))
+			kept.credentials, err = google.CredentialsFromJSONWithType(around, []byte(key), kind, googleCloudScope)
+		}
+		if err != nil {
+			u.Log.Error("the Google credentials of the deployment cannot be used", "error", err)
+			return vertexRefused("Could not load the default credentials")
+		}
+	}
+	if js.AsString(route.Options.Get("project")) == "" && kept.credentials.ProjectID != "" {
+		route.Options = route.Options.With("project", kept.credentials.ProjectID)
+	}
+	token, err := kept.credentials.TokenSource.Token()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		u.Log.Error("Google gave no token for the credentials of the deployment", "error", err)
+		return vertexRefused("Google gave no access token for the credentials of this deployment")
+	}
+	route.APIKey = token.AccessToken
 	return nil
 }
 

@@ -20,7 +20,7 @@ func init() {
 		bucket := func(s *s3test.Server) trace.Bucket {
 			return trace.Bucket{Endpoint: s.URL, Region: "auto", Name: s.Bucket, AccessKeyID: "id", SecretAccessKey: "secret", PathStyle: true}
 		}
-		s, err := trace.New(trace.Config{Redis: db, Deployment: deployment, Recordings: bucket(recordings), Snapshots: bucket(snapshots), Log: slog.New(slog.DiscardHandler)})
+		s, err := trace.New(trace.Config{Redis: db, Deployment: deployment, Recordings: bucket(recordings), Snapshots: bucket(snapshots), Finished: func(context.Context, string) (string, error) { return "", nil }, Log: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
 		}

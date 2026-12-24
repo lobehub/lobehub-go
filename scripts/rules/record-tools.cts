@@ -31,7 +31,7 @@ const toolSet = () => {
   const enabledToolIds = IDS.filter((id) => chance(0.6) && (manifestMap[id] || chance(0.1)));
   if (chance(0.1)) enabledToolIds.push(pick(IDS));
   const tools = enabledToolIds.flatMap((id) => (manifestMap[id] ? generateToolsFromManifest(manifestMap[id]) : []));
-  return { enabledToolIds, manifestMap, sourceMap: {}, tools, ...maybe({ deferredManifestMap: () => Object.fromEntries(some(2, () => pick(IDS)).map((id) => [id, manifest(id)])) }) };
+  return { enabledToolIds, manifestMap, sourceMap: Object.fromEntries(IDS.filter(() => chance(0.4)).map((id) => [id, pick(['builtin', 'mcp', 'composio'])])), tools, ...maybe({ deferredManifestMap: () => Object.fromEntries(some(2, () => pick(IDS)).map((id) => [id, manifest(id)])) }) };
 };
 
 (async () => {
@@ -40,7 +40,7 @@ const toolSet = () => {
     const names = Object.entries(set.manifestMap).flatMap(([id, m]: any) => m.api.map((api: any) => new ToolNameResolver().generate(id, api.name, m.type)));
     await record('offer', {
       set,
-      activated: some(3, () => { const id = pick(IDS); return { id, ...maybe({ manifest: () => manifest(id) }, 0.8) }; }),
+      activated: some(3, () => { const id = pick(IDS); return { id, ...maybe({ manifest: () => manifest(id), source: () => pick(['discovery', 'mention', 'device', '']) }, 0.8) }; }),
       device: chance(0.4),
       finishing: chance(0.1),
       alone: chance(0.5),
@@ -52,7 +52,7 @@ const toolSet = () => {
         binding: input.device ? { device: { id: 'd1' } } : undefined,
         userInterventionConfig: { approvalMode: input.alone ? 'headless' : 'manual' },
       }, input.allowed);
-      return { tools: resolved.tools, enabled: resolved.enabledToolIds, manifests: resolved.manifestMap, prompt: resolved.promptManifestMap, discovery: toolDiscoveryConfig ?? null };
+      return { tools: resolved.tools, enabled: resolved.enabledToolIds, manifests: resolved.manifestMap, prompt: resolved.promptManifestMap, discovery: toolDiscoveryConfig ?? null, sources: resolved.sourceMap };
     });
   }
   process.exit(0);

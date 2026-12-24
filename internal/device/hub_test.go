@@ -260,7 +260,7 @@ func TestAtMostOnceDispatchAndLateEvidence(t *testing.T) {
 			t.Fatal("invalid evidence TTL", ttl, err)
 		}
 	}
-	if ttl, err := resumed.db.PTTL(resumed.ctx, k.base).Result(); err != nil || ttl != -1 {
-		t.Fatal("session metadata has an expiry", ttl, err)
+	if ttl, err := resumed.db.PTTL(resumed.ctx, k.base).Result(); err != nil || ttl < known-time.Minute || ttl > known {
+		t.Fatal("invalid lifetime of the session metadata", ttl, err)
 	}
 }

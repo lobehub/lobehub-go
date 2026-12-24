@@ -244,3 +244,50 @@ func TestDeletedRecordsEndTheWrite(t *testing.T) {
 		t.Fatalf("claiming a deleted turn returned %v", err)
 	}
 }
+
+func TestWhatBecameOfATurn(t *testing.T) {
+	s := open(t)
+	s.seed(t)
+	ids := []string{"op", "gone"}
+	over := func(want string) {
+		t.Helper()
+		got, err := s.Over(t.Context(), ids)
+		check(t, err)
+		if strings.Join(got, " ") != want {
+			t.Fatalf("%q", got)
+		}
+	}
+	path := func(want string) {
+		t.Helper()
+		if got, err := s.TracePath(t.Context(), "op"); err != nil || got != want {
+			t.Fatalf("%q %v", got, err)
+		}
+	}
+	s.exec(t, `UPDATE agent_operations SET trace_s3_key = 'path', status = 'waiting_for_human'`)
+	over("gone")
+	path("")
+	turn := s.claim(t, 1)
+	s.exec(t, `UPDATE agent_operations SET status = 'done'`)
+	over("op gone")
+	path("path")
+	s.exec(t, `UPDATE agent_operations SET status = 'running'`)
+	s.exec(t, `DELETE FROM topics`)
+	over("op gone")
+	path("")
+	// The operation still gets its end, and only one.
+	end := End{Status: "error", CompletionReason: "error", CommitID: "c1", At: time.Now(), Answer: &Answer{ID: "a1"}, Closed: []ToolOutcome{{ID: "x"}}}
+	check(t, s.Finish(t.Context(), turn, end))
+	check(t, s.Finish(t.Context(), turn, end))
+	end.CommitID = "c2"
+	var ended *EndedError
+	if err := s.Finish(t.Context(), turn, end); !errors.As(err, &ended) || ended.Status != "error" {
+		t.Fatal(err)
+	}
+	s.exec(t, `DELETE FROM agent_operations`)
+	if err := s.Finish(t.Context(), turn, end); !errors.Is(err, ErrGone) {
+		t.Fatal(err)
+	}
+	if got, err := s.TracePath(t.Context(), "op"); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+}

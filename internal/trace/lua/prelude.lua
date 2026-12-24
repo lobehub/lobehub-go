@@ -8,8 +8,10 @@
 --                         that revision has, result:N and named:EVENT are they
 --   written               how many of them the finished snapshot has
 --   retired               set when the source was deleted
---   indexed               the hours whose index names the snapshot
---   expires, purging, recheckAt   the cleanup
+--   purging, recheckAt    the cleanup
+-- It lasts until the snapshot has everything and the recording is deleted for
+-- good. After the first deletion it only says where they are, and holds the
+-- results that the snapshot does not have yet.
 local record, queue, stats, due, expiry, open, ended, final, head = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6], KEYS[7], KEYS[8], KEYS[9]
 local id = ARGV[1]
 local t = redis.call("TIME")
@@ -30,6 +32,10 @@ local function over()
 end
 -- A snapshot with everything in it exists.
 local function complete() return has("written") and number("written") == number("attached") end
+-- Nothing is left to do once the recording is deleted for good.
+local function forget()
+  if complete() and not score(expiry) then redis.call("UNLINK", record) end
+end
 -- The turn ended without saying so, because its state was deleted.
 local function seal()
   if has("end") or not has("about") or has("purging") or not over() then return 0 end

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
@@ -29,5 +30,21 @@ func TestImagesOfAReplyBecomeFiles(t *testing.T) {
 			}
 			w.is(`true`, `SELECT content LIKE '%"image":"`+image+`"%' AND content LIKE '%elsewhere/x.png%' FROM messages WHERE id = 'a1'`)
 		})
+	}
+}
+
+// Whether a call leaves the directory of the agent is judged by the directory
+// that is set for the agent. The device can work somewhere else.
+func TestTheAgentsOwnDirectoryCounts(t *testing.T) {
+	for materials, want := range map[string]string{`{}`: "", `{"policy":{"workingDirectory":"/set"}}`: "/set"} {
+		p, err := newPlan(&loopv1.StartRequest{
+			Approval: &loopv1.Approval{}, Context: &loopv1.TurnContext{MaterialsJson: materials}, Toolset: &loopv1.Toolset{Device: &loopv1.Device{Id: "laptop", WorkingDirectory: "/work"}},
+		}, nil, &amendment{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.policy().WorkingDirectory; got != want {
+			t.Fatalf("%s: %q, want %q", materials, got, want)
+		}
 	}
 }

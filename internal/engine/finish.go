@@ -91,6 +91,7 @@ func (t *turn) interrupt() {
 		interruption = obj(t.interruption())
 	}
 	t.withdraw()
+	t.countProgress()
 	t.mark(nil, js.Obj("interruptedMidStream", true))
 	t.show("interrupted", js.Obj("reason", t.Stop.Reason))
 	t.end(end{Status: "interrupted", Reason: "interrupted", Interruption: interruption})

@@ -12,6 +12,11 @@ WHERE status = @status::text
 ORDER BY created_at, id
 LIMIT @page;
 
+-- name: ReadStanding :many
+-- What became of the operations of some turns. A conversation that is deleted
+-- leaves the operation without its topic.
+SELECT id, status, topic_id, trace_s3_key FROM agent_operations WHERE id = ANY(@ids::text[]);
+
 -- name: ReadRemains :one
 SELECT o.id, o.status, o.user_id, o.workspace_id, o.agent_id, o.topic_id, o.thread_id, o.chat_group_id,
   o.parent_operation_id, o.trigger, coalesce(o.model, '')::text AS model, coalesce(o.provider, '')::text AS provider,

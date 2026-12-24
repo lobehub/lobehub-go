@@ -16,6 +16,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/ledger"
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/store"
+	"github.com/lobehub/lobehub-go/internal/transcript"
 )
 
 const (
@@ -200,8 +201,35 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 	if !t.settledAll(s) {
 		return true, nil
 	}
+	if len(s.Patches) > 1 {
+		// Asking the host takes time. The results must not get lost in it.
+		if err = t.save(ctx, false); err != nil {
+			return false, err
+		}
+	}
 	t.finishCalls(s)
-	return false, nil
+	return false, t.refresh(ctx, s)
+}
+
+// refresh replaces the changes of materials that calls of one step made side by
+// side. Each of them was made without the others, so the host merges them.
+func (t *turn) refresh(ctx context.Context, s *step) error {
+	if len(s.Patches) < 2 {
+		return nil
+	}
+	var state object
+	err := t.insist(ctx, func(ctx context.Context) (err error) {
+		state, err = t.askHost(ctx, "refresh_materials", js.Obj("patches", []any(s.Patches)), 25*time.Second, t.toolFacts(s, 0))
+		return err
+	})
+	if refusedForGood(err) {
+		t.log.Warn("changes of materials could not be merged, the last ones count", "error", err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return t.amended(ctx, string(js.Stringify(obj(state.Get("materialsPatch")))))
 }
 
 // awaited are the calls that run now.
@@ -578,6 +606,18 @@ func (t *turn) settle(ctx context.Context, s *step, at int, from *loopv1.ToolRes
 	t.ran(call, result, more.Get("deviceExecutionTime"))
 	t.showResult(call, result, int(attempts), most)
 	t.change.Progress = true
+	others, err := js.Parse(orElse(from.GetMessagesJson(), "[]"))
+	if err != nil {
+		return fmt.Errorf("messages of a tool: %w", err)
+	}
+	for _, message := range list(others) {
+		t.put(transcript.Join(obj(message)))
+	}
+	if patch, err := parseObject(from.GetMaterialsPatchJson(), "materials patch"); err != nil {
+		return err
+	} else if patch.Len() > 0 {
+		s.Patches = append(s.Patches, patch)
+	}
 	return t.amended(ctx, from.GetMaterialsPatchJson())
 }
 
@@ -857,7 +897,10 @@ func (t *turn) finishCalls(s *step) {
 	var done []rules.ToolDone
 	for _, i := range order {
 		r, call := s.Runs[i], obj(s.Calls[i])
-		t.countTool(call, r.Millis, r.Success, r.Cost)
+		// A call that somebody else went on with does not count as one of the turn.
+		if r.Reason == "" || r.Reason == "client" || r.Held {
+			t.countTool(call, r.Millis, r.Success, r.Cost)
+		}
 		result := js.Obj("success", r.Success, "state", t.rowOf(r.Row).Get("pluginState"))
 		done = append(done, rules.ToolDone{Call: call, Result: result})
 	}
@@ -876,7 +919,7 @@ func (t *turn) finishCalls(s *step) {
 		}
 	}
 	t.Round.Next = t.Round.Answer
-	if len(s.Runs) == 1 {
+	if len(s.Runs) == 1 && !s.Together {
 		t.Round.Next = s.Runs[0].Row
 	}
 	t.resumed()

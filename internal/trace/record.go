@@ -25,13 +25,15 @@ type about struct {
 	Model     string `json:"model"`
 	Provider  string `json:"provider"`
 	StartedAt int64  `json:"startedAt"`
-	// Days is how long the segments are kept after the end.
-	Days uint32 `json:"days"`
 	// Signals adds what the previous engine recorded around each step.
 	Signals bool `json:"signals,omitempty"`
 }
 
-const defaultDays, mostDays = 30, 3650
+// place is what stays of it while the recording is cleaned up.
+type place struct {
+	Root string `json:"root,omitempty"`
+	Path string `json:"path"`
+}
 
 // Open returns where to record a turn, or nil when the host does not want that.
 func (s *Service) Open(start *loopv1.StartRequest) engine.Record {
@@ -42,15 +44,18 @@ func (s *Service) Open(start *loopv1.StartRequest) engine.Record {
 	a := about{
 		Root: policy.GetPrefix(), Path: snapshotPath(scope.GetAgentId(), scope.GetTopicId(), start.GetTurnId()), Operation: start.GetTurnId(),
 		Agent: scope.GetAgentId(), Topic: scope.GetTopicId(), User: scope.GetUserId(), Model: start.GetRoute().GetModel(), Provider: start.GetRoute().GetProvider(),
-		StartedAt: s.now().UnixMilli(), Days: policy.GetRetentionDays(), Signals: policy.GetCaptureSignals() && scope.GetVisitor() == nil,
+		StartedAt: s.now().UnixMilli(), Signals: policy.GetCaptureSignals() && scope.GetVisitor() == nil,
 	}
-	if a.Days == 0 {
-		a.Days = defaultDays
-	}
-	a.Days = min(a.Days, mostDays)
 	if a.Path == "" || !rootPath.MatchString(a.Root) || !strings.HasSuffix(a.Root, "/"+fingerprint([]byte(a.Operation))+"/") {
 		s.log.Error("a turn is not recorded: its trace has no valid place", "turn", start.GetTurnId())
 		return nil
+	}
+	// The model that was selected, which can differ from the one that serves.
+	var materials struct {
+		Model struct{ Requested struct{ Model string } }
+	}
+	if err := json.Unmarshal([]byte(start.GetContext().GetMaterialsJson()), &materials); err == nil && materials.Model.Requested.Model != "" {
+		a.Model = materials.Model.Requested.Model
 	}
 	r := &record{service: s, path: a.Path, turn: a.Operation, pool: newRecorded()}
 	r.about, _ = json.Marshal(a)

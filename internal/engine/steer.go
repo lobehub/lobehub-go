@@ -111,11 +111,30 @@ func (t *turn) joined(batch []*loopv1.Steer) (store.UserMessage, object) {
 		ids = append(ids, steer.GetId())
 	}
 	message := store.UserMessage{
-		ID: t.rowID(Row{Role: "user", ID: messageID(ids...)}), ParentID: t.Parent, Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
+		ID: t.rowID(Row{Role: "user", ID: messageID(ids...)}), ParentID: t.head(), Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
 	}
 	created := t.nowText()
-	return message, js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,
+	row := js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,
 		"updatedAt", created, "agentId", t.plan.start.GetScope().GetAgentId(), "metadata", metadata)
+	if len(batch) == 1 {
+		// Rich text describes one message, never several that became one.
+		if editor, _ := parseObject(last.GetEditorDataJson(), "rich text of a message"); editor.Len() > 0 {
+			message.Editor = rawOf(editor)
+			row.Set("editorData", editor)
+		}
+	}
+	return message, row
+}
+
+// head is what a message of the user follows: the last row of the conversation
+// that is not the result of a tool. Results belong to the answer that made the
+// calls.
+func (t *turn) head() string {
+	id := t.Parent
+	for row := t.rowOf(id); row != nil && row.Get("role") == "tool" && str(row.Get("parentId")) != ""; row = t.rowOf(id) {
+		id = str(row.Get("parentId"))
+	}
+	return id
 }
 
 // sentAt is when a message was sent, on the clock of its sender.

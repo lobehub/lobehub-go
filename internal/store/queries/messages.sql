@@ -82,9 +82,9 @@ WHERE id = @id AND jsonb_typeof(tools) = 'array';
 
 -- name: OpenUserMessage :exec
 INSERT INTO messages (id, role, content, parent_id, user_id, workspace_id, agent_id, group_id,
-  topic_id, thread_id, metadata, created_at)
+  topic_id, thread_id, metadata, editor_data, created_at)
 VALUES (@id, 'user', @content, @parent_id, @user_id, @workspace_id, @agent_id, @group_id,
-  @topic_id, @thread_id, @metadata, @created_at)
+  @topic_id, @thread_id, @metadata, @editor_data, @created_at)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: DeleteEmptyAnswer :exec

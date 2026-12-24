@@ -511,9 +511,11 @@ type Steer struct {
 	MetadataJson string   `protobuf:"bytes,8,opt,name=metadata_json,json=metadataJson,proto3" json:"metadata_json,omitempty"`
 	FileIds      []string `protobuf:"bytes,9,rep,name=file_ids,json=fileIds,proto3" json:"file_ids,omitempty"`
 	// Never moved to the public queue when the turn ends.
-	JoinOnly      bool `protobuf:"varint,10,opt,name=join_only,json=joinOnly,proto3" json:"join_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	JoinOnly bool `protobuf:"varint,10,opt,name=join_only,json=joinOnly,proto3" json:"join_only,omitempty"`
+	// Rich text of the message. Kept when no other message joins with it.
+	EditorDataJson string `protobuf:"bytes,11,opt,name=editor_data_json,json=editorDataJson,proto3" json:"editor_data_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Steer) Reset() {
@@ -614,6 +616,13 @@ func (x *Steer) GetJoinOnly() bool {
 		return x.JoinOnly
 	}
 	return false
+}
+
+func (x *Steer) GetEditorDataJson() string {
+	if x != nil {
+		return x.EditorDataJson
+	}
+	return ""
 }
 
 type WithdrawSteer struct {
@@ -1075,8 +1084,11 @@ type ToolResult struct {
 	// Material values the tool changed, for example its todo list.
 	MaterialsPatchJson string `protobuf:"bytes,9,opt,name=materials_patch_json,json=materialsPatchJson,proto3" json:"materials_patch_json,omitempty"`
 	// Tool metadata stored on the message, such as the works it registered.
-	MetadataJson  string `protobuf:"bytes,10,opt,name=metadata_json,json=metadataJson,proto3" json:"metadata_json,omitempty"`
-	Grant         string `protobuf:"bytes,11,opt,name=grant,proto3" json:"grant,omitempty"`
+	MetadataJson string `protobuf:"bytes,10,opt,name=metadata_json,json=metadataJson,proto3" json:"metadata_json,omitempty"`
+	Grant        string `protobuf:"bytes,11,opt,name=grant,proto3" json:"grant,omitempty"`
+	// Messages others wrote into the conversation before this result, such as the
+	// answer of a group member, in the form of the history of the start.
+	MessagesJson  string `protobuf:"bytes,12,opt,name=messages_json,json=messagesJson,proto3" json:"messages_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1188,6 +1200,13 @@ func (x *ToolResult) GetGrant() string {
 	return ""
 }
 
+func (x *ToolResult) GetMessagesJson() string {
+	if x != nil {
+		return x.MessagesJson
+	}
+	return ""
+}
+
 var File_lobehub_loop_v1_signal_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
@@ -1224,7 +1243,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\vSwitchModel\x121\n" +
 	"\x05route\x18\x01 \x01(\v2\x1b.lobehub.loop.v1.ModelRouteR\x05route\x120\n" +
 	"\x14materials_patch_json\x18\x02 \x01(\tR\x12materialsPatchJson\x12)\n" +
-	"\x10definitions_json\x18\x03 \x01(\tR\x0fdefinitionsJson\"\x97\x02\n" +
+	"\x10definitions_json\x18\x03 \x01(\tR\x0fdefinitionsJson\"\xc1\x02\n" +
 	"\x05Steer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1b\n" +
@@ -1238,7 +1257,8 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\rmetadata_json\x18\b \x01(\tR\fmetadataJson\x12\x19\n" +
 	"\bfile_ids\x18\t \x03(\tR\afileIds\x12\x1b\n" +
 	"\tjoin_only\x18\n" +
-	" \x01(\bR\bjoinOnly\"\x1f\n" +
+	" \x01(\bR\bjoinOnly\x12(\n" +
+	"\x10editor_data_json\x18\v \x01(\tR\x0eeditorDataJson\"\x1f\n" +
 	"\rWithdrawSteer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"(\n" +
 	"\vFinishEarly\x12\x19\n" +
@@ -1278,7 +1298,7 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x14materials_patch_json\x18\x01 \x01(\tR\x12materialsPatchJson\x12+\n" +
 	"\x05tools\x18\x02 \x03(\v2\x15.lobehub.loop.v1.ToolR\x05tools\x12(\n" +
 	"\x10removed_tool_ids\x18\x03 \x03(\tR\x0eremovedToolIds\x12/\n" +
-	"\x06device\x18\x04 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\xea\x02\n" +
+	"\x06device\x18\x04 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\x8f\x03\n" +
 	"\n" +
 	"ToolResult\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
@@ -1295,7 +1315,8 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x14materials_patch_json\x18\t \x01(\tR\x12materialsPatchJson\x12#\n" +
 	"\rmetadata_json\x18\n" +
 	" \x01(\tR\fmetadataJson\x12\x14\n" +
-	"\x05grant\x18\v \x01(\tR\x05grant*\xb8\x01\n" +
+	"\x05grant\x18\v \x01(\tR\x05grant\x12#\n" +
+	"\rmessages_json\x18\f \x01(\tR\fmessagesJson*\xb8\x01\n" +
 	"\fSignalStatus\x12\x1d\n" +
 	"\x19SIGNAL_STATUS_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16SIGNAL_STATUS_ACCEPTED\x10\x01\x12\x1b\n" +

@@ -26,8 +26,11 @@ type prompt struct {
 	replays bool
 }
 
+// model is what the turn runs on as people and the model itself know it. The
+// route can lead to another one.
 func (t *turn) model() rules.Model {
-	return rules.Model{Provider: t.plan.route.GetProvider(), ID: t.plan.route.GetModel()}
+	id := str(t.plan.selected().Get("model"))
+	return rules.Model{Provider: t.plan.route.GetProvider(), ID: orElse(id, t.plan.route.GetModel())}
 }
 
 // ask requests the next reply, or finds that history has to be summarized
@@ -94,7 +97,7 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 		plan, model = t.plan, t.model()
 		offer       = t.Names.Offer(t.choice())
 		facts       = obj(plan.materials.Get("model"))
-		params      = contextengine.ModelParams(facts.With("model", model.ID, "provider", model.Provider), obj(facts.Get("facts")))
+		params      = contextengine.ModelParams(facts.With("model", plan.route.GetModel(), "provider", model.Provider), obj(facts.Get("facts")))
 		card, err   = parseObject(plan.route.GetCardJson(), "model card")
 	)
 	if err != nil {
@@ -129,6 +132,9 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 		"toolsConfig", js.Obj("manifests", values(offer.Prompt), "tools", append([]any{}, offer.Enabled...)),
 		"toolDiscoveryConfig", js.Undefined,
 	)
+	if selected := plan.selected(); selected != nil {
+		input.Set("modelDisplayName", selected.Get("modelDisplayName")).Set("modelKnowledgeCutoff", selected.Get("modelKnowledgeCutoff"))
+	}
 	if len(previews) > 0 {
 		input.Set("attachmentPreviewFileIds", anys(previews))
 	}
@@ -210,7 +216,7 @@ func (t *turn) build(ctx context.Context, messages []any, summary bool) (*prompt
 // payload is what the previous engine passed to the model runtime.
 func (t *turn) payload(messages []any, offer *rules.ToolOffer, params object) object {
 	extra, model := obj(t.plan.materials.Get("payload")), t.model()
-	payload := js.Obj("messages", messages, "model", model.ID, "tools", js.Undefined)
+	payload := js.Obj("messages", messages, "model", t.plan.route.GetModel(), "tools", js.Undefined)
 	if len(offer.Tools) > 0 {
 		payload.Set("tools", offer.Tools)
 		if choice := extra.Get("toolChoice"); js.Truthy(choice) {
@@ -242,7 +248,11 @@ func (t *turn) payload(messages []any, offer *rules.ToolOffer, params object) ob
 // mostOutput is what one request may write unless it asks for less.
 const mostOutput = 64_000.0
 
+// cards describe the model that was selected.
 func (t *turn) cards() []any {
+	if selected := t.plan.selected(); selected != nil {
+		return list(selected.Get("cards"))
+	}
 	return list(obj(obj(t.plan.materials.Get("model")).Get("facts")).Get("cards"))
 }
 
@@ -376,7 +386,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 	}
 	done := make(chan result, 1)
 	stream := t.update("stream_chunk", t.Answer, nil)
-	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
+	executors := obj(t.plan.tools.Get("executorMap"))
 	check := time.NewTicker(accessTime)
 	defer check.Stop()
 	clock := t.clock
@@ -392,7 +402,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 			if event.Type == "tool_calls" {
 				// The calls so far, under the names people know.
 				calls = provider.MergeToolCalls(calls, event.Data)
-				next.Data = provider.Event{Type: "tool_calls", ID: event.ID, Data: named(t.Names, calls, p, sources, executors)}
+				next.Data = provider.Event{Type: "tool_calls", ID: event.ID, Data: named(t.Names, calls, p, executors)}
 			}
 			t.Viewer.Show(t.id, next)
 			return nil
@@ -519,8 +529,8 @@ func (t *turn) output(p *prompt, c *provider.Completion, started time.Time) *rul
 	if c.CacheSeconds > 0 {
 		out.PromptCache = js.Obj("requestStartedAt", float64(started.UnixMilli()), "ttlSeconds", c.CacheSeconds)
 	}
-	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
-	out.Calls = named(t.Names, c.ToolCalls, p, sources, executors)
+	executors := obj(t.plan.tools.Get("executorMap"))
+	out.Calls = named(t.Names, c.ToolCalls, p, executors)
 	return out
 }
 
@@ -532,10 +542,10 @@ func boxed(calls []*js.Object) (out []any) {
 }
 
 // named are the calls of a reply as calls of real tools.
-func named(names rules.ToolNames, calls []*js.Object, p *prompt, sources, executors object) (out []any) {
+func named(names rules.ToolNames, calls []*js.Object, p *prompt, executors object) (out []any) {
 	for _, call := range names.Resolve(boxed(calls), p.offer.Prompt, append([]string{}, p.offer.Names()...)) {
 		id := str(obj(call).Get("identifier"))
-		out = append(out, obj(call).With("executor", executors.Get(id), "source", sources.Get(id)))
+		out = append(out, obj(call).With("executor", executors.Get(id), "source", p.offer.Sources.Get(id)))
 	}
 	return out
 }

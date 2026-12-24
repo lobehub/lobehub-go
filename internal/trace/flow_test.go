@@ -9,11 +9,19 @@ import (
 	"time"
 
 	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/trace/s3test"
 )
 
 func TestATurnIsRecordedWhileItRunsAndWrittenWhenItEnds(t *testing.T) {
 	f := setup(t)
 	s := f.service()
+	// The recording can be looked at after the end.
+	f.s3.Break(func(r s3test.Request) *s3test.Fault {
+		if r.Op == "Delete" {
+			return &s3test.Fault{Status: 503, Code: "SlowDown"}
+		}
+		return nil
+	})
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
@@ -61,15 +69,6 @@ func TestATurnIsRecordedWhileItRunsAndWrittenWhenItEnds(t *testing.T) {
 	l = f.latest(p.id)
 	if l.State != "ready" || *l.Expected != 4 || l.Covered != 4 || *l.Cause != "done" || l.Snapshot.Key != pathOf(p.id) || l.Snapshot.Revision != l.Revision || l.Snapshot.WrittenAt == "" {
 		t.Fatalf("latest.json at the end: %+v %+v", l, l.Snapshot)
-	}
-	index := f.s3.Keys("agent-traces/v1/index/")
-	if len(index) != 1 || index[0] != indexKey(time.Now().UTC().Format("2006010215"), p.id) && index[0] != indexKey(time.Now().Add(-time.Minute).UTC().Format("2006010215"), p.id) {
-		t.Fatalf("index: %q", index)
-	}
-	var one indexed
-	f.ok(json.Unmarshal(f.s3.Body(index[0]), &one))
-	if one != (indexed{p.id, dateOf(p.at), pathOf(p.id), l.Snapshot.Revision}) {
-		t.Fatalf("index: %+v", one)
 	}
 	eventually(t, "an end of the work", func() bool { return f.db.ZCard(f.ctx, f.keys(p.id)[7]).Val() == 0 })
 	if n := f.db.LLen(f.ctx, f.keys(p.id)[1]).Val(); n != 0 || f.db.HGet(f.ctx, f.keys(p.id)[2], "bytes").Val() != "0" {
