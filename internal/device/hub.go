@@ -163,6 +163,7 @@ func (h *Hub) Register(m *http.ServeMux) {
 	routes := map[string]http.HandlerFunc{
 		"GET /ws":                              h.connect,
 		"GET " + rpcPath:                       h.serveWorker,
+		"POST " + presencePath:                 h.presence,
 		"POST /loop/v1/devices/{id}/sessions":  h.newSession,
 		"GET /loop/v1/devices/{id}/tasks":      h.nativeTasks,
 		"POST /loop/v1/devices/{id}/heartbeat": h.nativeHeartbeat,
