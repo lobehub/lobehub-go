@@ -90,3 +90,32 @@ func TestRegexpRefusesWhatItCannotMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAnApprovalRememberedBeforeARename(t *testing.T) {
+	renamed := js.Obj("lobe-webhook", "builtin-webhook")
+	manifests := js.Obj(
+		"builtin-webhook", js.Obj("humanIntervention", "required"),
+		"lobe-webhook", js.Obj("humanIntervention", "required"),
+	)
+	for _, tt := range []struct {
+		called, remembered string
+		renamed            *js.Object
+		want               Verdict
+	}{
+		{"builtin-webhook", "lobe-webhook/create", renamed, Run},
+		{"lobe-webhook", "builtin-webhook/create", renamed, Run},
+		{"lobe-webhook", "lobe-webhook/create", renamed, Run},
+		{"builtin-webhook", "lobe-webhook/remove", renamed, Ask},
+		{"builtin-webhook", "lobe-webhook", renamed, Ask},
+		{"builtin-webhook", "lobe-webhook/create", nil, Ask},
+	} {
+		call := js.Obj("identifier", tt.called, "apiName", "create", "arguments", "{}")
+		got, err := CheckApproval(call, manifests, &Policy{
+			Intervention: js.Obj("approvalMode", "manual", "allowList", []any{tt.remembered}),
+			Renamed:      tt.renamed,
+		})
+		if err != nil || got.Verdict != tt.want {
+			t.Errorf("%+v: %+v, %v", tt, got, err)
+		}
+	}
+}

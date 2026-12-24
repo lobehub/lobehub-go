@@ -91,6 +91,8 @@ type params struct {
 	previewFileIDs, disabledTools                      []any
 	anchor                                             bool
 	replay, replayRuntime                              object
+	// renamed maps the former identifiers of tools to the present ones.
+	renamed object
 }
 
 // Build runs the whole pipeline.
@@ -157,6 +159,11 @@ func (e *engine) read(input Input) error {
 		topicReferences: list(get("topicReferences")), documentReferences: list(get("documentReferences")),
 		revokedReads: list(get("revokedDocumentReads")), toolIDs: list(tools.Get("tools")), previewFileIDs: list(get("attachmentPreviewFileIds")),
 		disabledTools: list(tools.Get("disabledToolIdentifiers")), replay: obj(get("contextReplay")),
+		renamed: obj(get("renamedTools")),
+	}
+	if p.renamed == nil {
+		// A LobeHub that does not list them had renamed only this one.
+		p.renamed = js.Obj("lobe-skills", "builtin-skills")
 	}
 	if js.Nullish(tools.Get("disabledToolIdentifiers")) && !slices.Contains(p.toolIDs, any("lobe-page-agent")) {
 		p.disabledTools = []any{"lobe-page-agent"}
@@ -268,7 +275,7 @@ func (e *engine) stages() ([]stage, error) {
 		p.documentReferences = referred(content, "document", p.documentReferences)
 		p.topicReferences = referred(content, "topic", p.topicReferences)
 	}
-	e.canReadAttachment = e.canUseTool("lobe-attachments")
+	e.canReadAttachment = e.canUseTool("builtin-attachments") || e.canUseTool("lobe-attachments")
 	e.canReadDocuments = e.canUseTool("lobe-agent-documents")
 	skills := find(p.manifests, func(m object) bool { return m.Get("identifier") == "builtin-skills" })
 	e.canActivateSkill = e.canUseTool("builtin-skills") &&

@@ -20,8 +20,8 @@ func isPending(message object) bool {
 // callName is the name the model knows a tool by.
 func (e *engine) callName(tool object) string {
 	identifier := text(tool.Get("identifier"))
-	if identifier == "lobe-skills" {
-		identifier = "builtin-skills"
+	if name, ok := e.params.renamed.Get(identifier).(string); ok {
+		identifier = name
 	}
 	return e.toolName(identifier, text(tool.Get("apiName")), js.AsString(tool.Get("type")))
 }
