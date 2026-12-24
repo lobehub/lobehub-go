@@ -89,6 +89,8 @@ type state struct {
 	// Results are answers from outside that no round has used yet.
 	Results   map[string][]byte `json:"results,omitempty"`
 	Decisions [][]byte          `json:"decisions,omitempty"`
+	// Decided is the number of the last decision among the signals.
+	Decided uint64 `json:"decided,omitempty"`
 
 	// StepAt is when the current step began, Track what reports about steps
 	// repeat.

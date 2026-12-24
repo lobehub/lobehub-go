@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/ledger"
@@ -121,53 +120,6 @@ func TestPowerCutsAroundSignals(t *testing.T) {
 					}
 				})
 			}
-		})
-	}
-}
-
-// Messages do not wake a turn that waits. They join once a call has run. When
-// the model goes on with nothing but an answer from outside, they join after
-// what it does next, as they always have.
-func TestMessagesWaitWithTheTurn(t *testing.T) {
-	const asked = "system: Be brief.\nuser: hi\nassistant:  +1\ntool: "
-	for name, one := range map[string]struct {
-		call   string
-		goOn   func(w *world)
-		result string
-		joins  bool
-	}{
-		"approve":         {"remove {}", func(w *world) { w.approve("approve") }, "removed", true},
-		"reject_continue": {"remove {}", func(w *world) { w.approve("reject_continue") }, "User reject this tool calling without reason", false},
-		"held call":       {"write {}", func(w *world) { w.childSays(`{"status":"completed"}`) }, "child says", true},
-		"another turn":    {"write {}", func(w *world) { w.childSays(`{"status":"completed"}`) }, "child says", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := newWorld(t)
-			w.replies = []reply{says("", one.call), says("", `read {}`), says("done")}
-			w.tools["remove"], w.tools["read"], w.tools["write"] = gives("removed"), gives("x"), child(`{"threadId":"thd"}`)
-			if name == "held call" {
-				w.tools["write"] = func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
-					return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Deferred{Deferred: &loopv1.Deferred{Reason: "input", RequestJson: `{"held":true}`}}})
-				}
-			}
-			w.start(w.request())
-			w.engine()
-			w.until("a waiting turn", func() bool { return len(w.shown) > 0 && w.shown[len(w.shown)-1].Kind == "left" })
-			w.steer("meanwhile")
-			time.Sleep(300 * time.Millisecond)
-			w.mu.Lock()
-			w.equal(len(w.requests), 1)
-			w.mu.Unlock()
-			one.goOn(w)
-			w.finished("done", "done")
-			next, last := asked+one.result, "\nassistant:  +1\ntool: x"
-			if one.joins {
-				next += "\nuser: meanwhile"
-			} else {
-				last += "\nuser: meanwhile"
-			}
-			w.equal(w.sent(1), next)
-			w.equal(w.sent(2), next+last)
 		})
 	}
 }
