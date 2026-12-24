@@ -620,6 +620,8 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: x\nuser: one\n\ntwo")
 	w.is(`{"c":"one\n\ntwo","s":true,"t":{"time":"2026-01-02T11:04:05+08:00","timezone":"Asia/Shanghai"}}`,
 		`SELECT jsonb_build_object('c', content, 's', metadata -> 'steer', 't', metadata -> 'sentAt') FROM messages WHERE role = 'user' AND id <> 'q'`)
+	// It follows the answer that made the calls, never the result of one.
+	w.is(`true`, `SELECT to_jsonb(p.role = 'assistant' AND p.tools IS NOT NULL) FROM messages m JOIN messages p ON p.id = m.parent_id WHERE m.role = 'user' AND m.id <> 'q'`)
 }
 
 // A message that joins the turn gets the limits on repeated calls anew.
