@@ -221,7 +221,7 @@ func (t *turn) answerCard(c *card, d *loopv1.Decision) error {
 	if err != nil {
 		return err
 	}
-	if state.Len() == 0 {
+	if d.GetAnswer().GetStateJson() == "" {
 		state = nil
 	}
 	var failed any

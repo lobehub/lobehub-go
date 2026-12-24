@@ -18,7 +18,7 @@ func TestTools(t *testing.T) {
 			}
 			offer := ToolNames{64}.Offer(choice)
 			return js.Obj("tools", list(offer.Tools), "enabled", list(offer.Enabled), "manifests", offer.Manifests,
-				"prompt", offer.Prompt, "discovery", orNull(offer.Discovery)), nil
+				"prompt", offer.Prompt, "discovery", orNull(offer.Discovery), "sources", offer.Sources), nil
 		},
 	})
 }

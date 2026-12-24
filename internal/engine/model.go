@@ -376,7 +376,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 	}
 	done := make(chan result, 1)
 	stream := t.update("stream_chunk", t.Answer, nil)
-	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
+	executors := obj(t.plan.tools.Get("executorMap"))
 	check := time.NewTicker(accessTime)
 	defer check.Stop()
 	clock := t.clock
@@ -392,7 +392,7 @@ func (t *turn) call(ctx context.Context, p *prompt, request *Request) (*provider
 			if event.Type == "tool_calls" {
 				// The calls so far, under the names people know.
 				calls = provider.MergeToolCalls(calls, event.Data)
-				next.Data = provider.Event{Type: "tool_calls", ID: event.ID, Data: named(t.Names, calls, p, sources, executors)}
+				next.Data = provider.Event{Type: "tool_calls", ID: event.ID, Data: named(t.Names, calls, p, executors)}
 			}
 			t.Viewer.Show(t.id, next)
 			return nil
@@ -519,8 +519,8 @@ func (t *turn) output(p *prompt, c *provider.Completion, started time.Time) *rul
 	if c.CacheSeconds > 0 {
 		out.PromptCache = js.Obj("requestStartedAt", float64(started.UnixMilli()), "ttlSeconds", c.CacheSeconds)
 	}
-	sources, executors := obj(t.plan.tools.Get("sourceMap")), obj(t.plan.tools.Get("executorMap"))
-	out.Calls = named(t.Names, c.ToolCalls, p, sources, executors)
+	executors := obj(t.plan.tools.Get("executorMap"))
+	out.Calls = named(t.Names, c.ToolCalls, p, executors)
 	return out
 }
 
@@ -532,10 +532,10 @@ func boxed(calls []*js.Object) (out []any) {
 }
 
 // named are the calls of a reply as calls of real tools.
-func named(names rules.ToolNames, calls []*js.Object, p *prompt, sources, executors object) (out []any) {
+func named(names rules.ToolNames, calls []*js.Object, p *prompt, executors object) (out []any) {
 	for _, call := range names.Resolve(boxed(calls), p.offer.Prompt, append([]string{}, p.offer.Names()...)) {
 		id := str(obj(call).Get("identifier"))
-		out = append(out, obj(call).With("executor", executors.Get(id), "source", sources.Get(id)))
+		out = append(out, obj(call).With("executor", executors.Get(id), "source", p.offer.Sources.Get(id)))
 	}
 	return out
 }

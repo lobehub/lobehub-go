@@ -587,6 +587,24 @@ func TestApproval(t *testing.T) {
 	}
 }
 
+// An empty state is stored, and none leaves the row alone.
+func TestTheStateOfAnAnswer(t *testing.T) {
+	for state, want := range map[string]string{"": "null", "{}": "{}"} {
+		t.Run(want, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("may I?", `remove {}`), says("done")}
+			w.start(w.request())
+			w.engine()
+			card := event(w, (*loopv1.TurnEvent).GetApprovalRequested).GetToolMessageIds()[0]
+			w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{
+				Kind: "skip", ToolMessageId: card, ResolutionId: "r1", Answer: &loopv1.ToolAnswer{Content: "no", StateJson: state},
+			}}})
+			w.finished("done", "done")
+			w.is(want, `SELECT state FROM message_plugins WHERE id = $1`, card)
+		})
+	}
+}
+
 func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w := newWorld(t)
 	w.replies = []reply{says("", `read {}`), says("done")}
