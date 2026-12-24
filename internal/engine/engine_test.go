@@ -1065,6 +1065,21 @@ func TestAsyncToolAnswersThroughASignal(t *testing.T) {
 	w.is(`0`, `SELECT tool_calls FROM agent_operations WHERE id = 'op'`)
 }
 
+// No step is left to end such a turn. Its thread takes no message before.
+func TestAStopEndsATurnThatWaitsForAChild(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = child(`{"threadId":"thd","status":"running"}`)
+	w.start(w.request())
+	w.engine()
+	w.equal(event(w, (*loopv1.TurnEvent).GetParked).GetStatus(), "waiting_for_async_tool")
+	w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+	w.finished("interrupted", "interrupted")
+	w.is(`{"s":"interrupted","r":"interrupted","i":"async_tool","ended":true}`,
+		`SELECT jsonb_build_object('s', status, 'r', completion_reason, 'i', interruption -> 'reason', 'ended', completed_at IS NOT NULL) FROM agent_operations WHERE id = 'op'`)
+	w.equal(len(w.requests), 1)
+}
+
 // What a member of the group said follows everything its supervisor did, also
 // what the supervisor did afterwards.
 func TestAMemberSpeaks(t *testing.T) {
