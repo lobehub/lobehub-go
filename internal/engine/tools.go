@@ -857,7 +857,10 @@ func (t *turn) finishCalls(s *step) {
 	var done []rules.ToolDone
 	for _, i := range order {
 		r, call := s.Runs[i], obj(s.Calls[i])
-		t.countTool(call, r.Millis, r.Success, r.Cost)
+		// A call that somebody else went on with does not count as one of the turn.
+		if r.Reason == "" || r.Reason == "client" || r.Held {
+			t.countTool(call, r.Millis, r.Success, r.Cost)
+		}
 		result := js.Obj("success", r.Success, "state", t.rowOf(r.Row).Get("pluginState"))
 		done = append(done, rules.ToolDone{Call: call, Result: result})
 	}

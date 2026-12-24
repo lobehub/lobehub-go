@@ -913,6 +913,8 @@ func TestAsyncToolAnswersThroughASignal(t *testing.T) {
 	w.finished("done", "done")
 	event(w, (*loopv1.TurnEvent).GetResumed)
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: child says")
+	// Only calls that somebody waited for count, as in the previous engine.
+	w.is(`0`, `SELECT tool_calls FROM agent_operations WHERE id = 'op'`)
 }
 
 func TestFinishEarly(t *testing.T) {
