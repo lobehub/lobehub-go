@@ -36,6 +36,10 @@
 // defaultHeaders, modelIdMapping, sdkType, maxRetries, region, project,
 // location, chatgptAccountId and the like.
 //
+// With deploymentCredential set the key is the deployment's own. For Vertex AI it
+// may then be any credentials Google knows, or empty for the ones around this
+// process. A user's route must never carry it.
+//
 // rewrites_json may hold metadataUserId (a string, or null to remove the id)
 // and bodyDefaults. Any other key is refused.
 //
