@@ -16,16 +16,17 @@ import (
 	"math"
 
 	encoder "github.com/gen2brain/webp"
-	resize "golang.org/x/image/draw"
 	"golang.org/x/image/tiff"
 	"golang.org/x/image/webp"
 
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
-// Port of inlineImageNormalizer.ts. sharp and this package both write WebP
-// with libwebp. JPEG and PNG come from Go's own encoders, so their bytes
-// differ, but not their size, turn and quality.
+// Port of inlineImageNormalizer.ts. The steps after decoding repeat the numbers
+// of the libraries inside sharp 0.34.5: scaling like libvips 8.17, PNG like
+// libspng with zlib-ng, JPEG like mozjpeg without its own optimizations, and
+// WebP with the same libwebp. So a PNG gives the same bytes. A JPEG or WebP
+// source is decoded by Go, whose samples are now and then one apart.
 
 // mostPixels is what one image may have. sharp takes 268 million, which would
 // be a gigabyte here.
@@ -54,7 +55,7 @@ func Fit(source provider.Media, maxEdge, maxBase64 int) (out provider.Media, ste
 			out, step, err = source, Untouched, fmt.Errorf("decoding failed: %v", broken)
 		}
 	}()
-	decoded, err := Decode(source.Data)
+	decoded, format, err := decode(source.Data)
 	if err != nil {
 		return source, Untouched, err
 	}
@@ -63,15 +64,16 @@ func Fit(source provider.Media, maxEdge, maxBase64 int) (out provider.Media, ste
 	if long <= maxEdge && base64.StdEncoding.EncodedLen(len(source.Data)) <= maxBase64 {
 		return source, Untouched, nil
 	}
+	image := load(decoded, hasAlpha(source.Data, format, decoded))
 	turn, fit := orientation(source.Data), min(long, maxEdge)
-	format := keptFormat(source.MIME)
-	data, err := encode(turned(shrunk(decoded, fit), turn), format, 80)
+	format = keptFormat(source.MIME)
+	data, err := encode(image.fit(fit).turned(turn), format, 80, density(source.Data))
 	for i, rung := range ladder {
 		if err != nil || base64.StdEncoding.EncodedLen(len(data)) <= maxBase64 {
 			break
 		}
 		format, step = "webp", i+1
-		data, err = encode(turned(shrunk(decoded, rung.edge(fit)), turn), format, int(rung.quality))
+		data, err = encode(image.fit(rung.edge(fit)).turned(turn), format, int(rung.quality), 0)
 	}
 	if err != nil {
 		return source, Untouched, err
@@ -117,100 +119,48 @@ func Steps(source provider.Media, maxEdge int, mime string, size image.Point) []
 	return steps
 }
 
-func encode(m *image.RGBA, format string, quality int) ([]byte, error) {
+func encode(p *pixels, format string, quality int, density uint32) ([]byte, error) {
+	switch format {
+	case "jpeg":
+		return writeJPEG(p.flat(), int32(quality)), nil
+	case "png":
+		return writePNG(p, density), nil
+	}
+	plain := image.NewNRGBA(image.Rect(0, 0, p.width, p.height))
+	for i, k := 0, 0; i < len(p.data); i, k = i+p.bands, k+4 {
+		plain.Pix[k+3] = 255
+		copy(plain.Pix[k:k+4], p.data[i:i+p.bands])
+	}
 	var out bytes.Buffer
-	if format == "jpeg" {
-		// Premultiplied colors put a transparent image on black, like sharp.
-		err := jpeg.Encode(&out, m, &jpeg.Options{Quality: quality})
-		return out.Bytes(), err
-	}
-	plain := image.NewNRGBA(m.Rect)
-	draw.Draw(plain, plain.Rect, m, m.Rect.Min, draw.Src)
-	if format == "webp" {
-		err := encoder.Encode(&out, plain, encoder.Options{Quality: quality, Method: encoder.DefaultMethod})
-		return out.Bytes(), err
-	}
-	err := png.Encode(&out, plain)
+	err := encoder.Encode(&out, plain, encoder.Options{Quality: quality, Method: encoder.DefaultMethod})
 	return out.Bytes(), err
 }
 
-// lanczos is sharp's default kernel.
-var lanczos = &resize.Kernel{Support: 3, At: func(t float64) float64 {
-	if t == 0 {
-		return 1
-	}
-	x := math.Pi * t
-	return 3 * math.Sin(x) * math.Sin(x/3) / (x * x)
-}}
-
 func scaled(size image.Point, edge int) image.Point {
-	long := max(size.X, size.Y)
-	if long <= edge {
-		return size
-	}
-	factor := float64(long) / float64(edge)
-	scale := func(n int) int { return max(1, int(math.Round(float64(n)/factor))) }
-	return image.Pt(scale(size.X), scale(size.Y))
-}
-
-// shrunk scales an image so that its long edge is at most edge.
-func shrunk(m image.Image, edge int) *image.RGBA {
-	size := scaled(m.Bounds().Size(), edge)
-	out := image.NewRGBA(image.Rectangle{Max: size})
-	if size == m.Bounds().Size() {
-		draw.Draw(out, out.Rect, m, m.Bounds().Min, draw.Src)
-	} else {
-		lanczos.Scale(out, out.Rect, m, m.Bounds(), draw.Src, nil)
-	}
-	return out
-}
-
-// turned applies an EXIF orientation.
-func turned(m *image.RGBA, how int) *image.RGBA {
-	if how < 2 || how > 8 {
-		return m
-	}
-	w, h := m.Rect.Dx(), m.Rect.Dy()
-	size := image.Rect(0, 0, w, h)
-	if how >= 5 {
-		size = image.Rect(0, 0, h, w)
-	}
-	out := image.NewRGBA(size)
-	for y := range h {
-		for x := range w {
-			a, b := x, y
-			switch how {
-			case 2:
-				a = w - 1 - x
-			case 3:
-				a, b = w-1-x, h-1-y
-			case 4:
-				b = h - 1 - y
-			case 5:
-				a, b = y, x
-			case 6:
-				a, b = h-1-y, x
-			case 7:
-				a, b = h-1-y, w-1-x
-			case 8:
-				a, b = y, w-1-x
-			}
-			copy(out.Pix[out.PixOffset(a, b):][:4], m.Pix[m.PixOffset(x, y):][:4])
-		}
-	}
-	return out
+	across, down := shrinkOf(size.X, size.Y, edge)
+	return image.Pt(newSize(size.X, across), newSize(size.Y, down))
 }
 
 // Decode reads the formats Go and sharp have in common. An animation gives
 // its first picture.
 func Decode(data []byte) (image.Image, error) {
+	m, _, err := decode(data)
+	return m, err
+}
+
+func decode(data []byte) (m image.Image, format string, err error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if config.Width*config.Height > mostPixels {
-		return nil, errPixels
+		return nil, "", errPixels
 	}
+	m, err = decodeAs(data, format, config)
+	return m, format, err
+}
+
+func decodeAs(data []byte, format string, config image.Config) (image.Image, error) {
 	switch format {
 	case "jpeg":
 		return jpeg.Decode(bytes.NewReader(data))
@@ -292,6 +242,22 @@ func webPChunks(data []byte) func(yield func(string, []byte) bool) {
 	}
 }
 
+// pngChunks walks the chunks of a PNG.
+func pngChunks(data []byte) func(yield func(string, []byte) bool) {
+	return func(yield func(string, []byte) bool) {
+		if !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+			return
+		}
+		for rest := data[8:]; len(rest) >= 12; {
+			size := int(binary.BigEndian.Uint32(rest))
+			if size > len(rest)-12 || !yield(string(rest[4:8]), rest[8:8+size]) {
+				return
+			}
+			rest = rest[12+size:]
+		}
+	}
+}
+
 // fullRange repairs the colors of a lossy WebP. Its samples use the range of
 // video, and Go reads them like those of a JPEG.
 func fullRange(m image.Image) image.Image {
@@ -362,18 +328,12 @@ func exifOf(data []byte) []byte {
 			}
 			rest = rest[2+size:]
 		}
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		for rest := data[8:]; len(rest) >= 12; {
-			size := int(binary.BigEndian.Uint32(rest))
-			if size > len(rest)-12 {
-				return nil
-			}
-			if string(rest[4:8]) == "eXIf" {
-				return rest[8 : 8+size]
-			}
-			rest = rest[12+size:]
-		}
 	default:
+		for name, chunk := range pngChunks(data) {
+			if name == "eXIf" {
+				return chunk
+			}
+		}
 		for name, chunk := range webPChunks(data) {
 			if name == "EXIF" {
 				return bytes.TrimPrefix(chunk, []byte("Exif\x00\x00"))
