@@ -208,11 +208,9 @@ func TestTheBodyIsToldBeforeItLeaves(t *testing.T) {
 }
 
 func TestSingleAttempt(t *testing.T) {
-	for _, api := range []string{"openai", "anthropic", "githubcopilot"} {
+	for _, api := range []string{"openai", "anthropic"} {
 		u, w, _ := lonely(t, nil, func(out http.ResponseWriter, _ *http.Request) { refuse(out, 429, "busy") })
-		_, err := u.Call(t.Context(), ask(u.route(api, `{"maxRetries":0}`, js.Obj(
-			"apiKey", "sk-one", "copilotToken", "kept", "copilotTokenExpiresAt", float64(time.Now().Add(time.Hour).UnixMilli()),
-		))), none)
+		_, err := u.Call(t.Context(), ask(u.route(api, `{"maxRetries":0}`, js.Obj("apiKey", "sk-one"))), none)
 		if failure := failureOf(t, err); failure.Status != 429 || len(w.said) != 1 {
 			t.Errorf("%s: %+v after %d requests", api, failure, len(w.said))
 		}
