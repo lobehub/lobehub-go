@@ -237,7 +237,7 @@ func (t *turn) payload(messages []any, offer *rules.ToolOffer, params object) ob
 	if stream, ok := params.Get("stream").(bool); ok {
 		payload.Set("stream", stream)
 	}
-	if most := t.outputCap(payload.Get("max_tokens")); most > 0 {
+	if most := rules.MostOutput(t.cards(), model, payload.Get("reasoning_effort"), payload.Get("max_tokens")); most > 0 {
 		payload.Set("max_tokens", most)
 	}
 	if keep, ok := params.Get("preserveThinkingForPayload").(bool); ok {
@@ -252,43 +252,12 @@ func (t *turn) payload(messages []any, offer *rules.ToolOffer, params object) ob
 	return payload
 }
 
-// mostOutput is what one request may write unless it asks for less.
-const mostOutput = 64_000.0
-
 // cards describe the model that was selected.
 func (t *turn) cards() []any {
 	if selected := t.plan.selected(); selected != nil {
 		return list(selected.Get("cards"))
 	}
 	return list(obj(obj(t.plan.materials.Get("model")).Get("facts")).Get("cards"))
-}
-
-func (t *turn) outputCap(requested any) float64 {
-	if _, ok := requested.(float64); ok {
-		return 0
-	}
-	model := t.model()
-	var own, any float64
-	for _, item := range t.cards() {
-		card := obj(item)
-		if card.Get("id") != model.ID && card.Get("deploymentName") != model.ID {
-			continue
-		}
-		most, _ := card.Get("maxOutput").(float64)
-		if own == 0 && card.Get("providerId") == model.Provider {
-			own = most
-		}
-		if any == 0 {
-			any = most
-		}
-	}
-	if own == 0 {
-		own = any
-	}
-	if own <= mostOutput {
-		return 0
-	}
-	return mostOutput
 }
 
 // deploymentName is sent where a model answers to a name of the user's own.
@@ -460,6 +429,9 @@ func (t *turn) retry(ctx context.Context, p *prompt, completion *provider.Comple
 	delay, again := rules.ModelRetryDelay(t.model().Provider, value, t.Failed)
 	if !again {
 		t.countCall(nil, t.Failed)
+		if failed.Type == "ModelOutputLimitReached" && completion != nil {
+			t.cutOff(completion)
+		}
 		return &failure{value}
 	}
 	if t.leaving() {
@@ -673,6 +645,19 @@ func (t *turn) interrupted(p *prompt, completion *provider.Completion, started t
 		t.keepAnswer(message, nil)
 		t.Parent, t.Answer = t.Answer, ""
 	}
+}
+
+// cutOff keeps what people saw of an answer that never came. The error is
+// added to it.
+func (t *turn) cutOff(completion *provider.Completion) {
+	if completion.Content == "" && completion.Thinking == "" {
+		return
+	}
+	message := js.Obj("content", completion.Content, "metadata", js.Obj("interruptedMidStream", true))
+	if completion.Thinking != "" {
+		message.Set("reasoning", js.Obj("content", completion.Thinking))
+	}
+	t.keepAnswer(message, nil)
 }
 
 // runState is the state of the previous runtime as far as the rules read it.

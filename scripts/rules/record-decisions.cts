@@ -5,6 +5,7 @@ const { ToolNameResolver, setToolNameMaxLength } = load('packages/context-engine
 const { parseToolNameMaxLength } = load('packages/const/src/plugin.ts');
 const { findCurrentTurnPendingToolMessages } = load('packages/agent-runtime/src/agents/pendingToolMessages.ts');
 const { GeneralChatAgent } = load('packages/agent-runtime/src/agents/GeneralChatAgent.ts');
+const { resolveStepMaxTokens } = load('apps/server/src/modules/AgentRuntime/adapters/stepOutputCap.ts');
 const names = new ToolNameResolver();
 
 const LONG = 'a-tool-with-a-very-long-identifier-indeed';
@@ -125,6 +126,11 @@ const history = () => {
 
     const messages = history();
     await record('pendingRows', { messages }, (input: any) => findCurrentTurnPendingToolMessages(input.messages));
+  }
+  // What one answer may write.
+  for (let i = 0; i < rounds * 25; i++) {
+    const card = () => ({ id: pick(['m', 'm', 'other']), providerId: pick(['p', 'p', 'q']), ...maybe({ deploymentName: () => 'm' }, 0.1), ...maybe({ contextWindowTokens: () => pick([0, null, 200_000, 383_999, 384_000, 1_000_000]), maxOutput: () => pick([0, null, 64_000, 64_001, 96_000, 96_001, 128_000]) }, 0.85) });
+    await record('mostOutput', { model: 'm', provider: 'p', ...maybe({ cards: () => some(3, card) }, 0.97), ...maybe({ reasoningEffort: () => pick(['low', 'medium', 'high', 'xhigh', 'max', '']) }, 0.8), ...maybe({ requested: () => pick([0, 2048, null]) }, 0.1) }, resolveStepMaxTokens);
   }
   process.exit(0);
 })();

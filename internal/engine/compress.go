@@ -58,7 +58,7 @@ func (t *turn) compress(ctx context.Context) error {
 	for s.Tried < len(attempts) {
 		way := attempts[s.Tried]
 		completion, err := t.summarize(ctx, plan, way, messages)
-		if err == nil && strings.TrimSpace(completion.Content) == "" {
+		if withoutText(completion, err) {
 			err = &failure{thrown("Error", rules.EmptySummaryText)}
 		}
 		if err == nil {
@@ -84,6 +84,16 @@ func (t *turn) compress(ctx context.Context) error {
 	t.happened(modelStep, js.Obj("error", errorOf(cause), "type", "compression_error"))
 	t.write(write{Ungroup: s.ID})
 	return t.compressed(ctx, t.Parent)
+}
+
+// withoutText reports a reply that is no summary. Why a model wrote nothing
+// makes no difference here, and its thinking does not count.
+func withoutText(completion *provider.Completion, err error) bool {
+	var failed *provider.Failure
+	if errors.As(err, &failed) {
+		return completion != nil && slices.Contains([]string{"ModelEmptyCompletion", "ModelOutputLimitReached", "ModelRefusal"}, failed.Type)
+	}
+	return err == nil && (completion.AnswerFromThinking || strings.TrimSpace(completion.Content) == "")
 }
 
 // withFirstAnswer adds the empty answer LobeHub wrote before a turn started or

@@ -915,6 +915,29 @@ func TestModelErrorsAreRetriedAndThenShown(t *testing.T) {
 	w.equal(strings.Contains(f.GetErrorJson(), "InvalidProviderAPIKey"), true)
 }
 
+// Trying again would use up the same limit. What the user saw of it stays.
+func TestThinkingThatUsesUpTheLimitIsKept(t *testing.T) {
+	for _, thinking := range []string{"let me see", ""} {
+		t.Run(thinking, func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{func(context.Context, *Request) (*provider.Completion, error) {
+				return &provider.Completion{Thinking: thinking, FinishReason: "max_tokens"}, &provider.Failure{
+					Type: "ModelOutputLimitReached", Name: "ModelOutputLimitError", Message: "used up", Detail: js.Obj("errorType", "ModelOutputLimitReached"),
+				}
+			}}
+			w.start(w.request())
+			w.engine()
+			w.finished("error", "error")
+			w.equal(len(w.requests), 1)
+			want := `{"content":"","reasoning":{"content":"let me see"},"interrupted":true,"type":"ModelOutputLimitReached"}`
+			if thinking == "" {
+				want = `{"content":"...","reasoning":null,"interrupted":null,"type":"ModelOutputLimitReached"}`
+			}
+			w.is(want, `SELECT jsonb_build_object('content', content, 'reasoning', reasoning, 'interrupted', metadata -> 'interruptedMidStream', 'type', error -> 'type') FROM messages WHERE id = 'a1'`)
+		})
+	}
+}
+
 func TestAnotherWorkerTakesOver(t *testing.T) {
 	w := newWorld(t)
 	started := make(chan struct{}, 2)

@@ -232,6 +232,10 @@ func TestNextChannel(t *testing.T) {
 		{"begun", func(out http.ResponseWriter) {
 			_, _ = io.WriteString(out, `data: {"id":"c","choices":[{"index":0,"delta":{"content":"hel"}}]}`+"\n\n"+`data: {"error":{"message":"quota"}}`+"\n\n")
 		}, "one", "hel"},
+		// Another channel would think just as long.
+		{"thought up to the limit", func(out http.ResponseWriter) {
+			_, _ = io.WriteString(out, `data: {"id":"c","choices":[{"index":0,"delta":{"content":""},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+		}, "one", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			u, w, _ := lonely(t, nil, func(out http.ResponseWriter, r *http.Request) {

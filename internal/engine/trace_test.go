@@ -266,6 +266,34 @@ func TestTheTraceOfACompression(t *testing.T) {
 	}
 }
 
+// A summary has one error for every reply without text.
+func TestTheTraceOfAnEmptySummary(t *testing.T) {
+	thought := provider.Completion{Thinking: "hm"}
+	salvaged := provider.Completion{Content: "hm", AnswerFromThinking: true}
+	for name, given := range map[string]struct {
+		completion provider.Completion
+		failure    string
+	}{"blank": {}, "salvaged": {salvaged, ""}, "empty": {thought, "ModelEmptyCompletion"}, "refused": {thought, "ModelRefusal"}, "limited": {thought, "ModelOutputLimitReached"}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			trace := w.record()
+			w.start(w.long(func(ctx context.Context, r *Request) (*provider.Completion, error) {
+				if !r.Summary {
+					return says("done")(ctx, r)
+				}
+				completion := given.completion
+				if given.failure == "" {
+					return &completion, nil
+				}
+				return &completion, &provider.Failure{Type: given.failure, Message: "no", Detail: js.Obj("errorType", given.failure)}
+			}))
+			w.engine()
+			w.finished("done", "done")
+			w.equal(at(trace(), "steps", 1, "events", 0, "error", "message"), "Context compression returned an empty summary")
+		})
+	}
+}
+
 func TestTheTraceAfterAWorkerDied(t *testing.T) {
 	w := newWorld(t)
 	trace := w.record()
