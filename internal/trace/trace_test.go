@@ -3,6 +3,7 @@ package trace
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -57,7 +58,7 @@ func (l *lines) String() string {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	dep := "trace-" + fmt.Sprint(time.Now().UnixNano())
+	dep := "trace-" + strings.ToLower(rand.Text())
 	db, err := durable.Open(testredis.URL(t), dep, 8)
 	if err != nil {
 		t.Fatal(err)
