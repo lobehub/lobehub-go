@@ -42,6 +42,8 @@ const { ContextEngine } = load('packages/context-engine/src/pipeline.ts');
 const { contextReplayMessageIds, getSlicedMessages, withContextReplays } = load('packages/context-engine/src/index.ts');
 const { stripAssistantReasoningForReplay } = load('packages/agent-runtime/src/utils/replay.ts');
 const { extractSkillImportRoutes } = load('packages/context-engine/src/providers/SkillImportRouteInjector.ts');
+const { combineDocuments } = load('packages/context-engine/src/providers/AgentDocumentInjector/shared.ts');
+const { formatAgentDocumentChanges } = load('packages/context-engine/src/providers/AgentDocumentInjector/indexSnapshot.ts');
 const { normalizeBuiltinToolIdentifier, renamedBuiltinTools } = load('packages/types/src/index.ts');
 const { createToolActivationResolver } = load('apps/server/src/modules/AgentRuntime/adapters/serverToolActivationContext.ts');
 const { createFrozenModelParamsProviders, resolveModelParams } = load('packages/mecha/src/modelParams/index.ts');
@@ -274,7 +276,24 @@ const conversation = async (cases: Cases, name: string) => {
   if (cases.chance(0.5)) await helpers(cases, messages, snapshots);
 };
 
+/** More documents than a request lists. */
+const libraries = async (cases: Cases) => {
+  const updatedAt = () => cases.pick([cases.date(cases.int(9e9)), cases.date(cases.int(9e9)), cases.date(1000), undefined]);
+  for (const [loose, folders, changes] of [[99, 49, 49], [100, 50, 50], [101, 50, 51], [100, 51, 90], [130, 60, 120], [0, 53, 51], [104, 0, 55], [3, 2, 1]]) {
+    const document = (id: string, more: Any = {}) => ({ contentCharCount: cases.int(20_000), filename: `${id}.md`, id, updatedAt: updatedAt(), ...cases.opt(0.1, { createdAt: () => cases.date(0), sourceType: () => 'web' }), ...more });
+    const docs = [
+      ...Array.from({ length: loose }, (_, i) => document(`d${i}`)),
+      ...Array.from({ length: folders * 2 }, (_, i) => document(`f${i}`, { folderTitle: `F${i % folders}`, parentId: `p${i % folders}`, sourceType: undefined, ...(i % 3 === 0 && { parentKind: 'document' }) })),
+    ];
+    await helper('documents', [docs, cases.date(500)], (docs, runStartedAt) => combineDocuments(docs, { runStartedAt }));
+    const kinds = cases.pick([['created'], ['edited', 'created'], ['created', 'deleted', 'edited']]);
+    const change = (_: unknown, i: number) => ({ id: `d${i}`, kind: cases.pick(kinds), title: `T${i}`, ...cases.opt(0.8, { contentCharCount: () => cases.int(20_000), updatedAt: () => cases.date(cases.int(9e9)) }) });
+    await helper('documentChanges', [Array.from({ length: changes }, change)], formatAgentDocumentChanges);
+  }
+};
+
 const dateDifferences: string[] = [];
 const cases = new Cases(Number(seed));
 for (let i = 0; i < Number(count); i++) await conversation(cases, `${seed}.${i}`);
+for (let i = 0; i < Math.max(1, Number(count) / 100); i++) await libraries(cases);
 process.stderr.write(`${JSON.stringify({ dateDifferences, stages: Object.fromEntries(stages) }, null, 1)}\n`);

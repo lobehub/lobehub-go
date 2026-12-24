@@ -285,6 +285,10 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 				routes = append(routes, []any{route.method, route.url, route.detail})
 			}
 			got = routes
+		case "documents":
+			got = combineDocuments(list(args[0]), toMillis(args[1]))
+		case "documentChanges":
+			got = documentChanges(list(args[0]))
 		case "modelParams":
 			got = ModelParams(obj(args[0]), obj(args[1]))
 		default:
@@ -298,7 +302,7 @@ func TestHelpersMatchLobeHub(t *testing.T) {
 			t.Errorf("%s changed its arguments", name)
 		}
 	})
-	if len(counts) < 7 {
+	if len(counts) < 9 {
 		t.Errorf("only %v", counts)
 	}
 	t.Log(counts)
