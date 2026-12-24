@@ -460,13 +460,13 @@ func TestASignalJustBeforeAStepIsSaved(t *testing.T) {
 	w.start(w.request())
 	w.engine()
 	w.approve("approve")
-	w.finished("done", "done")
+	w.equal(left(w.finished("done", "done")), "late1 late4 ")
 	w.equal(outline(trace()), strings.Join([]string{
 		"0 call_llm user_input llm_result sent=4 said=ua",
 		"1 call_llm llm_result human_approve_required tool_pending said=uat",
 		"2 call_tool human_approved_tool tool_result results=1 said=ua",
-		"3 call_llm user_input llm_result sent=7 said=uaua",
-		"4 call_llm llm_result done said=uaua",
+		"3 call_llm tool_result llm_result sent=6 said=uaa",
+		"4 call_llm llm_result done said=uaa",
 		"done 5 0.5 ready",
 	}, "\n"))
 	w.equal(steps, []int{1, 4})

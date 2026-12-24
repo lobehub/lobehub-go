@@ -405,13 +405,16 @@ func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from led
 		t.amend.Model = next
 		return t.keepPlan()
 	case *loopv1.SignalRequest_FinishEarly:
-		t.Early = &early{Entry: kind.FinishEarly.GetEntryId(), Seq: from.Seq}
+		if entry := kind.FinishEarly.GetEntryId(); t.Early == nil || t.Early.Entry != entry {
+			t.Early = &early{Entry: entry, Seq: from.Seq}
+		}
+		t.Early.Last = from.Seq
 	case *loopv1.SignalRequest_WithdrawSteer:
 		if t.Early != nil && t.Early.Entry == kind.WithdrawSteer.GetId() {
 			t.Early = nil
 		}
 	case *loopv1.SignalRequest_Decision:
-		t.Decisions = append(t.Decisions, body)
+		t.Decisions, t.Decided = append(t.Decisions, body), from.Seq
 		if kind.Decision.GetPlan() != nil && t.amend.Model != nil {
 			// The plan knows the model that was chosen before. One that is
 			// chosen from now on counts after it.
