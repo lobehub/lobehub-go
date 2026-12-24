@@ -415,6 +415,8 @@ func (w *world) try(s *loopv1.SignalRequest) ledger.Status {
 	switch k := s.GetKind().(type) {
 	case *loopv1.SignalRequest_Stop:
 		kind.Kind = ledger.Stop
+	case *loopv1.SignalRequest_SwitchModel:
+		kind.Kind = ledger.Switch
 	case *loopv1.SignalRequest_Steer:
 		kind.Kind, kind.Subject = ledger.Steer, k.Steer.GetId()
 	case *loopv1.SignalRequest_FinishEarly:
@@ -1029,6 +1031,68 @@ func TestTheSelectedModelIsShown(t *testing.T) {
 			w.equal(obj(u.Data).Get("model"), "auto")
 		}
 	}
+}
+
+// Whoever chooses another model does so for the next request. The answer that is
+// being written stays one of the model that writes it.
+func TestAnotherModelIsChosenDuringAnAnswer(t *testing.T) {
+	choose := func(w *world) {
+		w.signal("switch", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_SwitchModel{SwitchModel: &loopv1.SwitchModel{
+			Route:              &loopv1.ModelRoute{Provider: "p2", Model: "m2", ApiType: "openai", CardJson: `{"pricing":{"units":[{"name":"textInput","rate":9,"strategy":"fixed","unit":"millionTokens"}]}}`},
+			MaterialsPatchJson: `{"model":{"facts":{"cards":[{"id":"m2","providerId":"p2"}]}}}`,
+		}}})
+	}
+	models := func(w *world) (out []string) {
+		for _, sent := range w.requests {
+			w.equal(sent.Payload.Get("model"), sent.Route.GetModel())
+			out = append(out, sent.Route.GetModel())
+		}
+		return out
+	}
+
+	t.Run("that calls a tool", func(t *testing.T) {
+		w := newWorld(t)
+		w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+			choose(w)
+			// The worker should hear of it before the answer ends.
+			time.Sleep(200 * time.Millisecond)
+			return says("", `read {}`)(ctx, r)
+		}, says("done")}
+		w.tools["read"] = gives("x")
+		w.start(w.request())
+		w.engine()
+		w.finished("done", "done")
+		w.equal(models(w), []string{"m", "m2"})
+		w.is(`["m","m2"]`, `SELECT jsonb_agg(model ORDER BY created_at, id) FROM messages WHERE role = 'assistant'`)
+		w.is(`["p/m","p2/m2"]`, `SELECT jsonb_agg(concat(m ->> 'provider', '/', m ->> 'model')) FROM agent_operations, jsonb_array_elements(cost -> 'llm' -> 'byModel') m WHERE id = 'op'`)
+	})
+
+	t.Run("that fails", func(t *testing.T) {
+		w := newWorld(t)
+		w.replies = []reply{func(context.Context, *Request) (*provider.Completion, error) {
+			choose(w)
+			time.Sleep(200 * time.Millisecond)
+			return nil, &provider.Failure{Type: "ProviderBizError", Message: "busy", Status: 529, Detail: js.Obj("errorType", "ProviderBizError", "error", js.Obj("message", "overloaded", "status", 529.0), "provider", "p")}
+		}, says("done")}
+		w.start(w.request())
+		w.engine()
+		w.finished("done", "done")
+		w.equal(models(w), []string{"m", "m2"})
+		w.is(`["m2"]`, `SELECT jsonb_agg(model) FROM messages WHERE role = 'assistant'`)
+	})
+
+	t.Run("that is the last one", func(t *testing.T) {
+		w := newWorld(t)
+		w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+			choose(w)
+			time.Sleep(200 * time.Millisecond)
+			return says("done")(ctx, r)
+		}}
+		w.start(w.request())
+		w.engine()
+		w.finished("done", "done")
+		w.is(`"m"`, `SELECT model FROM agent_operations WHERE id = 'op'`)
+	})
 }
 
 // Results that arrive together each know the plan from before. The host puts
