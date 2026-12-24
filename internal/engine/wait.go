@@ -61,6 +61,7 @@ func (t *turn) wait(ctx context.Context, status string) error {
 		t.write(write{Drop: t.Answer})
 		t.Answer = ""
 	}
+	t.countProgress()
 	before := t.Trace
 	if err := t.prepare(t.pausing()...); err != nil {
 		return err

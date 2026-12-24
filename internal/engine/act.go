@@ -60,8 +60,10 @@ type step struct {
 	Todos object `json:"todos,omitempty"`
 	// Cards are the calls that wait for a person.
 	Cards []*card `json:"cards,omitempty"`
-	// Approved marks calls that a person allowed.
+	// Approved marks calls that a person allowed, and Together that they
+	// decided about several at once.
 	Approved bool `json:"approved,omitempty"`
+	Together bool `json:"together,omitempty"`
 }
 
 // place is the row of a call.
@@ -85,6 +87,10 @@ func (t *turn) toolMetadata(p place) object {
 // database. Change is what the row holds besides the call.
 func (t *turn) openRow(p place, call, change object) store.NewTool {
 	metadata := t.toolMetadata(p).Assign(obj(change.Get("metadata")))
+	if mark := obj(change.Get("pluginIntervention")); mark != nil {
+		// Clients leave these cards to the server.
+		change = change.With("pluginIntervention", mark.With("runtimeType", "server"))
+	}
 	row := js.Obj(
 		"id", p.Row, "role", "tool", "content", "", "parentId", t.Round.Answer, "createdAt", t.nowText(), "updatedAt", t.nowText(),
 		"agentId", t.plan.start.GetScope().GetAgentId(), "plugin", call, "tool_call_id", call.Get("id"),

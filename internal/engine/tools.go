@@ -876,7 +876,7 @@ func (t *turn) finishCalls(s *step) {
 		}
 	}
 	t.Round.Next = t.Round.Answer
-	if len(s.Runs) == 1 {
+	if len(s.Runs) == 1 && !s.Together {
 		t.Round.Next = s.Runs[0].Row
 	}
 	t.resumed()
