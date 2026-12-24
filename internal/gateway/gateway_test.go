@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -118,6 +119,20 @@ func event(kind, value string) json.RawMessage {
 }
 
 const done = `{"type":"agent_runtime_end","data":{"reason":"done"},"timestamp":1811000000001,"stepIndex":0}`
+
+// A page that did not start a run tells from this whose run it is.
+func TestTheNoticeOfARunSaysWhereItBelongs(t *testing.T) {
+	s := newTestServer(t)
+	s.init.ThreadID, s.init.GroupID, s.init.ParentOperationID = "thread", "group", "op0"
+	ws := s.dial(t, "owner")
+	write(t, ws, request{Type: "subscribe", OperationID: s.init.OperationID})
+	read(t, ws, "resume_complete")
+	s.publisher(t, s.init)
+	meta := read(t, ws, "op_lifecycle")["meta"].(map[string]any)
+	if want := map[string]any{"agentId": "agent", "groupId": "group", "parentOperationId": "op0", "threadId": "thread", "topicId": "topic"}; !reflect.DeepEqual(meta, want) {
+		t.Fatalf("got %v, want %v", meta, want)
+	}
+}
 
 func TestPendingSubscribeAuthReplayAndEnd(t *testing.T) {
 	s := newTestServer(t)

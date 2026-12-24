@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -66,7 +67,7 @@ func (c *cache) forget(op *operation) {
 // never claim an operation or observe its contents before this check.
 func (s *Server) open(ws *websocket.Conn, init Init) string {
 	if init.Epoch == 0 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
-		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) || init.Scope != "" && !validID(init.Scope) {
+		slices.ContainsFunc([]string{init.TopicID, init.AgentID, init.ThreadID, init.GroupID, init.ParentOperationID, init.Scope}, func(id string) bool { return id != "" && !validID(id) }) {
 		return "invalid_init"
 	}
 	s.mu.Lock()
@@ -254,11 +255,12 @@ func (s *Server) lifecycle(op *operation, status string) {
 		return
 	}
 	meta := map[string]string{}
-	if op.AgentID != "" {
-		meta["agentId"] = op.AgentID
-	}
-	if op.TopicID != "" {
-		meta["topicId"] = op.TopicID
+	for name, id := range map[string]string{
+		"agentId": op.AgentID, "groupId": op.GroupID, "parentOperationId": op.ParentOperationID, "threadId": op.ThreadID, "topicId": op.TopicID,
+	} {
+		if id != "" {
+			meta[name] = id
+		}
 	}
 	data := encode(map[string]any{
 		"type": "op_lifecycle", "operationId": op.OperationID, "status": status,

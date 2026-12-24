@@ -441,9 +441,11 @@ func (t *turn) toolFacts(s *step, i int) object {
 	if t.Found != nil {
 		facts.Set("discoveredAgentFiles", t.Found)
 	}
-	if device := t.amend.Device; device != nil {
-		info, _ := parseObject(device.GetInfoJson(), "device")
-		facts.Set("device", info.With("id", device.GetId(), "workingDirectory", device.GetWorkingDirectory()))
+	if device := t.plan.picked(); device != nil {
+		facts.Set("device", device.Without("scope"))
+		if scope := device.Get("scope"); scope != nil {
+			facts.Set("deviceScope", scope)
+		}
 	}
 	if s.Cost != nil {
 		facts.Set("cost", s.Cost)
@@ -461,7 +463,12 @@ func (t *turn) deviceFacts(call object) object {
 	for id := range rules.EffectiveManifests(t.runState()).All() {
 		ids = append(ids, id)
 	}
-	return obj(t.plan.materials.Get("deviceRun")).Clone().Assign(js.Obj(
+	facts := obj(t.plan.materials.Get("deviceRun")).Clone()
+	if device := t.plan.picked(); device != nil {
+		// Without one it is of the run's own kind, never of the one before.
+		facts.Set("scope", device.Get("scope"))
+	}
+	return facts.Assign(js.Obj(
 		"id", t.plan.device.GetId(), "workingDirectory", t.plan.device.GetWorkingDirectory(), "knownToolIds", ids, "enabledToolIds", t.plan.tools.Get("enabledToolIds"),
 		"resultMaxLength", float64(t.plan.start.GetLimits().GetResultMaxLength()), "timeoutMs", float64(t.toolTime(call).Milliseconds()),
 	))

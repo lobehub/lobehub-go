@@ -96,6 +96,7 @@ func registration(turn string, epoch uint64, scope *loopv1.TurnScope, route *loo
 		return init
 	}
 	init.UserID, init.TopicID, init.AgentID = scope.GetUserId(), scope.GetTopicId(), scope.GetAgentId()
+	init.ThreadID, init.GroupID, init.ParentOperationID = scope.GetThreadId(), scope.GetGroupId(), scope.GetParentTurnId()
 	return init
 }
 

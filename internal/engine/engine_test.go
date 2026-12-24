@@ -630,6 +630,25 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w.is(`true`, `SELECT to_jsonb(p.role = 'assistant' AND p.tools IS NOT NULL) FROM messages m JOIN messages p ON p.id = m.parent_id WHERE m.role = 'user' AND m.id <> 'q'`)
 }
 
+// The host looks for the ID of each message it handed over, to learn that it is
+// stored.
+func TestSteersThatBecomeOneAreAllAcknowledged(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("done")}
+	w.tools["read"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		for _, id := range []string{"one", "two"} {
+			w.signal(id, &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Steer{Steer: &loopv1.Steer{
+				Id: id, Text: id, SentAtMs: 1767323045000, MetadataJson: `{"loopLink":{"queuedEntryIds":["` + id + `"]}}`,
+			}}})
+		}
+		return gives("x")(ctx, r, receive)
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("done", "done")
+	w.is(`["one","two"]`, `SELECT metadata #> '{loopLink,queuedEntryIds}' FROM messages WHERE role = 'user' AND id <> 'q'`)
+}
+
 // The rich text of a message stays with it. Two messages that became one have
 // none, because neither describes the text of both.
 func TestSteerKeepsItsRichText(t *testing.T) {
@@ -748,6 +767,38 @@ func TestADeviceCall(t *testing.T) {
 		`{"sandbox":true,"id":"laptop","workingDirectory":"/work","knownToolIds":["files"],"enabledToolIds":["files"],"resultMaxLength":500,"timeoutMs":5000}`)
 	w.equal(time.Duration(late.Load()).Round(time.Second), 60*time.Second)
 	w.equal(strings.Contains(w.calls[0].GetManifestJson(), `"identifier":"files"`), true)
+}
+
+// A run whose device is open works on the one the model picks last.
+func TestTheModelPicksADevice(t *testing.T) {
+	w := newWorld(t)
+	r := w.request()
+	pick, read := proto.CloneOf(r.Toolset.Tools[0]), r.Toolset.Tools[0]
+	pick.Identifier, read.Executor = "picker", "device"
+	pick.ManifestJson = strings.Replace(pick.ManifestJson, read.Identifier, "picker", 1)
+	r.Toolset.Tools, r.Toolset.EnabledIds = append(r.Toolset.Tools, pick), append(r.Toolset.EnabledIds, "picker")
+	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":true,"scope":"workspace"},`, 1)
+	w.replies = []reply{func(ctx context.Context, r *Request) (*provider.Completion, error) {
+		c, err := says("", `write {}`)(ctx, r)
+		obj(obj(c.ToolCalls[0]).Get("function")).Set("name", "picker____write____builtin")
+		return c, err
+	}, says("", `read {}`), says("done")}
+	w.tools["write"] = func(_ context.Context, _ *loopv1.ExecuteToolRequest, receive func(*loopv1.ExecuteToolEvent) error) error {
+		return receive(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{
+			Content: "ok", Success: true, MaterialsPatchJson: `{"device":{"id":"laptop","platform":"linux","scope":"personal","systemInfo":{"homePath":"/me","workingDirectory":"/work"}}}`,
+		}}})
+	}
+	w.tools["read"] = gives("x")
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.equal(len(w.calls), 2)
+	runtime := must(js.Parse(w.calls[1].GetRuntimeJson())).(object)
+	device := obj(runtime.Get("device"))
+	w.equal(string(js.Stringify([]any{device.Get("id"), device.Get("workingDirectory"), device.Get("scope")})), `["laptop","/work","personal"]`)
+	step := obj(runtime.Get("step"))
+	w.equal(string(js.Stringify([]any{step.Get("device"), step.Get("deviceScope")})),
+		`[{"id":"laptop","platform":"linux","systemInfo":{"homePath":"/me","workingDirectory":"/work"}},"personal"]`)
 }
 
 func TestADeviceCallMovesToAnotherWorker(t *testing.T) {

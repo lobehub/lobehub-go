@@ -395,9 +395,6 @@ func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from led
 			t.amend.Removed[id] = true
 			delete(t.amend.Tools, id)
 		}
-		if update.GetDevice() != nil {
-			t.amend.Device = update.GetDevice()
-		}
 		return t.amended(ctx, update.GetMaterialsPatchJson())
 	}
 	return nil

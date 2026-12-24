@@ -43,7 +43,6 @@ type amendment struct {
 	Definitions js.Array                `json:"definitions,omitempty"`
 	Tools       map[string]*loopv1.Tool `json:"tools,omitempty"`
 	Removed     map[string]bool         `json:"removed,omitempty"`
-	Device      *loopv1.Device          `json:"device,omitempty"`
 	// Approval is what a person set for later calls when they allowed one.
 	Approval *loopv1.Approval `json:"approval,omitempty"`
 	// Model waits for the next request.
@@ -83,6 +82,9 @@ func merge(into, patch object) object {
 	return next
 }
 
+// picked is the device the model chose while the turn ran, or nil.
+func (p *plan) picked() object { return obj(p.materials.Get("device")) }
+
 func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*plan, error) {
 	p := &plan{start: start, route: start.GetRoute(), known: map[string]*loopv1.Tool{}}
 	var err error
@@ -96,8 +98,9 @@ func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*pl
 	if p.approval = start.GetApproval(); change.Approval != nil {
 		p.approval = change.Approval
 	}
-	if p.device = start.GetToolset().GetDevice(); change.Device != nil {
-		p.device = change.Device
+	p.device = start.GetToolset().GetDevice()
+	if picked := p.picked(); picked != nil {
+		p.device = &loopv1.Device{Id: str(picked.Get("id")), WorkingDirectory: str(obj(picked.Get("systemInfo")).Get("workingDirectory"))}
 	}
 	set := start.GetToolset()
 	definitions := any([]any{})
