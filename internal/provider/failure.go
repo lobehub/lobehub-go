@@ -127,32 +127,35 @@ var leadingStatus = regexp.MustCompile(`^` + jsSpace + `*([45]\d{2})\b`)
 // Undefined when the upstream gave none.
 func RefineError(errorType, message, provider string, status any) string {
 	switch errorType {
-	case "AgentRuntimeError", "ProviderBizError", "UpstreamHttpError", "500":
+	case "AgentRuntimeError", "HeteroAgentRuntimeError", "ProviderBizError", "UpstreamHttpError", "500":
 	default:
 		return ""
 	}
-	if code := matchError(errorType, message, provider); code != "" && code != errorType {
+	code := matchError(errorType, message, provider)
+	// The general type says less than the one of a CLI agent.
+	lessExact := errorType == "HeteroAgentRuntimeError" && code == "AgentRuntimeError"
+	if code != "" && code != errorType && !lessExact {
 		return code
 	}
 	if errorType != "ProviderBizError" {
 		return ""
 	}
-	code, known := status.(float64)
+	number, known := status.(float64)
 	if !known {
 		if m := leadingStatus.FindStringSubmatch(message); m != nil {
-			code, _ = strconv.ParseFloat(m[1], 64)
+			number, _ = strconv.ParseFloat(m[1], 64)
 		}
 	}
 	switch {
-	case code == 429:
+	case number == 429:
 		return "RateLimitExceeded"
-	case code == 402:
+	case number == 402:
 		return "InsufficientQuota"
-	case code == 413:
+	case number == 413:
 		return "RequestBodyTooLarge"
-	case code >= 500 && code <= 599:
+	case number >= 500 && number <= 599:
 		return "ProviderServiceUnavailable"
-	case code >= 400 && code <= 499:
+	case number >= 400 && number <= 499:
 		return "UpstreamHttpError"
 	}
 	return ""

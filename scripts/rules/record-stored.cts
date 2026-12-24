@@ -66,8 +66,8 @@ const real = async (error: any) => {
   await all(JSON.parse(text));
 };
 
-const REFINABLE = ['ProviderBizError', 'AgentRuntimeError', 'UpstreamHttpError'];
-const TYPES = [...new Set([...Object.keys(ERROR_CODE_SPECS), ...Object.keys(CODE_ALIASES), ...Object.values(ChatErrorType) as unknown[]])];
+const REFINABLE = ['ProviderBizError', 'AgentRuntimeError', 'UpstreamHttpError', 'HeteroAgentRuntimeError'];
+const TYPES = [...new Set([...Object.keys(ERROR_CODE_SPECS), ...Object.keys(CODE_ALIASES), 'HeteroAgentRuntimeError', ...Object.values(ChatErrorType) as unknown[]])];
 const TEXTS: string[] = ERROR_PATTERNS.flatMap(({ match }: any) => (match.kind === 'substring' ? [match.value] : []));
 const STATUSES = [0, 200, 400, 401, 402, 403, 404, 413, 422, 429, 429.5, 499, 499.5, 500, 503, 599, 600];
 const PLAIN = ['boom', '', ' ', '\n', 'error', 'Error', 'Budget exceeded', 'This model is Available on Paid Plans Only.', '429 status code (no body)', ' 503 Service temporarily unavailable', '\u00a0402', '4290 items', 'got 429', '500', '404x', '600', '[object Object]', 'Requested model abc is not supported', 'Requested model a\u2028b not supported', 'FAILED to buffer the request body', 'failed to buffer request body', 'faİled to buffer reque\u017ft body', '余额不足', '😀'];
@@ -80,6 +80,8 @@ const QUOTA_CODES = ['insufficient_quota', 'insufficient_user_quota'];
 const CODES = [...QUOTA_CODES, 'rate_limit_exceeded', 'RateLimitExceeded', 'PipelineError', 'auth_required', 'ENOENT', '', 429, null];
 const BUDGET = { availableCredits: 1.5, budgetTypeAtError: 'workspace', requiredCredits: 20, shortfallCredits: 18.5 };
 const VENDORS = [...new Set(ERROR_PATTERNS.flatMap(({ provider }: any) => provider ?? [])), 'openai', 'lobehub', '', 5, null];
+// A reference names the failure of the type it was stamped for.
+const REFS = ['E1001', 'H9002', '', null];
 const layer = (depth: number): any => ({
   ...maybe({ message: () => (chance(0.05) ? pick([5, null, { a: 1 }]) : pick(MESSAGES)) }, 0.5),
   ...maybe({ code: () => pick(CODES), status: () => pick([...STATUSES, '429']), statusCode: () => pick(STATUSES), provider: () => pick(VENDORS), budget: () => pick([BUDGET, null]), reason: () => pick(['frozen', '', 1]), traceId: () => 'trace', type: () => pick(['invalid_request_error', 'error']), 7: () => 'seven' }, 0.12),
@@ -88,7 +90,7 @@ const layer = (depth: number): any => ({
 const kinds = () => pick([pick(TYPES), pick(REFINABLE), pick(REFINABLE), 'RateLimitExceeded', 'QuotaLimitReached', 403, '403', 500, '500', 'Nothing', '', 0]);
 const shell = () => {
   const type = maybe({ errorType: kinds, type: kinds }, 0.45);
-  const top = { ...layer(2), ...maybe({ body: () => layer(2), _responseBody: () => layer(1), error: () => layer(2) }, 0.3), ...type };
+  const top = { ...layer(2), ...maybe({ body: () => layer(2), _responseBody: () => layer(1), error: () => layer(2) }, 0.3), ...maybe({ errorRef: () => pick(REFS) }, 0.1), ...type };
   // JavaScript fails on a general type whose message is not text.
   if (!('errorType' in type) && [...REFINABLE, '500'].includes(String(type.type)) && top.message && typeof top.message !== 'string') delete top.message;
   return Object.fromEntries(Object.entries(top).sort(() => (chance(0.3) ? 1 : -1)));
@@ -98,7 +100,7 @@ const agent = () => {
     agentType: pick([...LOCAL_HETEROGENEOUS_AGENT_TYPES, 'claude-code', 'codex', 'claude-code', 'codex', 'hermes', 'unknown', 5]),
     ...maybe({ code: () => pick(['auth_required', 'cli_not_found', 'overloaded', 'rate_limit', 'working_directory_not_found', 'other', 5, null, ...Object.keys(HETERO_ERROR_SPECS)]), details: () => pick([{ kind: pick([...Object.keys(HETERO_ERROR_SPECS), 'other', 5]), extra: 1 }, { extra: 1 }, 'text']), message: () => pick([...QUOTAS, 5]), stderr: () => pick(QUOTAS), error: () => pick([...QUOTAS, { message: pick(QUOTAS) }]), rateLimitInfo: () => pick([{ resetsAt: 1_800_000_000, status: 'rejected' }, null]), clearEchoedContent: () => false }, 0.35),
   };
-  return pick([() => body, () => ({ body, type: 'AgentRuntimeError', message: pick(QUOTAS) }), () => ({ message: pick(QUOTAS), body, type: pick(['ProviderBizError', 'Nothing', 403]) }), () => ({ _responseBody: body, errorType: 'AgentRuntimeError' }), () => ({ exception: { message: pick(QUOTAS), name: 'Error', _responseBody: body } })])();
+  return pick([() => body, () => ({ body, type: pick(['AgentRuntimeError', 'HeteroAgentRuntimeError']), message: pick(QUOTAS) }), () => ({ message: pick(QUOTAS), body, type: pick(['ProviderBizError', 'Nothing', 403]) }), () => ({ _responseBody: body, errorType: 'AgentRuntimeError' }), () => ({ exception: { message: pick(QUOTAS), name: 'Error', _responseBody: body } })])();
 };
 const exception = () => {
   const { message, ...fields } = shell() as any;
@@ -120,6 +122,12 @@ const exception = () => {
   for (const code of [...QUOTA_CODES, 'other']) for (const type of [...REFINABLE, 'RateLimitExceeded', 'QuotaLimitReached', 'ModelNotFound'])
     for (const body of [{ code }, { error: { code } }, { error: { error: { code } } }, { error: { error: { error: { code } } } }]) await all({ body, message: 'boom', type });
   for (const type of [403, '403', 401]) for (const body of [undefined, {}, { reason: 'frozen' }, { reason: '' }, { reason: 1 }, 'text']) for (const message of ['boom', 'Available on PAID plans only', undefined]) for (const key of ['type', 'errorType']) await all({ [key]: type, body, message });
+
+  for (const type of TYPES) for (const errorRef of REFS) await store({ errorRef, message: 'boom', type });
+  for (const type of REFINABLE) for (const message of ['boom', '429 slow down', 'Rate limit reached for x']) for (const errorRef of REFS) await all({ body: { status: 503 }, errorRef, message, type });
+  // A failure of a CLI agent that nothing classifies.
+  for (const type of ['HeteroAgentRuntimeError', 'AgentRuntimeError', 'ModelNotFound', 'Nothing', 500]) for (const agentType of [undefined, 'codex', 'hermes', 5]) for (const code of [undefined, 'other', 'ENOENT'])
+    for (const more of [{}, { errorRef: 'E1', isFallback: false, numericId: 1 }]) await all({ ...more, body: { agentType, code, stderr: 'killed' }, message: 'boom', type });
 
   // Where the message, the budget and the provider are found.
   for (let depth = 1; depth <= 8; depth++) for (const key of ['error', 'body', '_responseBody']) {

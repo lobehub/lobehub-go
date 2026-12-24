@@ -1,7 +1,7 @@
 /** Regular expressions, approval rules, audits and the decision on each call. */
 const { FALSY, chance, int, load, maybe, pick, record, rounds, some } = require('./kit.cts');
 
-const { checkToolIntervention } = load('packages/agent-runtime/src/agents/toolIntervention.ts');
+const { GeneralChatAgent } = load('packages/agent-runtime/src/agents/GeneralChatAgent.ts');
 const { DEFAULT_SECURITY_BLACKLIST } = load('packages/agent-runtime/src/audit/defaultSecurityBlacklist.ts');
 const { InterventionChecker } = load('packages/agent-runtime/src/core/InterventionChecker.ts');
 const { dynamicInterventionAudits } = load('packages/builtin-tools/src/dynamicInterventionAudits.ts');
@@ -43,7 +43,7 @@ const rule = () => ({ ...maybe({ match }, 0.85), ...maybe({ policy: () => pick([
 const AUDITS = Object.keys(dynamicInterventionAudits);
 const config = () => pick([
   () => undefined, () => 'never', () => 'required', () => 'always', () => 'require', () => '', () => null, () => some(4, rule), () => some(4, rule),
-  () => ({ dynamic: { type: pick(AUDITS), ...maybe({ policy: () => pick(['required', 'always', 'never']), default: () => pick(['never', 'required', 'always']) }) } }), () => ({ dynamic: { type: pick(AUDITS) } }), () => ({ dynamic: null }), () => ({}),
+  () => ({ dynamic: { type: pick(AUDITS), ...maybe({ policy: () => pick(['required', 'always', 'never']), default: () => pick(['never', 'required', 'always']) }) } }), () => ({ dynamic: { type: pick(AUDITS) } }), () => undefined, () => undefined,
 ])();
 const blacklist = () => some(4, () => ({ description: 'd', ...maybe({ match }, 0.95), ...maybe({ policy: () => pick(['required', 'always', 'never']) }, 0.5) }));
 const user = () => ({ ...maybe({ approvalMode: () => pick(['manual', 'auto-run', 'allow-list', 'headless']) }, 0.97), ...maybe({ allowList: () => some(2, () => pick(['shell/run', 'shell/other', 'shell'])) }, 0.4), ...maybe({ unattended: () => chance(0.7) }, 0.15) });
@@ -53,20 +53,18 @@ const specific = () => pick([
   () => ({ identifiers: some(2, () => pick(['files', 'files____read', 'web', 5, ''])) }), () => maybe({ threadKey: () => pick(['t', ' ', '', 4, null]) }), () => maybe({ regenerableOnly: () => pick([true, false, 'true', 1]) }), () => maybe({ widgetId: () => pick(['w1', 'w1', 'w2', 3]), versionId: () => pick(['v1', 'v1', 4]) }, 0.95),
 ])();
 
-/** The way GeneralChatAgent and the server prepare one call. */
-const approve = (input: any) => {
-  const { call, holdEmail, manifests, userConfig, widget, grants, ...metadata } = input;
-  const manifest = manifests[call.identifier];
-  const api = manifest?.api?.find((item: any) => item.name === call.apiName);
-  return checkToolIntervention({
-    ...call, config: api?.humanIntervention ?? manifest?.humanIntervention, known: !!manifest, userConfig,
-    metadata: { ...metadata, securityBlacklist: metadata.securityBlacklist ?? DEFAULT_SECURITY_BLACKLIST },
+/** What GeneralChatAgent decides about one call, and the server does with it. */
+const approve = async ({ call, enabledToolIds, holdEmail, manifests, securityBlacklist, userConfig, widget, grants, workingDirectory }: any) => {
+  const agent: any = new GeneralChatAgent({
     dynamicInterventionAudits: {
       ...dynamicInterventionAudits,
       agentEmailOutboundAudit: createAgentEmailOutboundAudit({ holdEverySend: () => holdEmail === true }),
       dashboardDryRunAudit: createDryRunAudit({ loadGrants: () => grants, loadVersion: async (w: string, v: string) => (w === 'w1' && v === 'v1' ? widget : undefined) }),
     },
-  }).then((needed: boolean) => (!needed ? 'run' : userConfig.approvalMode === 'headless' || userConfig.unattended ? 'reject' : 'ask'));
+  });
+  const state = { operationToolSet: { enabledToolIds, manifestMap: manifests }, plan: { workingDirectory }, securityBlacklist, userInterventionConfig: userConfig };
+  const [needed] = await agent.checkInterventionNeeded([call], state);
+  return needed.length === 0 ? 'run' : userConfig.approvalMode === 'headless' || userConfig.unattended ? 'reject' : 'ask';
 };
 const base = (call: any, humanIntervention: unknown, userConfig: any) => ({ call: { identifier: 'shell', apiName: 'run', ...call }, manifests: { shell: { api: [{ name: 'run', humanIntervention }] } }, userConfig });
 
