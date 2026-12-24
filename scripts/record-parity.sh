@@ -47,7 +47,7 @@ for api in ${PARITY_APIS:-anchoring anthropic bedrock cloudflare azure openai op
 done
 wait
 # How responses are read.
-for api in ${REPLY_SETS:-chat messages responses google azure bedrock cloudflare vendors vendor-google vendor-messages vendor-responses ollama huggingface}; do
+for api in ${REPLY_SETS:-chat messages long-steps responses google azure bedrock long-steps-aws cloudflare vendors vendor-google vendor-messages vendor-responses ollama huggingface}; do
   if [ "$out" != internal/offline/testdata ]; then
     tsx scripts/generate-replies.mts "$api" "$seed" "$((count * 10))" > "$out/$api.replies.jsonl"
   fi

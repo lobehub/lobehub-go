@@ -29,7 +29,7 @@ const models = ['m1', 'm2', null];
 const tools = ['web/search', 'Web/crawl', 'web/Search', 'file-read', 'file_read', 'é/x', 'z9', 'z10', ''];
 const fields = [
   'totalInputTokens', 'totalOutputTokens', 'totalTokens', 'inputTextTokens', 'inputCachedTokens',
-  'inputWriteCacheTokens', 'inputCacheMissTokens', 'outputTextTokens', 'outputReasoningTokens',
+  'inputWriteCacheTokens', 'inputWriteCacheTokens1h', 'inputCacheMissTokens', 'outputTextTokens', 'outputReasoningTokens',
   'acceptedPredictionTokens', 'inputImageTokens', 'outputImageTokens', 'inputToolTokens',
 ];
 const tokens = () => {

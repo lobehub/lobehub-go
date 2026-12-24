@@ -41,6 +41,9 @@ func (c *conversion) bedrock(payload *js.Object) (*Request, error) {
 	if err != nil {
 		return nil, err
 	}
+	if parseClaudeModel(c.mappedModel(model)) != nil {
+		body = withLongStepCache(body)
+	}
 	caching := payload.With("enabledContextCaching", js.IsUndefined(payload.Get("enabledContextCaching")) || js.Truthy(payload.Get("enabledContextCaching")))
 	r.pricing = c.catalog().pricing(c.Route.Provider, model)
 	r.cacheTTL = requestedCacheTTL(caching, body, true)

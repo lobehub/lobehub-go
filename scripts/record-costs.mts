@@ -29,7 +29,7 @@ const tokens = () => pick([0, 1, 999, 32_000, 128_000, 200_000, 200_001, 256_000
 const KEYS: [string, number][] = [
   ['inputAudioTokens', 0.2], ['inputCacheMissTokens', 0.6], ['inputCachedAudioTokens', 0.08], ['inputCachedImageTokens', 0.08], ['inputCachedTextTokens', 0.08],
   ['inputCachedTokens', 0.5], ['inputCachedVideoTokens', 0.05], ['inputCharacters', 0.05], ['inputImageTokens', 0.2], ['inputTextTokens', 0.6], ['inputToolTokens', 0.15],
-  ['inputVideoTokens', 0.15], ['inputWriteCacheTokens', 0.4], ['outputAudioTokens', 0.1], ['outputImageTokens', 0.15], ['outputReasoningTokens', 0.4], ['outputTextTokens', 0.6],
+  ['inputVideoTokens', 0.15], ['inputWriteCacheTokens', 0.4], ['inputWriteCacheTokens1h', 0.25], ['outputAudioTokens', 0.1], ['outputImageTokens', 0.15], ['outputReasoningTokens', 0.4], ['outputTextTokens', 0.6],
   ['outputVideoTokens', 0.1], ['totalInputTokens', 0.8], ['totalOutputTokens', 0.8],
 ];
 const usage = () => Object.fromEntries(KEYS.filter(([, p]) => chance(p)).map(([key]) => [key, tokens()]));

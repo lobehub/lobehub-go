@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -71,6 +72,11 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 		return nil, err
 	}
 
+	// Another address may refuse a cache lifetime or ignore it.
+	if runtime.anthropicCache && base == runtime.baseURL {
+		canonical = withLongStepCache(canonical)
+	}
+
 	var headers headerSet
 	headers.set("accept", "application/json")
 	headers.set("anthropic-version", "2023-06-01")
@@ -135,6 +141,36 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 		Client: AnthropicClient, Method: "POST", URL: target, Headers: headers, reading: r,
 		Body: js.Stringify(c.Route.Rewrites.apply(target, body)),
 	}, nil
+}
+
+// withLongStepCache is withLongStepCacheTTL: a step at the highest efforts can
+// outlast the usual 5 minutes, and the next one would write the cache again.
+func withLongStepCache(body *js.Object) *js.Object {
+	effort := js.AsObject(body.Get("output_config")).Get("effort")
+	tools, _ := js.AsArray(body.Get("tools"))
+	if effort != "xhigh" && effort != "max" || js.AsObject(body.Get("thinking")).Get("type") == "disabled" ||
+		!slices.ContainsFunc(tools, func(tool any) bool { return js.AsObject(tool).Has("input_schema") }) {
+		return body
+	}
+	hour := func(item any) any {
+		block := js.AsObject(item)
+		control := js.AsObject(block.Get("cache_control"))
+		if control == nil {
+			return item
+		}
+		return block.With("cache_control", control.With("ttl", "1h"))
+	}
+	messages, _ := js.AsArray(body.Get("messages"))
+	body = body.With("tools", mapped(tools, hour), "messages", mapped(messages, func(item any) any {
+		if content, ok := js.AsArray(js.AsObject(item).Get("content")); ok {
+			return js.AsObject(item).With("content", mapped(content, hour))
+		}
+		return item
+	}))
+	if system, ok := js.AsArray(body.Get("system")); ok {
+		body.Set("system", mapped(system, hour))
+	}
+	return body
 }
 
 var smallContextClaude = regexp.MustCompile(`claude-3-opus-20240229|claude-3-haiku-20240307|claude-v2(:1)?$`)

@@ -351,6 +351,12 @@ var tokenFields = []string{
 	"totalOutputTokens", "totalTokens",
 }
 
+// summedFields are added up over the steps of a group. LobeHub leaves the 1-hour
+// cache writes out of the usage it finds loose in the metadata.
+var summedFields = append(
+	slices.Insert(slices.Clone(tokenFields), slices.Index(tokenFields, "outputAudioTokens"), "inputWriteCacheTokens1h"), "cost", "credits",
+)
+
 // usageFields has the order in which they are copied.
 var usageFields = slices.Insert(slices.Clone(tokenFields), 1, "cost")
 
@@ -460,7 +466,7 @@ func totals(children []any) (usage, performance *js.Object) {
 	var tokens, generated float64
 	for _, c := range children {
 		used, speed := obj(obj(c).Get("usage")), obj(obj(c).Get("performance"))
-		for _, field := range slices.Concat(tokenFields, []string{"cost", "credits"}) {
+		for _, field := range summedFields {
 			add(usage, field, used.Get(field))
 		}
 		if speed == nil {

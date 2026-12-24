@@ -154,14 +154,19 @@ func anthropicStartUsage(usage *js.Object) *js.Object {
 		total = js.Add(js.Add(js.Or(input, 0.0), js.Or(written, 0.0)), js.Or(cached, 0.0))
 	}
 	output := usage.Get("output_tokens")
-	return js.Obj(
+	start := js.Obj(
 		"inputCacheMissTokens", input,
 		"inputCachedTokens", js.Coalesce(cached, js.Undefined),
 		"inputWriteCacheTokens", js.Or(written, js.Undefined),
+	)
+	if hour, ok := isNumber(path(usage, "cache_creation", "ephemeral_1h_input_tokens")); ok && js.Truthy(written) {
+		start.Set("inputWriteCacheTokens1h", hour)
+	}
+	return start.Assign(js.Obj(
 		"totalInputTokens", total,
 		"totalOutputTokens", output,
 		"totalTokens", js.Add(total, output),
-	)
+	))
 }
 
 // anthropicDeltaUsage is mergeDeltaUsage: message_delta reports totals so far,
@@ -189,6 +194,10 @@ func (r *reading) anthropicDeltaUsage(previous, usage *js.Object) *js.Object {
 			"input_tokens", js.Or(pick("inputCacheMissTokens", input), 0.0),
 			"output_tokens", output,
 		))
+		// The split by lifetime only holds for the total it came with.
+		if base.Get("inputWriteCacheTokens") != start.Get("inputWriteCacheTokens") {
+			base.Delete("inputWriteCacheTokens1h")
+		}
 		for _, key := range []string{"inputCacheMissTokens", "inputCachedTokens", "inputWriteCacheTokens", "totalInputTokens"} {
 			base.Set(key, start.Get(key))
 		}
@@ -199,7 +208,21 @@ func (r *reading) anthropicDeltaUsage(previous, usage *js.Object) *js.Object {
 	if js.ToNumber(total) > 0 {
 		base.Set("totalTokens", total)
 	}
-	return r.withCost(base, true)
+	return r.withCost(r.settleHourWrites(base), true)
+}
+
+// settleHourWrites is settleOneHourWrites: writes without a reported split
+// have the lifetime the request asked for.
+func (r *reading) settleHourWrites(usage *js.Object) *js.Object {
+	hour, written := usage.Get("inputWriteCacheTokens1h"), usage.Get("inputWriteCacheTokens")
+	if r.cacheTTL != "1h" && js.Truthy(hour) {
+		return usage
+	}
+	rest := usage.Without("inputWriteCacheTokens1h")
+	if r.cacheTTL != "1h" || !js.Truthy(written) {
+		return rest
+	}
+	return rest.Set("inputWriteCacheTokens1h", js.Coalesce(hour, written))
 }
 
 // googleUsage is convertGoogleAIUsage.
