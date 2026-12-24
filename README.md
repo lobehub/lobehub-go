@@ -1,15 +1,16 @@
 # LobeHub Go
 
-The standalone worker, Agent Gateway and Device Hub run the native agent loop.
-The host owns conversation history, permissions, accounting, object storage
-and settlement. Workers share a private Redis deployment for execution
-state. Run the host, worker and adapter with compatible protocol versions.
-Neither binary requires Cloudflare or direct database credentials.
+The worker runs the agent loop of LobeHub: it asks the models, writes the
+conversations to LobeHub's PostgreSQL and keeps running turns in a Redis of
+its own. LobeHub Server assembles a turn and executes its tools. The Agent
+Gateway and Device Hub carry events to clients and calls to devices, and the
+watchdog looks after turns that nobody works on. None of them needs
+Cloudflare. Run compatible versions of LobeHub Server and these services.
 
 ## Run locally
 
-Use Go 1.26 or the two targets in the Dockerfile. Use a compatible LobeHub
-checkout with its server and model adapter enabled. The public schema revision
+Use Go 1.26 or the targets in the Dockerfile, and a compatible LobeHub
+checkout. The public schema revision
 in [scripts/oss-revision](scripts/oss-revision) pins the wire types only.
 Existing conversations continue using the original gateway. Expose only the
 browser route through the public ingress, over WSS. Protect internal RPCs and
@@ -20,29 +21,36 @@ each process with only its own secrets. Never expose them in client config.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `LOOP_SERVICE_TOKEN` | Host, adapter, worker | Authorization for internal Connect calls |
-| `LOOP_SERVICE_TOKEN_PREVIOUS` | Worker | Comma-separated service tokens replaced by a rotation. They only verify running and parked turns saved earlier. Keep them for at least the 24 hours a turn can wait for approval |
+| `LOOP_SERVICE_TOKEN` | Host, worker | Authorization for internal Connect calls |
 | `LOOP_GATEWAY_SERVICE_TOKEN` | Worker, gateway | Publish to this gateway only |
 | `LOOP_GATEWAY_JWT_SECRET` | Host, gateway | Short-lived browser tickets |
 | `LOOP_HOST_URL` | Worker, local device gateway | Host base URL, e.g. `http://127.0.0.1:3010` |
-| `LOOP_ADAPTER_URL` | Worker | Adapter base URL, defaults to the host |
 | `LOOP_GATEWAY_INTERNAL_URL` | Worker | Private gateway HTTP(S) base, e.g. `http://127.0.0.1:8081` |
 | `LOOP_WORKER_ADDR` | Worker | Listen address, defaults to `:8080` |
 | `LOOP_CONCURRENCY` | Worker | Concurrent turns, defaults to 8 |
-| `LOOP_SHUTDOWN_GRACE` | Worker | How long answers and tools in flight may finish after SIGTERM, defaults to `10m`. The platform's own termination grace period must be longer |
 | `LOOP_WORKER_METRICS_TOKEN` | Worker, monitoring | Optional dedicated read-only credential for private metrics |
+| `LOOP_DATABASE_URL`, else `DATABASE_URL` | Worker, watchdog | LobeHub's database. Use an account of its own with the rights in [grants.sql](internal/store/grants.sql) |
+| `LOOP_RELEASE` | Worker | Equal for all replicas of one rollout. Turns that a replica leaves behind avoid its release for a while |
+| `LOOP_LOBEHUB_VERSION` | Worker | Version of LobeHub Server, which some providers are told |
+| `LOOP_HOSTED` | Worker | `1` for a deployment that serves strangers |
+| `LOOP_TRACE_S3_*` | Worker | Private bucket for the recordings of running turns: `ENDPOINT`, `REGION`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` and optionally `ENABLE_PATH_STYLE`. Recordings expire, so the bucket must hold nothing else |
+| `LOOP_TRACE_R2_*` | Worker | The same settings for the bucket where LobeHub has always kept its traces. Finished ones are written there and never removed |
+| `LOOP_WATCHDOG_ADDR` | Watchdog | Listen address, defaults to `:8082` |
+| `LOOP_WATCHDOG_METRICS_TOKEN` | Watchdog, monitoring | Optional read-only credential for its metrics |
 | `LOOP_GATEWAY_ADDR` | Gateway | Listen address, defaults to `:8081` |
 | `LOOP_GATEWAY_ALLOWED_ORIGINS` | Gateway | Comma-separated exact browser origins including scheme and port |
 | `LOOP_GATEWAY_URL` | Host | Browser-facing gateway base used by the v2 mux |
 | `LOOP_WORKER_URL` | Host | Worker base URL |
-| `LOOP_DEPLOYMENT_ID` | Host, workers, device gateways | Stable execution namespace shared by all replicas |
-| `LOOP_CHECKPOINT_REDIS_URL` | Workers, local device gateways | Required private durable Redis endpoint, TLS outside loopback |
+| `LOOP_DEPLOYMENT_ID` | Host, workers, watchdog, device gateways | Stable execution namespace shared by all replicas |
+| `LOOP_CHECKPOINT_REDIS_URL` | Workers, watchdog, local device gateways | Required private durable Redis endpoint, TLS outside loopback |
 | `LOOP_ENABLED_USERS`, `LOOP_ENABLED_AGENTS` | Host | Comma-separated rollout lists for enabling the settings |
 | `LOOP_GATEWAY_ADMIN_TOKEN` | Gateway, operator | Optional private admin credential |
 | `LOOP_ADMIN_TOKEN` | Host, operator | Separate credential for persistent administrative commands |
 | `LOOP_DEVICE_GATEWAY_INTERNAL_URL` | Worker | Private base of the gateway that serves devices. Without it the host makes the calls of devices |
 | `LOOP_DEVICE_GATEWAY_URL` | Host | Device-facing base for the new route |
 | `LOOP_DEVICE_RECEIPT_TOKEN` | Host, standalone gateway | Authenticated asynchronous device receipts |
+
+Without both trace buckets nothing is recorded, and one alone fails the start.
 
 `internal/upstream` sends the model requests and reads variables of the
 LobeHub server. Give the worker the values the host has:
@@ -61,7 +69,15 @@ before sending a new conversation. Use a separate terminal for each service.
 ```sh
 go run ./cmd/gateway
 go run ./cmd/worker
+go run ./cmd/watchdog
 ```
+
+After SIGTERM a worker takes no more turns. Answers of models are finished
+however long they take, and tools get 10 minutes. The termination grace period
+of the platform should allow for that; a turn that is cut off goes on
+elsewhere. The watchdog puts turns that nobody works on back into the queue,
+ends those that cannot go on, and logs an alert for every condition that needs
+a person. Run at least two replicas of it.
 
 Each service exposes `GET /healthz` and `GET /readyz`. Restrict worker
 Connect RPCs to the private network. The gateway accepts
@@ -71,38 +87,14 @@ browser subscriptions on `/v2/ws` and authenticated worker connections on
 ```sh
 docker build --target gateway -t loop-gateway .
 docker build --target worker -t loop-worker .
+docker build --target watchdog -t loop-watchdog .
 ```
 
 The images run as UID 65532 with no writable volume. Protect the Redis
 database and backups as sensitive application data. They can contain
-uncommitted messages and tool results. A worker publishes a terminal event
-after the host acknowledges settlement. The separate gateway keeps a
+messages and tool results. A worker publishes a terminal event after the end
+of the turn is stored. The separate gateway keeps a
 bounded replay window. A gap requires a fresh authorized host view.
-
-## The engine with its own database access
-
-`cmd/engine` will replace `cmd/worker` and the adapter. It asks the models
-itself and writes conversations to LobeHub's PostgreSQL. LobeHub Server keeps
-the input of a turn and the tools. The variables above apply, except for the
-ones of the adapter, `LOOP_SERVICE_TOKEN_PREVIOUS` and `LOOP_SHUTDOWN_GRACE`:
-after SIGTERM answers are finished however long they take, and tools get 10
-minutes. In addition there are:
-
-| Variable | Used by | Meaning |
-| --- | --- | --- |
-| `LOOP_DATABASE_URL`, else `DATABASE_URL` | Engine, watchdog | LobeHub's database. Use an account of its own with the rights in [grants.sql](internal/store/grants.sql) |
-| `LOOP_RELEASE` | Engine | Equal for all replicas of one rollout. Turns that a replica leaves behind avoid its release for a while |
-| `LOOP_LOBEHUB_VERSION` | Engine | Version of LobeHub Server, which some providers are told |
-| `LOOP_HOSTED` | Engine | `1` for a deployment that serves strangers |
-| `LOOP_TRACE_S3_*` | Engine | Private bucket for the recordings of running turns: `ENDPOINT`, `REGION`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` and optionally `ENABLE_PATH_STYLE`. Recordings expire, so the bucket must hold nothing else |
-| `LOOP_TRACE_R2_*` | Engine | The same settings for the bucket where LobeHub has always kept its traces. Finished ones are written there and never removed |
-| `LOOP_WATCHDOG_ADDR` | Watchdog | Listen address, defaults to `:8082` |
-| `LOOP_WATCHDOG_METRICS_TOKEN` | Watchdog, monitoring | Optional read-only credential for its metrics |
-
-Without both trace buckets nothing is recorded, and one alone fails the start.
-`cmd/watchdog` puts turns that nobody works on back into the queue, ends those
-that cannot go on, and logs an alert for every condition that needs a person.
-Run at least two replicas of it.
 
 ## Durable execution
 
@@ -117,35 +109,26 @@ export LOOP_CHECKPOINT_REDIS_URL=redis://127.0.0.1:16388/0
 export LOOP_DEPLOYMENT_ID=local
 ```
 
-The host checks `execution.redis.v1` and calls `DispatchService.Start` with the
-plan, generation and request digest. The worker acknowledges after Redis
-records the turn and schedules it. A retry with the same identity returns
-the recorded acceptance. `Append` assigns command sequence numbers, `Inspect`
-exposes the lease, inbox cursor and accepted stop flag, and `Wake` hints at
-pending work.
-Every replica can find due jobs without a notification. Keep the deployment
-identity and Redis endpoint stable across restarts. The service fails closed
-when the store is unavailable. A lost Commit response retries the immutable
-request. An uncertain model dispatch ends in interruption without another
-provider call.
+LobeHub Server calls `TurnService.Start` with everything the turn needs. The
+worker acknowledges after Redis records the turn and schedules it. Only the
+first `Start` of a turn counts, and a retry returns the recorded acceptance.
+`Signal` adds what users and tools send while it runs. Every replica can find
+due turns without a notification. Keep the deployment identity and Redis
+endpoint stable across restarts. The service fails closed when the store is
+unavailable. When a worker dies, another one continues from the last recorded
+step and asks the model again for an answer that was not finished.
 
 For tests, set `LOOP_TEST_REDIS_URL` and `LOOP_TEST_DATABASE_URL` to disposable
 loopback databases. Tests that need a missing one are skipped.
-The test harness can also launch a temporary local `redis-server`.
 `scripts/check.sh` runs the integration suite against an isolated PostgreSQL 17 and Redis 7
 container when neither the endpoint nor a local server executable is present.
-Use `LOOP_TEST_TRACE_OSS` to point at a compatible host checkout with its
-dependencies installed. The trace fixture then opens Go-generated archives
-with that checkout's TypeScript reader, including sparse model timing pages.
 
-The following opt-in checks run real process crashes with disposable Docker
-Redis instances or collect local synthetic timings. The timing fixture uses
-the same isolated Redis endpoint as the ordinary integration suite.
+The following opt-in check runs real process crashes with disposable Docker
+Redis instances.
 
 ```sh
-LOOP_TEST_REDIS_RESTART=1 go test -race -count=1 -v ./internal/worker ./internal/device \
-  -run '^(TestRedisDoubleRestart|TestGatewayProcessAndRedisRestart)$'
-LOOP_TEST_TOOL_TIMING=1 go test -count=1 -v ./internal/worker -run '^TestSequentialToolLatency$'
+LOOP_TEST_REDIS_RESTART=1 go test -race -count=1 -v ./internal/device \
+  -run '^TestGatewayProcessAndRedisRestart$'
 ```
 
 ## Tool execution and recovery
@@ -157,59 +140,22 @@ callbacks. A connected device does not allocate a worker slot. The host
 issues short-lived device and terminal tickets. Publish device routes only
 on the device-facing ingress. Keep `/internal/` private.
 
-The host records proposals, claims, approval decisions and receipts. A parked
-operation drops its publisher and yields its worker slot. Wake targets survive
-a race with park. Commands arriving before settlement are reconciled against
-the original history revision and accepted sequence. A grant stays inside the
-executor path. Restricted views receive only status and revision notifications
-and must reauthorize through the host to fetch persisted content.
+A turn that waits for a person keeps no worker slot and no connection to the
+gateway. Restricted views receive only status and revision notifications and
+must reauthorize through the host to fetch persisted content.
 
-The worker keeps diagnostics separate from execution recovery. A missing
-trace cannot cause a provider request or tool write to run again.
+Recording a trace is separate from recovery. A missing trace cannot cause a
+model request or tool write to run again.
 
-Within a turn, `iterationNo` starts at 1. Trace JSON records the iteration
-in `loop.iterationNo` and the request identity in `loop.attemptId`. A model
-call, its tool call and the next model call have `stepIndex` values 0, 1, 2
-and iteration numbers 1, 1, 2.
+## Trace storage
 
-## Private trace storage
-
-Set these variables only on workers that participate in recording. An empty
-configuration disables recording. A partial configuration fails startup.
-Check the startup log or `loop_worker_trace_configured` on the private metrics
-endpoint to confirm the selected mode.
-
-| Worker environment | Value |
-| --- | --- |
-| `LOOP_TRACE_S3_ENDPOINT` | S3-compatible HTTPS origin. HTTP is limited to loopback. |
-| `LOOP_TRACE_S3_REGION` | Signing region |
-| `LOOP_TRACE_S3_BUCKET` | Private bucket also used by the host trace reader |
-| `LOOP_TRACE_S3_ACCESS_KEY_ID`, `LOOP_TRACE_S3_SECRET_ACCESS_KEY` | Dedicated worker credentials |
-| `LOOP_TRACE_S3_ENABLE_PATH_STYLE` | Optional. Set to `true` for stores that require path-style addressing. |
-
-Limit list, read, conditional write and delete privileges to
-`agent-traces/v1/`. Reusing broad host credentials also grants access to
-unrelated user files. Rotate credentials by granting both sets, restarting
-the workers and then revoking the old set. Configure lifecycle expiry as a
-backstop. Use a store with atomic `If-None-Match: *` writes and SHA-256
-checksums. Temporary storage failures delay archive delivery while turns
-continue running.
-
-The optional `TestTraceStorageLocalS3` integration test uses
-`LOOP_TEST_TRACE_S3_ENDPOINT`, `LOOP_TEST_TRACE_S3_ACCESS_KEY_ID` and
-`LOOP_TEST_TRACE_S3_SECRET_ACCESS_KEY` on a disposable loopback endpoint.
-The test creates and removes a random bucket, so its isolated test account
-needs bucket administration permissions in addition to object permissions.
-On that same disposable service, enable `LOOP_TEST_TRACE_PROCESS=1` and run
-`TestTraceProcessRecovery` to kill an uploader after a successful object
-write and exercise another worker's two-minute lease takeover.
-
-The first complete terminal export uses `snapshot.json.zst` within the
-operation prefix. Waiting states and subsequent signal revisions use
-`snapshot-<revision>.json.zst`. Retries verify the immutable object's bytes.
-The format-2 manifest indexes model attempts in pages of 128. Only timing
-observations, model identity and attempt status enter these pages. A missing
-observation leaves its original position empty.
+The worker records running turns in the bucket of `LOOP_TRACE_S3_*` under
+`agent-traces/v1/`, and writes finished ones to the bucket of `LOOP_TRACE_R2_*`
+in the format and place LobeHub has always used. Endpoints need HTTPS outside
+loopback. Limit the credentials of the first bucket to that prefix. Use a store
+with atomic `If-None-Match: *` writes and SHA-256 checksums, and configure
+lifecycle expiry as a backstop. Temporary storage failures delay the recording
+while turns continue running.
 
 ## Optional bridge routes
 

@@ -304,14 +304,3 @@ func InputRate(pricing any) any {
 	}
 	return price
 }
-
-// SummaryModel is the cheap model for summaries by the user's service model
-// settings and the deployment's default for them; the last resort is ours.
-func SummaryModel(settings, deployment any, last Model) Model {
-	for _, item := range []any{get(settings, "contextCompression"), get(settings, "tiers", "flash"), deployment} {
-		if id, provider := js.AsString(get(item, "model")), js.AsString(get(item, "provider")); id != "" && provider != "" {
-			return Model{provider, id}
-		}
-	}
-	return last
-}

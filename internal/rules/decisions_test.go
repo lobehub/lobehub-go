@@ -100,17 +100,6 @@ func TestDecisions(t *testing.T) {
 			}
 			return instructions, nil
 		},
-		"repark": func(in *js.Object) (any, error) {
-			repark, err := ReparkPending(array(in.Get("messages")))
-			if repark == nil {
-				return nil, err
-			}
-			out := js.Obj("parentMessageId", repark.Parent, "pendingToolsCalling", list(repark.Calls), "reason", "Some tools still pending approval", "skipCreateToolMessage", true)
-			if repark.Supersedes != nil {
-				out.Set("supersedes", repark.Supersedes)
-			}
-			return out.Set("type", "request_human_approve"), nil
-		},
 		"pendingRows": func(in *js.Object) (any, error) { return list(PendingRows(messagesOf(in))), nil },
 		"abort": func(in *js.Object) (any, error) {
 			calls, rows := PendingAtAbort(array(in.Get("messages")))

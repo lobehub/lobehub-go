@@ -1,9 +1,8 @@
-/** The forms an error is kept in: the run's, the message's, a visitor's and a thread's. */
+/** The forms an error is kept in: the run's, the message's and a thread's. */
 const { chance, int, load, loadInternals, maybe, pick, record, rounds } = require('./kit.cts');
 
 const { CODE_ALIASES, ERROR_CODE_SPECS } = loadInternals('packages/model-runtime/src/errors/specs.ts', ['CODE_ALIASES', 'ERROR_CODE_SPECS']);
 const { getErrorMessage } = loadInternals('packages/agent-runtime/src/executors/compressContext.ts', ['getErrorMessage']);
-const { VISITOR_SAFE_ERROR_TYPES, sanitizeVisitorError } = loadInternals('packages/database/src/models/message/visitor.ts', ['VISITOR_SAFE_ERROR_TYPES', 'sanitizeVisitorError']);
 const { ERROR_PATTERNS } = load('packages/model-runtime/src/errors/patterns.ts');
 const { ModelEmptyError } = load('packages/model-runtime/src/errors/modelEmptyCompletion.ts');
 const { ModelRefusalError } = load('packages/model-runtime/src/errors/modelRefusal.ts');
@@ -59,7 +58,6 @@ const all = async (error: any) => {
   await record('thread', { error }, (input: any) => formatErrorForMetadata(revive(input.error)));
   // What a run stores may pass here again.
   await both(storedForm(error));
-  await record('visitor', { error: storedForm(error) }, (input: any) => sanitizeVisitorError(input.error));
 };
 const real = async (error: any) => {
   error.stack = undefined;
@@ -157,8 +155,6 @@ const exception = () => {
   await all({ body: { agentType: 'codex', message: 'weekly limit' }, message: "You've reached your", type: 'AgentRuntimeError' });
   for (const text of QUOTAS) for (const body of [{ message: text }, { error: text }, { stderr: text }, { stderr: text, code: 'overloaded' }, { message: text, rateLimitInfo: { status: 'x' } }]) await all({ body: { agentType: 'claude-code', ...body }, message: 'CLI failed', type: 'AgentRuntimeError' });
 
-  for (const type of [...VISITOR_SAFE_ERROR_TYPES, 'AgentRuntimeError', 'FreePlanLimit', 500, undefined]) for (const error of [{ type }, { body: { a: 1 }, message: 'why', type }]) await record('visitor', { error }, (input: any) => sanitizeVisitorError(input.error));
-  await record('visitor', { error: null }, (input: any) => sanitizeVisitorError(input.error));
   for (let i = 0; i < rounds * 40; i++) {
     const error = pick([shell, shell, shell, agent, exception, exception])();
     await (i % 10 === 0 ? all(error) : both(error));

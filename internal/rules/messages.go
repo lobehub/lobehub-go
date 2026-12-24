@@ -2,7 +2,6 @@ package rules
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
 )
@@ -150,89 +149,4 @@ func ActivatedSkills(messages []any) []any {
 		}
 	}
 	return skills
-}
-
-// ActivatedTools lists the tools the conversation has activated: `id`, and
-// `afterToolCallId` for the call that did it.
-func ActivatedTools(messages []any) []any {
-	var tools []any
-	for _, message := range messages {
-		for _, call := range invocations(message) {
-			if call.identifier != activatorTool || call.api != "activateTools" {
-				continue
-			}
-			for _, tool := range array(get(call.state, "activatedTools")) {
-				id := get(tool, "identifier")
-				if !js.Truthy(id) || find(tools, "id", id) != nil {
-					continue
-				}
-				entry := js.Obj("id", id)
-				if js.Truthy(call.callID) {
-					entry.Set("afterToolCallId", call.callID)
-				}
-				tools = append(tools, entry)
-			}
-		}
-	}
-	return tools
-}
-
-// HasToolHistory reports whether the history calls a tool, or one of the given
-// APIs of it. A call that names no API counts.
-func HasToolHistory(messages []any, identifier string, apis []string) bool {
-	matches := func(api any) bool {
-		return apis == nil || !js.Truthy(api) || slices.Contains(apis, js.String(api))
-	}
-	for _, message := range messages {
-		for _, call := range invocations(message) {
-			if call.identifier == identifier && matches(call.api) {
-				return true
-			}
-		}
-		if get(message, "role") == "assistant" {
-			for _, tool := range array(get(message, "tools")) {
-				if get(tool, "identifier") == identifier && matches(get(tool, "apiName")) {
-					return true
-				}
-			}
-			for _, call := range array(get(message, "tool_calls")) {
-				api, ok := strings.CutPrefix(nameOf(call), identifier+nameSeparator)
-				if nameOf(call) == identifier || ok && matches(api) {
-					return true
-				}
-			}
-		}
-		if HasToolHistory(array(get(message, "compressedMessages")), identifier, apis) {
-			return true
-		}
-	}
-	return false
-}
-
-// WithoutWork removes the stored work records from a message for display.
-func WithoutWork(message *js.Object) *js.Object {
-	visible := message
-	if js.Truthy(get(message, "metadata", "toolWorkRegistration")) {
-		visible = message.With("metadata", js.AsObject(message.Get("metadata")).Without("toolWorkRegistration"))
-	}
-	each := func(messages any) []any {
-		out := []any{}
-		for _, item := range array(messages) {
-			out = append(out, WithoutWork(js.AsObject(item)))
-		}
-		return out
-	}
-	if columns := visible.Get("columns"); js.Truthy(columns) {
-		shown := []any{}
-		for _, column := range array(columns) {
-			shown = append(shown, each(column))
-		}
-		visible = visible.With("columns", shown)
-	}
-	for _, key := range []string{"compressedMessages", "members"} {
-		if nested := visible.Get(key); js.Truthy(nested) {
-			visible = visible.With(key, each(nested))
-		}
-	}
-	return visible
 }

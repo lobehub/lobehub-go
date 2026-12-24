@@ -67,30 +67,6 @@ func InjectTodos(messages []any, step int) bool {
 	return false
 }
 
-// SkillsFromSnapshot lists the skills as the turn's snapshot has them, after
-// the skills whose full text is in the prompt.
-func SkillsFromSnapshot(skills []any, snapshot *js.Object) []any {
-	activated := filter(skills, func(skill object) bool { return js.Truthy(skill.Get("activated")) })
-	known := map[any]bool{}
-	for _, skill := range activated {
-		known[obj(skill).Get("identifier")] = true
-	}
-	return append(activated, filter(list(snapshot.Get("rows")), func(row object) bool { return !known[row.Get("identifier")] })...)
-}
-
-// SkillChangesByMessage is `skillChanges` of the input, nil without changes.
-func SkillChangesByMessage(snapshot *js.Object) *js.Object {
-	notes := list(snapshot.Get("notes"))
-	if len(notes) == 0 {
-		return nil
-	}
-	changes := js.Obj()
-	for _, note := range notes {
-		changes.Set(text(obj(note).Get("messageId")), obj(note).Get("changes"))
-	}
-	return changes
-}
-
 // Activations is what a run knows about tools the model switched on.
 type Activations struct {
 	// Steps is `activatedStepTools` of the run: id and afterToolCallId.

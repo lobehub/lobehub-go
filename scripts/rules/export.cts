@@ -26,7 +26,6 @@ const QUOTA = ['CLI_CREDIT_LIMIT_PATTERNS', 'CLI_CREDIT_REMEDY_PATTERNS', 'CLI_Q
 const quota = loadInternals('packages/heterogeneous-agents/src/errors/cliQuota.ts', QUOTA);
 const { GUIDE_KINDS } = loadInternals('packages/heterogeneous-agents/src/errors/messageError.ts', ['GUIDE_KINDS']);
 const { formatHeteroErrorId, HETERO_ERROR_SPECS } = load('packages/heterogeneous-agents/src/errors/specs.ts');
-const { VISITOR_SAFE_ERROR_TYPES } = loadInternals('packages/database/src/models/message/visitor.ts', ['VISITOR_SAFE_ERROR_TYPES']);
 const pattern = ({ flags, source }: RegExp) => {
   if (!/^i?$/.test(flags)) throw new Error(`internal/js has no flags ${flags}`);
   return { ignoreCase: flags === 'i', source };
@@ -46,7 +45,6 @@ write('stored_error.json', {
     user: quota.CLI_USER_RATE_LIMIT_PATTERNS.map(pattern),
     windows: quota.CLI_RATE_LIMIT_TYPE_PATTERNS.map(([re, name]: any) => ({ name, ...pattern(re) })),
   },
-  visitorTypes: [...VISITOR_SAFE_ERROR_TYPES],
 });
 const prompts = loadInternals('packages/prompts/src/prompts/compressContext/index.ts', ['SNAPSHOT_OPENING', 'TRANSCRIPT_TAGS_RULE', 'firstCompressionInstruction', 'keptRecentHistoryInstruction', 'updateInstruction']);
 write('compression.json', {

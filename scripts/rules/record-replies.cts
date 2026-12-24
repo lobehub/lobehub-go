@@ -34,9 +34,9 @@ const host = (messages: Record<string, unknown>) => ({
 });
 const finalize = async (input: any) => {
   let update: any;
-  const { state, output, attempts, contextAccounting, keepReasoning } = input;
+  const { state, output, attempts, contextAccounting } = input;
   const { newState, nextContext } = await finalizeCallLlmTurn({
-    assistantMessageId: 'a', attempts, contextAccounting, events: [], host: host({ update: async (_: string, value: any) => void (update = value) }), model: 'm', output, provider: 'p', shouldReplayAssistantReasoning: keepReasoning, state,
+    assistantMessageId: 'a', attempts, contextAccounting, events: [], host: host({ update: async (_: string, value: any) => void (update = value) }), model: 'm', output, provider: 'p', state,
   });
   const { toolCallRepeatGuard: guard, usage, cost, messages } = newState;
   return { update, guard, message: messages.at(-1), usage, cost, refused: nextContext.payload.overBudgetToolCalls ?? [] };
@@ -106,12 +106,12 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
   }
   // What the history no longer shows does not count as seen.
   for (const shown of [1, 2, 3]) await simulate(30, { calls: () => [pick([dull, { ...dull, id: 'e', arguments: '{"n":1}' }])], news: 0, share: 0.1, steady: true, shown });
-  for (const row of [{ role: 'tool' }, { role: 'assistant', tools: [{}] }, { role: 'assistant', tool_calls: [{}] }, { role: 'assistantGroup', children: [{ tools: [{}] }] }, { role: 'assistant' }]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, row]), origin: { sourceMessageId: 'u' } }, output: output([]) }, finalize);
+  for (const row of [{ role: 'tool' }, { role: 'assistant', tools: [{}] }, { role: 'assistant', tool_calls: [{}] }, { role: 'assistantGroup', children: [{ tools: [{}] }] }, { role: 'assistant' }]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, row]), origin: { sourceMessageId: 'u' } }, output: output([]) }, async (input: any) => ({ ...(await finalize(input)), message: undefined }));
   for (const stoppedByRepeatLimit of [true, false]) await record('limits', { state: stateOf({ counts: {}, stoppedByRepeatLimit }, []), calls: [dull], finishReason: 'tool_calls' }, limits);
   // Only a complete row of a call of the previous reply is a result.
   for (const row of [{}, { tool_call_id: 'd' }, { plugin: dull }, { tool_call_id: 'd', plugin: dull }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ id: 'm', role: 'tool', content: 'x', ...row }]), calls: [dull], finishReason: 'tool_calls' }, limits);
   for (const role of ['assistantGroup', 'supervisor', 'assistant']) for (const tool of [{ id: 'd' }, { result: { content: 'x' } }, { ...dull, result: { content: 'x' } }]) await record('limits', { state: stateOf({ counts: {}, pendingCallIds: ['d'] }, [{ role, children: [{ tools: [tool] }] }]), calls: [dull], finishReason: 'tool_calls' }, limits);
-  for (const [toolsCalling, toolCalls] of [[[], []], [[], sent([dull])], [[dull], sent([dull])], [[dull], []], [[dull, dull], []]]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, { role: 'tool' }]), origin: { sourceMessageId: 'u' } }, output: { ...output([]), toolsCalling, toolCalls } }, finalize);
+  for (const [toolsCalling, toolCalls] of [[[], []], [[], sent([dull])], [[dull], sent([dull])], [[dull], []], [[dull, dull], []]]) await record('final', { state: { ...stateOf(undefined, [{ id: 'u', role: 'user' }, { role: 'tool' }]), origin: { sourceMessageId: 'u' } }, output: { ...output([]), toolsCalling, toolCalls } }, async (input: any) => ({ ...(await finalize(input)), message: undefined }));
   // Values that are there but count as missing.
   for (const empty of FALSY) {
     const pendingCallIds = ['d', empty];
@@ -142,8 +142,8 @@ const simulate = async (turns: number, settings: { calls: () => any[]; news: num
     const messages = some(5, () => pick([{ id: 'u', role: 'user' }, { id: 'u', role: 'user' }, { id: 'x', role: 'assistant' }, { role: 'tool' }, { role: 'tool' }, { role: 'assistant', tools: [{}] }, { role: 'assistant', tools: [], tool_calls: [{}] }, { role: 'assistantGroup', children: [{ id: 'y' }, { tools: [{}] }] }, { role: 'supervisor', children: [{ children: [{ tool_calls: [] }] }] }]));
     const state = { ...stateOf(undefined, messages), usage, cost, origin: maybe({ sourceMessageId: () => pick(['u', 'u', 'gone']) }, 0.9) };
     const contextAccounting = pick([undefined, { total: 5 }]);
-    await record('final', { state, output: output(list), attempts: pick([undefined, 1, 3]), contextAccounting, keepReasoning: chance(0.5) }, finalize);
-    if (i % 10 === 0) await record('final', { state: stateOf({ counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 }, []), output: output([{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }]) }, finalize);
+    await record('final', { state, output: output(list), attempts: pick([undefined, 1, 3]), contextAccounting }, async (input: any) => ({ ...(await finalize(input)), message: undefined }));
+    if (i % 10 === 0) await record('final', { state: stateOf({ counts: {}, apiCalls: { '["web","search"]': 3 }, overBudgetRounds: 2 }, []), output: output([{ id: 'c', identifier: 'web', apiName: 'search', arguments: '{}' }]) }, async (input: any) => ({ ...(await finalize(input)), message: undefined }));
     await record('interrupted', { output: output(calls(1)), contextAccounting }, async (input: any) => {
       let update: any = null;
       await persistInterruptedCallLlmResult({ ...input, assistantMessageId: 'a', host: host({ update: async (_: string, value: any) => void (update = value) }) });
