@@ -1130,6 +1130,34 @@ func TestTheSelectedModelIsShown(t *testing.T) {
 	}
 }
 
+// What a model gets of its own reasoning depends on the model that serves the
+// turn, not on the name that was selected.
+func TestTheServingModelDecidesOnReasoning(t *testing.T) {
+	for _, selected := range []string{"auto", "an-alias"} {
+		for model, kept := range map[string]bool{"deepseek-v4-pro": true, "gpt-4o": false} {
+			t.Run(selected+" as "+model, func(t *testing.T) {
+				w := newWorld(t)
+				w.replies = []reply{says("done")}
+				r := w.request()
+				r.Route.Provider, r.Route.Model = "lobehub", model
+				for _, change := range [][2]string{
+					{`"messages":[`, `"messages":[{"id":"q0","role":"user","content":"before"},{"id":"a0","role":"assistant","content":"yes","reasoning":{"content":"because"}},`},
+					{`"cards":[{"id":"m","providerId":"p"`, `"cards":[{"id":"` + model + `","providerId":"lobehub"`},
+					{`"model":{`, `"model":{"requested":{"model":"` + selected + `","cards":[{"id":"` + selected + `","providerId":"lobehub"}]},`},
+				} {
+					r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, change[0], change[1], 1)
+				}
+				w.start(r)
+				w.engine()
+				w.finished("done", "done")
+				sent := w.requests[0].Payload
+				w.equal(strings.Contains(string(js.Stringify(sent.Get("messages"))), "because"), kept)
+				w.equal(sent.Get("preserveThinking") == true, kept)
+			})
+		}
+	}
+}
+
 // Whoever chooses another model does so for the next request. The answer that is
 // being written stays one of the model that writes it.
 func TestAnotherModelIsChosenDuringAnAnswer(t *testing.T) {
