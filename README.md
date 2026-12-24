@@ -302,7 +302,7 @@ example. Fields that are not listed are refused, and so are credentials.
 | --- | --- | --- |
 | `v`, `op` | yes | `1`, and the operation; it is also the turn's ID |
 | `commit`, `version`, `env`, `assets`, `modelsDev` | no | Passed on to the conversion, as for `render-request`. `env.TOOL_NAME_MAX_LENGTH` also counts for the engine |
-| `start` | yes | `StartRequest` in protobuf JSON, without credentials. Fields that end in `Json` may hold plain JSON instead of text. `context.firstMessagesJson` is not used; when the first request differs from it, that is a warning |
+| `start` | yes | `StartRequest` in protobuf JSON, without credentials. Fields that end in `Json` may hold plain JSON instead of text. `context.firstMessagesJson` is not used; when the first request differs from it, that is a warning. Tools that the history had activated come in `context.materialsJson.activatedStepTools`, each with `id`, `activatedAtStep`, `source` and `afterToolCallId`; without it they count as not activated |
 | `snapshots` | for answers in the history | Context snapshots by message ID. `null` says that there is none; an answer that is not mentioned counts as missing |
 | `iterations` | yes | One entry for each step that asks a model |
 | `toolResults` | with `start.cause` | Results of calls that the history already holds |
