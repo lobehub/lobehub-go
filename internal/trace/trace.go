@@ -6,7 +6,7 @@
 // recordings, in segments that never change, with an index that finds one step
 // without reading the others. When the turn has ended, another worker writes
 // the whole trace as one file to the bucket and path that the previous engine
-// used. The recording expires some days later, that file stays.
+// used. Then the recording is deleted, that file stays.
 //
 // Any process can do any of this work. A worker that dies is replaced when its
 // lease runs out, and an outage of either bucket delays traces but no turn.
@@ -30,8 +30,16 @@ type Config struct {
 	// Recordings is for turns that go on and is cleaned up. Snapshots gets the
 	// finished traces and is only written to. FromEnv reads both.
 	Recordings, Snapshots Bucket
-	Log                   *slog.Logger
+	// Finished returns the path of the finished trace that the database names for
+	// a turn, or nothing unless the turn exists and has ended.
+	Finished func(ctx context.Context, turn string) (path string, err error)
+	Log      *slog.Logger
+	// Recheck replaces the hour after which the place of a deleted recording is
+	// looked at again, for tests.
+	Recheck time.Duration
 }
+
+const recheck = time.Hour
 
 // Service records turns and does the background work.
 type Service struct {
@@ -39,11 +47,14 @@ type Service struct {
 	deployment string
 	log        *slog.Logger
 	now        func() time.Time
+	finished   func(ctx context.Context, turn string) (string, error)
 
 	recordings *segments
 	snapshots  *snapshots
 
 	uploadLease, writeLease time.Duration
+	// recheck is when the place of a deleted recording is looked at again.
+	recheck time.Duration
 	// checking is how often this process looks for work that nobody does.
 	checking time.Duration
 
@@ -59,8 +70,8 @@ type Service struct {
 }
 
 func New(c Config) (*Service, error) {
-	if c.Redis == nil || c.Deployment == "" {
-		return nil, errors.New("traces need Redis and the name of the deployment")
+	if c.Redis == nil || c.Deployment == "" || c.Finished == nil {
+		return nil, errors.New("traces need Redis, the name of the deployment and the database")
 	}
 	if err := checkPair(&c.Recordings, &c.Snapshots); err != nil {
 		return nil, err
@@ -68,11 +79,14 @@ func New(c Config) (*Service, error) {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
+	if c.Recheck == 0 {
+		c.Recheck = recheck
+	}
 	s := &Service{
-		db: c.Redis, deployment: c.Deployment, log: c.Log, now: time.Now,
+		db: c.Redis, deployment: c.Deployment, log: c.Log, now: time.Now, finished: c.Finished,
 		recordings:  &segments{client: c.Recordings.open(), bucket: aws.String(c.Recordings.Name)},
 		snapshots:   &snapshots{client: c.Snapshots.open(), bucket: aws.String(c.Snapshots.Name)},
-		uploadLease: 2 * time.Minute, writeLease: time.Minute, checking: 30 * time.Second,
+		uploadLease: 2 * time.Minute, writeLease: time.Minute, recheck: c.Recheck, checking: 30 * time.Second,
 		stop: make(chan struct{}), staging: make(chan struct{}, 2),
 	}
 	s.life, s.abort = context.WithCancel(context.Background())

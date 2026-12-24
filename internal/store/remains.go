@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,30 @@ func (s *Store) Unfinished(ctx context.Context, status string, before time.Time,
 	return out, err
 }
 
+// Over returns those of the turns that have ended for the database, or whose
+// conversation is gone.
+func (s *Store) Over(ctx context.Context, ids []string) ([]string, error) {
+	rows, err := db.New(s.pool).ReadStanding(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	open := map[string]bool{}
+	for _, row := range rows {
+		open[row.ID] = row.TopicID != nil && unfinished(row.Status)
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return open[id] }), nil
+}
+
+// TracePath is where the finished trace of a turn is. It is empty without a
+// trace, and also while the turn goes on or once its conversation is gone.
+func (s *Store) TracePath(ctx context.Context, id string) (string, error) {
+	rows, err := db.New(s.pool).ReadStanding(ctx, []string{id})
+	if err != nil || len(rows) == 0 || rows[0].TopicID == nil || rows[0].TraceS3Key == nil || unfinished(rows[0].Status) {
+		return "", err
+	}
+	return *rows[0].TraceS3Key, nil
+}
+
 // Remains is what the database knows about a turn without execution state.
 type Remains struct {
 	Turn
@@ -49,7 +74,7 @@ type Remains struct {
 }
 
 // Over reports whether the turn has ended.
-func (r *Remains) Over() bool { return r.Status != "running" && !parked(r.Status) }
+func (r *Remains) Over() bool { return !unfinished(r.Status) }
 
 func (s *Store) Remains(ctx context.Context, id string) (*Remains, error) {
 	q := db.New(s.pool)

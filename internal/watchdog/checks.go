@@ -3,10 +3,13 @@ package watchdog
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/lobehub/lobehub-go/internal/device"
 	"github.com/lobehub/lobehub-go/internal/durable"
 	"github.com/lobehub/lobehub-go/internal/fleet"
 	"github.com/lobehub/lobehub-go/internal/ledger"
@@ -20,6 +23,7 @@ var builtin = []Check{
 	{Name: "queue", Run: checkQueue},
 	{Name: "events", Every: 10 * time.Second, Run: checkEvents},
 	{Name: "running", Every: time.Minute, Run: checkRecords("running")},
+	{Name: "state", Every: time.Minute, Run: checkState},
 	{Name: "waiting", Every: 5 * time.Minute, Run: checkRecords("waiting_for_human", "waiting_for_async_tool", "waiting_for_client")},
 }
 
@@ -40,12 +44,31 @@ func Traces(db *redis.Client, deployment string) Check {
 	}}
 }
 
+// Receipts looks after late results of devices. They stay until LobeHub takes
+// them.
+func Receipts(db *redis.Client, deployment string) Check {
+	return Check{Name: "receipts", Every: 10 * time.Second, Run: func(ctx context.Context, w *Watchdog) error {
+		waiting, refused, err := device.Undelivered(ctx, db, deployment, mostTries)
+		if err != nil {
+			return err
+		}
+		w.Gauge("receipts_waiting", float64(waiting))
+		w.Gauge("receipts_undelivered", float64(refused))
+		if refused > 0 {
+			w.Raise(ctx, "receipts", "the host does not take late results of devices", "results", refused)
+		}
+		return nil
+	}}
+}
+
 const (
 	// unclaimed is how long a turn or the deployment may be without a worker
 	// before somebody should know.
 	unclaimed = 30 * time.Second
 	// turnPage turns of each partition are looked at in a second.
 	turnPage = 64
+	// walkPage turns are compared with the database at once.
+	walkPage = 500
 	// mostTries is how often the host may refuse an event. The last tries are a
 	// minute apart.
 	mostTries = 8
@@ -121,6 +144,58 @@ func checkTurns(ctx context.Context, w *Watchdog) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// checkState compares the execution state with the database, the other way round
+// than checkRecords. A turn that waits without a limit is not due, so nobody
+// would notice that its operation ended or was deleted. A worker ends it like
+// any other turn. Every other turn is due sooner or later, and its worker finds
+// out by itself. Turns that start or commit are among those.
+func checkState(ctx context.Context, w *Watchdog) error {
+	catalogs := map[string]string{}
+	for partition := range durable.Partitions {
+		for cursor := uint64(0); ; {
+			page, next, err := w.Ledger.Walk(ctx, partition, cursor, walkPage)
+			if err != nil {
+				return err
+			}
+			var ids []string
+			parked := map[string]ledger.Unfinished{}
+			for _, turn := range page {
+				if turn.Catalog != "" {
+					catalogs[turn.Catalog] = turn.Turn
+				}
+				if turn.Parked && parked[turn.Turn].Turn == "" {
+					ids, parked[turn.Turn] = append(ids, turn.Turn), turn
+				}
+			}
+			if len(ids) > 0 {
+				over, err := w.Store.Over(ctx, ids)
+				if err != nil {
+					return err
+				}
+				for _, id := range over {
+					if woken, err := w.Ledger.Wake(ctx, parked[id]); err != nil {
+						return err
+					} else if woken {
+						w.Count("orphaned_turns_total", 1)
+						w.Log.Warn("a turn waits although its operation is over, and is ended", "turn", id)
+					}
+				}
+			}
+			if cursor = next; cursor == 0 {
+				break
+			}
+		}
+	}
+	if len(catalogs) == 0 {
+		return nil
+	}
+	gone, err := w.Ledger.KeepCatalogs(ctx, slices.Collect(maps.Keys(catalogs)))
+	if len(gone) > 0 {
+		w.Raise(ctx, "catalog", "unfinished turns lost their tool catalog", "catalogs", len(gone), "example", catalogs[gone[0]])
+	}
+	return err
 }
 
 func checkQueue(ctx context.Context, w *Watchdog) error {

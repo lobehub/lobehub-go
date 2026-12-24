@@ -222,7 +222,8 @@ func (s *Service) clean(ctx context.Context, turn, token, action, raw string) er
 	}
 	call, cancel := short(ctx)
 	defer cancel()
-	if ok, err := s.run(call, cleanedScript, turn, token, action).Int(); err != nil {
+	place, _ := json.Marshal(place{a.Root, a.Path})
+	if ok, err := s.run(call, cleanedScript, turn, token, action, place, s.recheck.Milliseconds()).Int(); err != nil {
 		return err
 	} else if ok != 1 {
 		return errLost

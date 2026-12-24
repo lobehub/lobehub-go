@@ -55,7 +55,7 @@ func (f *fixture) ok(err error) {
 
 func (f *fixture) start(l *Ledger, turn string) {
 	f.t.Helper()
-	_, err := l.Start(f.ctx, turn, "topic", "group", []byte("request"))
+	_, err := l.Start(f.ctx, turn, "topic", "group", "", []byte("request"))
 	f.ok(err)
 }
 
@@ -104,12 +104,12 @@ func TestStartKeepsTheFirstRequest(t *testing.T) {
 	f := setup(t)
 	l := f.worker("w1", "")
 	f.start(l, "t1")
-	dup, err := l.Start(f.ctx, "t1", "topic", "group", []byte("collected again"))
+	dup, err := l.Start(f.ctx, "t1", "topic", "group", "", []byte("collected again"))
 	f.ok(err)
 	if !dup {
 		t.Fatal("repeated start not recognized")
 	}
-	if _, err = l.Start(f.ctx, "t1", "other topic", "group", nil); !errors.Is(err, ErrOwner) {
+	if _, err = l.Start(f.ctx, "t1", "other topic", "group", "", nil); !errors.Is(err, ErrOwner) {
 		t.Fatalf("foreign turn: %v", err)
 	}
 	if c := f.claimed(l); string(c.Parts["start"]) != "request" || c.Epoch != 1 || c.Phase != Running {
@@ -120,7 +120,7 @@ func TestStartKeepsTheFirstRequest(t *testing.T) {
 	for i := 0; durable.Partition(twin) != durable.Partition("t1"); i++ {
 		twin = "t" + strconv.Itoa(i+2)
 	}
-	if _, err = small.Start(f.ctx, twin, "topic", "group", nil); !errors.Is(err, ErrFull) {
+	if _, err = small.Start(f.ctx, twin, "topic", "group", "", nil); !errors.Is(err, ErrFull) {
 		t.Fatalf("full partition: %v", err)
 	}
 }
@@ -190,11 +190,11 @@ func TestWorkersAreSharedBetweenGroups(t *testing.T) {
 	f := setup(t)
 	l := f.worker("w", "")
 	for _, turn := range []string{"busy1", "busy2", "busy3"} {
-		_, err := l.Start(f.ctx, turn, "o", "busy", []byte("r"))
+		_, err := l.Start(f.ctx, turn, "o", "busy", "", []byte("r"))
 		f.ok(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	_, err := l.Start(f.ctx, "quiet", "o", "quiet", []byte("r"))
+	_, err := l.Start(f.ctx, "quiet", "o", "quiet", "", []byte("r"))
 	f.ok(err)
 	c, group, err := l.Next(f.ctx, map[string]int{"busy": 1}, false)
 	f.ok(err)
@@ -725,6 +725,13 @@ func TestCatalogIsStoredOnce(t *testing.T) {
 	if raw, err := l.Catalog(f.ctx, "h"); err != nil || string(raw) != "tools" {
 		t.Fatalf("%q %v", raw, err)
 	}
+	f.ok(f.db.PExpire(f.ctx, l.catalogKey("h"), time.Minute).Err())
+	if gone, err := l.KeepCatalogs(f.ctx, []string{"other", "h"}); err != nil || !slices.Equal(gone, []string{"other"}) {
+		t.Fatalf("%q %v", gone, err)
+	}
+	if ttl := f.db.PTTL(f.ctx, l.catalogKey("h")).Val(); ttl < catalogTTL-time.Minute || ttl > catalogTTL || catalogTTL > 7*24*time.Hour {
+		t.Fatal(ttl)
+	}
 }
 
 func TestDecisionsMadeTogether(t *testing.T) {
@@ -892,10 +899,75 @@ func TestRestore(t *testing.T) {
 	if c.Epoch != 6 || c.Crashes != MaxCrashes || c.Parts[LostPart] == nil || string(c.Parts["start"]) != "x" {
 		t.Fatalf("%+v", c)
 	}
-	if dup, err := l.Start(f.ctx, "u", "topic", "group", []byte("again")); !dup || err != nil {
+	if dup, err := l.Start(f.ctx, "u", "topic", "group", "", []byte("again")); !dup || err != nil {
 		t.Fatal(dup, err)
 	}
 	if again, err := l.Take(f.ctx, "u"); again != nil || err != nil {
 		t.Fatal("took a turn that is held", err)
+	}
+}
+
+func TestWakeOnlyWhatStillWaits(t *testing.T) {
+	f := setup(t)
+	l := f.worker("w", "")
+	find := func(id string) Unfinished {
+		t.Helper()
+		for cursor := uint64(0); ; {
+			page, next, err := l.Walk(f.ctx, durable.Partition(id), cursor, 10)
+			f.ok(err)
+			for _, one := range page {
+				if one.Turn == id {
+					return one
+				}
+			}
+			if cursor = next; cursor == 0 {
+				t.Fatal("not found: " + id)
+			}
+		}
+	}
+	wake := func(u Unfinished, want bool) {
+		t.Helper()
+		if woken, err := l.Wake(f.ctx, u); err != nil || woken != want {
+			t.Fatalf("%+v: %v %v", u, woken, err)
+		}
+	}
+	f.ok(func() error {
+		_, err := l.Start(f.ctx, "t", "topic", "group", "hash", []byte("r"))
+		return err
+	}())
+	if u := find("t"); u.Parked || u.Catalog != "hash" {
+		t.Fatalf("%+v", u)
+	}
+	c := f.claimed(l)
+	wake(find("t"), false)
+	park := func() Unfinished {
+		t.Helper()
+		_, err := c.Signals(f.ctx)
+		f.ok(err)
+		f.ok(c.Enter(f.ctx, "p", time.Time{}, Change{}))
+		if find("t").Parked {
+			t.Fatal("the wait is not stored yet")
+		}
+		f.ok(c.Wait(f.ctx))
+		u := find("t")
+		if !u.Parked {
+			t.Fatalf("%+v", u)
+		}
+		return u
+	}
+	first := park()
+	wake(first, true)
+	// It keeps its place.
+	wake(first, false)
+	c = f.claimed(l)
+	if !c.Woken || c.Epoch != 2 {
+		t.Fatalf("%+v", c)
+	}
+	wake(first, false)
+	park()
+	// It went on since it was read.
+	wake(first, false)
+	if f.next(l) != nil {
+		t.Fatal("woken")
 	}
 }

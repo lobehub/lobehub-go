@@ -58,6 +58,8 @@ type Config struct {
 	Log   *slog.Logger
 	// Env looks up the settings that belong to a part, os.LookupEnv unless set.
 	Env func(name string) (string, bool)
+	// recheck replaces trace.Config.Recheck in tests.
+	recheck time.Duration
 }
 
 func (c *Config) check() error {
@@ -153,7 +155,7 @@ func New(c Config) (*Node, error) {
 	calls := service.Config{Ledger: turns, Views: views, Peers: peers, Snapshots: snapshots, Token: c.ServiceToken, Log: c.Log}
 	n := &Node{cfg: c, redis: shared, sql: pool, views: views, peers: peers}
 	if recordings != nil {
-		if n.traces, err = trace.New(trace.Config{Redis: shared, Deployment: c.Deployment, Recordings: *recordings, Snapshots: *finished, Log: c.Log}); err != nil {
+		if n.traces, err = trace.New(trace.Config{Redis: shared, Deployment: c.Deployment, Recordings: *recordings, Snapshots: *finished, Finished: db.TracePath, Log: c.Log, Recheck: c.recheck}); err != nil {
 			return nil, errors.Join(err, n.Close())
 		}
 		runs.Recorder, calls.Traces = n.traces, n.traces

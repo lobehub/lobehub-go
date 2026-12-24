@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -33,7 +34,19 @@ func (s *Service) Attach(ctx context.Context, turn, event, result string) error 
 	if !harmless(value, 0) {
 		return fmt.Errorf("%w: it holds a secret", ErrInvalid)
 	}
-	state, err := s.run(ctx, attachScript, turn, event, js.Stringify(value)).Int()
+	state, err := s.run(ctx, attachScript, turn, event, js.Stringify(value), "").Int()
+	if err == nil && state == 2 {
+		// The trace was finished and cleaned up. Only the database knows it now.
+		var path string
+		if path, err = s.finished(ctx, turn); err != nil {
+			return err
+		}
+		state = 0
+		if validPath(path) && strings.HasSuffix(path, "/"+turn+".json.zst") {
+			about, _ := json.Marshal(place{Path: path})
+			state, err = s.run(ctx, attachScript, turn, event, js.Stringify(value), about).Int()
+		}
+	}
 	switch {
 	case err != nil:
 		return err
