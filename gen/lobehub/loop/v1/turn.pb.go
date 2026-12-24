@@ -189,6 +189,90 @@ func (x *StartRequest) GetStepEvents() bool {
 	return false
 }
 
+type GatewayRoute struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Engine             string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Mode               string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	AgentAuthority     string                 `protobuf:"bytes,3,opt,name=agent_authority,json=agentAuthority,proto3" json:"agent_authority,omitempty"`
+	DeviceAuthority    string                 `protobuf:"bytes,4,opt,name=device_authority,json=deviceAuthority,proto3" json:"device_authority,omitempty"`
+	AgentRouteVersion  uint64                 `protobuf:"varint,5,opt,name=agent_route_version,json=agentRouteVersion,proto3" json:"agent_route_version,omitempty"`
+	DeviceRouteVersion uint64                 `protobuf:"varint,6,opt,name=device_route_version,json=deviceRouteVersion,proto3" json:"device_route_version,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *GatewayRoute) Reset() {
+	*x = GatewayRoute{}
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GatewayRoute) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GatewayRoute) ProtoMessage() {}
+
+func (x *GatewayRoute) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GatewayRoute.ProtoReflect.Descriptor instead.
+func (*GatewayRoute) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *GatewayRoute) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetAgentAuthority() string {
+	if x != nil {
+		return x.AgentAuthority
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetDeviceAuthority() string {
+	if x != nil {
+		return x.DeviceAuthority
+	}
+	return ""
+}
+
+func (x *GatewayRoute) GetAgentRouteVersion() uint64 {
+	if x != nil {
+		return x.AgentRouteVersion
+	}
+	return 0
+}
+
+func (x *GatewayRoute) GetDeviceRouteVersion() uint64 {
+	if x != nil {
+		return x.DeviceRouteVersion
+	}
+	return 0
+}
+
 type StartResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Duplicate bool                   `protobuf:"varint,1,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
@@ -201,7 +285,7 @@ type StartResponse struct {
 
 func (x *StartResponse) Reset() {
 	*x = StartResponse{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -213,7 +297,7 @@ func (x *StartResponse) String() string {
 func (*StartResponse) ProtoMessage() {}
 
 func (x *StartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[1]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -226,7 +310,7 @@ func (x *StartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartResponse.ProtoReflect.Descriptor instead.
 func (*StartResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{1}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StartResponse) GetDuplicate() bool {
@@ -255,7 +339,7 @@ type Cause struct {
 
 func (x *Cause) Reset() {
 	*x = Cause{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +351,7 @@ func (x *Cause) String() string {
 func (*Cause) ProtoMessage() {}
 
 func (x *Cause) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[2]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +364,7 @@ func (x *Cause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cause.ProtoReflect.Descriptor instead.
 func (*Cause) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{2}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Cause) GetActionId() string {
@@ -327,7 +411,7 @@ type GetViewRequest struct {
 
 func (x *GetViewRequest) Reset() {
 	*x = GetViewRequest{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -339,7 +423,7 @@ func (x *GetViewRequest) String() string {
 func (*GetViewRequest) ProtoMessage() {}
 
 func (x *GetViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[3]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -352,7 +436,7 @@ func (x *GetViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetViewRequest.ProtoReflect.Descriptor instead.
 func (*GetViewRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{3}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetViewRequest) GetTurnId() string {
@@ -417,7 +501,7 @@ type GetViewResponse struct {
 
 func (x *GetViewResponse) Reset() {
 	*x = GetViewResponse{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -429,7 +513,7 @@ func (x *GetViewResponse) String() string {
 func (*GetViewResponse) ProtoMessage() {}
 
 func (x *GetViewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[4]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -442,7 +526,7 @@ func (x *GetViewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetViewResponse.ProtoReflect.Descriptor instead.
 func (*GetViewResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{4}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetViewResponse) GetFound() bool {
@@ -528,7 +612,7 @@ type OpenDispatch struct {
 
 func (x *OpenDispatch) Reset() {
 	*x = OpenDispatch{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -540,7 +624,7 @@ func (x *OpenDispatch) String() string {
 func (*OpenDispatch) ProtoMessage() {}
 
 func (x *OpenDispatch) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[5]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -553,7 +637,7 @@ func (x *OpenDispatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenDispatch.ProtoReflect.Descriptor instead.
 func (*OpenDispatch) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{5}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *OpenDispatch) GetDispatchId() string {
@@ -595,7 +679,7 @@ type ContextSnapshot struct {
 
 func (x *ContextSnapshot) Reset() {
 	*x = ContextSnapshot{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +691,7 @@ func (x *ContextSnapshot) String() string {
 func (*ContextSnapshot) ProtoMessage() {}
 
 func (x *ContextSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[6]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +704,7 @@ func (x *ContextSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextSnapshot.ProtoReflect.Descriptor instead.
 func (*ContextSnapshot) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{6}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ContextSnapshot) GetAssistantMessageId() string {
@@ -651,7 +735,7 @@ type LlmCallTiming struct {
 
 func (x *LlmCallTiming) Reset() {
 	*x = LlmCallTiming{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -663,7 +747,7 @@ func (x *LlmCallTiming) String() string {
 func (*LlmCallTiming) ProtoMessage() {}
 
 func (x *LlmCallTiming) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[7]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -676,7 +760,7 @@ func (x *LlmCallTiming) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LlmCallTiming.ProtoReflect.Descriptor instead.
 func (*LlmCallTiming) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{7}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *LlmCallTiming) GetLlmCallId() string {
@@ -734,7 +818,7 @@ type EstimateContextRequest struct {
 
 func (x *EstimateContextRequest) Reset() {
 	*x = EstimateContextRequest{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +830,7 @@ func (x *EstimateContextRequest) String() string {
 func (*EstimateContextRequest) ProtoMessage() {}
 
 func (x *EstimateContextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[8]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +843,7 @@ func (x *EstimateContextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateContextRequest.ProtoReflect.Descriptor instead.
 func (*EstimateContextRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{8}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *EstimateContextRequest) GetScope() *TurnScope {
@@ -807,7 +891,7 @@ type EstimateContextResponse struct {
 
 func (x *EstimateContextResponse) Reset() {
 	*x = EstimateContextResponse{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -819,7 +903,7 @@ func (x *EstimateContextResponse) String() string {
 func (*EstimateContextResponse) ProtoMessage() {}
 
 func (x *EstimateContextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[9]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -832,7 +916,7 @@ func (x *EstimateContextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateContextResponse.ProtoReflect.Descriptor instead.
 func (*EstimateContextResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{9}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *EstimateContextResponse) GetEstimate() *ContextEstimate {
@@ -849,6 +933,230 @@ func (x *EstimateContextResponse) GetNeedCatalog() bool {
 	return false
 }
 
+type ContextSection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Tokens        uint64                 `protobuf:"varint,3,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	Estimated     bool                   `protobuf:"varint,4,opt,name=estimated,proto3" json:"estimated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContextSection) Reset() {
+	*x = ContextSection{}
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextSection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextSection) ProtoMessage() {}
+
+func (x *ContextSection) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextSection.ProtoReflect.Descriptor instead.
+func (*ContextSection) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ContextSection) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ContextSection) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *ContextSection) GetTokens() uint64 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *ContextSection) GetEstimated() bool {
+	if x != nil {
+		return x.Estimated
+	}
+	return false
+}
+
+type ContextEstimate struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OperationId    string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	HistoryRev     uint64                 `protobuf:"varint,2,opt,name=history_rev,json=historyRev,proto3" json:"history_rev,omitempty"`
+	Generation     uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	Model          string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	Provider       string                 `protobuf:"bytes,5,opt,name=provider,proto3" json:"provider,omitempty"`
+	Window         uint64                 `protobuf:"varint,6,opt,name=window,proto3" json:"window,omitempty"`
+	Reserved       uint64                 `protobuf:"varint,7,opt,name=reserved,proto3" json:"reserved,omitempty"`
+	Input          uint64                 `protobuf:"varint,8,opt,name=input,proto3" json:"input,omitempty"`
+	Budget         uint64                 `protobuf:"varint,9,opt,name=budget,proto3" json:"budget,omitempty"`
+	Media          uint64                 `protobuf:"varint,10,opt,name=media,proto3" json:"media,omitempty"`
+	Unknown        []string               `protobuf:"bytes,11,rep,name=unknown,proto3" json:"unknown,omitempty"`
+	Sections       []*ContextSection      `protobuf:"bytes,12,rep,name=sections,proto3" json:"sections,omitempty"`
+	Estimator      string                 `protobuf:"bytes,13,opt,name=estimator,proto3" json:"estimator,omitempty"`
+	Compression    string                 `protobuf:"bytes,14,opt,name=compression,proto3" json:"compression,omitempty"`
+	PendingActions uint32                 `protobuf:"varint,15,opt,name=pending_actions,json=pendingActions,proto3" json:"pending_actions,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ContextEstimate) Reset() {
+	*x = ContextEstimate{}
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextEstimate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextEstimate) ProtoMessage() {}
+
+func (x *ContextEstimate) ProtoReflect() protoreflect.Message {
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextEstimate.ProtoReflect.Descriptor instead.
+func (*ContextEstimate) Descriptor() ([]byte, []int) {
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ContextEstimate) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetHistoryRev() uint64 {
+	if x != nil {
+		return x.HistoryRev
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetWindow() uint64 {
+	if x != nil {
+		return x.Window
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetReserved() uint64 {
+	if x != nil {
+		return x.Reserved
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetInput() uint64 {
+	if x != nil {
+		return x.Input
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetBudget() uint64 {
+	if x != nil {
+		return x.Budget
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetMedia() uint64 {
+	if x != nil {
+		return x.Media
+	}
+	return 0
+}
+
+func (x *ContextEstimate) GetUnknown() []string {
+	if x != nil {
+		return x.Unknown
+	}
+	return nil
+}
+
+func (x *ContextEstimate) GetSections() []*ContextSection {
+	if x != nil {
+		return x.Sections
+	}
+	return nil
+}
+
+func (x *ContextEstimate) GetEstimator() string {
+	if x != nil {
+		return x.Estimator
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetCompression() string {
+	if x != nil {
+		return x.Compression
+	}
+	return ""
+}
+
+func (x *ContextEstimate) GetPendingActions() uint32 {
+	if x != nil {
+		return x.PendingActions
+	}
+	return 0
+}
+
 type AttachTraceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TurnId        string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
@@ -860,7 +1168,7 @@ type AttachTraceRequest struct {
 
 func (x *AttachTraceRequest) Reset() {
 	*x = AttachTraceRequest{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -872,7 +1180,7 @@ func (x *AttachTraceRequest) String() string {
 func (*AttachTraceRequest) ProtoMessage() {}
 
 func (x *AttachTraceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[10]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -885,7 +1193,7 @@ func (x *AttachTraceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachTraceRequest.ProtoReflect.Descriptor instead.
 func (*AttachTraceRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{10}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AttachTraceRequest) GetTurnId() string {
@@ -917,7 +1225,7 @@ type AttachTraceResponse struct {
 
 func (x *AttachTraceResponse) Reset() {
 	*x = AttachTraceResponse{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[11]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -929,7 +1237,7 @@ func (x *AttachTraceResponse) String() string {
 func (*AttachTraceResponse) ProtoMessage() {}
 
 func (x *AttachTraceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[11]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -942,7 +1250,7 @@ func (x *AttachTraceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachTraceResponse.ProtoReflect.Descriptor instead.
 func (*AttachTraceResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{11}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{14}
 }
 
 type PurgeRequest struct {
@@ -954,7 +1262,7 @@ type PurgeRequest struct {
 
 func (x *PurgeRequest) Reset() {
 	*x = PurgeRequest{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[12]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -966,7 +1274,7 @@ func (x *PurgeRequest) String() string {
 func (*PurgeRequest) ProtoMessage() {}
 
 func (x *PurgeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[12]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -979,7 +1287,7 @@ func (x *PurgeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeRequest.ProtoReflect.Descriptor instead.
 func (*PurgeRequest) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{12}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PurgeRequest) GetTurnId() string {
@@ -997,7 +1305,7 @@ type PurgeResponse struct {
 
 func (x *PurgeResponse) Reset() {
 	*x = PurgeResponse{}
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1009,7 +1317,7 @@ func (x *PurgeResponse) String() string {
 func (*PurgeResponse) ProtoMessage() {}
 
 func (x *PurgeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[13]
+	mi := &file_lobehub_loop_v1_turn_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1022,14 +1330,14 @@ func (x *PurgeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeResponse.ProtoReflect.Descriptor instead.
 func (*PurgeResponse) Descriptor() ([]byte, []int) {
-	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{13}
+	return file_lobehub_loop_v1_turn_proto_rawDescGZIP(), []int{16}
 }
 
 var File_lobehub_loop_v1_turn_proto protoreflect.FileDescriptor
 
 const file_lobehub_loop_v1_turn_proto_rawDesc = "" +
 	"\n" +
-	"\x1alobehub/loop/v1/turn.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\x1a\x1alobehub/loop/v1/plan.proto\x1a\x1clobehub/loop/v1/signal.proto\"\x91\x06\n" +
+	"\x1alobehub/loop/v1/turn.proto\x12\x0flobehub.loop.v1\x1a\x1blobehub/loop/v1/input.proto\x1a\x1clobehub/loop/v1/signal.proto\"\x91\x06\n" +
 	"\fStartRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x120\n" +
 	"\x05scope\x18\x02 \x01(\v2\x1a.lobehub.loop.v1.TurnScopeR\x05scope\x12&\n" +
@@ -1048,7 +1356,14 @@ const file_lobehub_loop_v1_turn_proto_rawDesc = "" +
 	"\agateway\x18\x0e \x01(\v2\x1d.lobehub.loop.v1.GatewayRouteR\agateway\x12\x1a\n" +
 	"\bfeatures\x18\x0f \x03(\tR\bfeatures\x12\x1f\n" +
 	"\vstep_events\x18\x10 \x01(\bR\n" +
-	"stepEvents\"P\n" +
+	"stepEvents\"\xf0\x01\n" +
+	"\fGatewayRoute\x12\x16\n" +
+	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\x12'\n" +
+	"\x0fagent_authority\x18\x03 \x01(\tR\x0eagentAuthority\x12)\n" +
+	"\x10device_authority\x18\x04 \x01(\tR\x0fdeviceAuthority\x12.\n" +
+	"\x13agent_route_version\x18\x05 \x01(\x04R\x11agentRouteVersion\x120\n" +
+	"\x14device_route_version\x18\x06 \x01(\x04R\x12deviceRouteVersion\"P\n" +
 	"\rStartResponse\x12\x1c\n" +
 	"\tduplicate\x18\x01 \x01(\bR\tduplicate\x12!\n" +
 	"\fneed_catalog\x18\x02 \x01(\bR\vneedCatalog\"\xa9\x01\n" +
@@ -1104,7 +1419,32 @@ const file_lobehub_loop_v1_turn_proto_rawDesc = "" +
 	"\x0fpending_actions\x18\x05 \x01(\rR\x0ependingActions\"z\n" +
 	"\x17EstimateContextResponse\x12<\n" +
 	"\bestimate\x18\x01 \x01(\v2 .lobehub.loop.v1.ContextEstimateR\bestimate\x12!\n" +
-	"\fneed_catalog\x18\x02 \x01(\bR\vneedCatalog\"i\n" +
+	"\fneed_catalog\x18\x02 \x01(\bR\vneedCatalog\"l\n" +
+	"\x0eContextSection\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
+	"\x06tokens\x18\x03 \x01(\x04R\x06tokens\x12\x1c\n" +
+	"\testimated\x18\x04 \x01(\bR\testimated\"\xe5\x03\n" +
+	"\x0fContextEstimate\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
+	"\vhistory_rev\x18\x02 \x01(\x04R\n" +
+	"historyRev\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x04R\n" +
+	"generation\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12\x1a\n" +
+	"\bprovider\x18\x05 \x01(\tR\bprovider\x12\x16\n" +
+	"\x06window\x18\x06 \x01(\x04R\x06window\x12\x1a\n" +
+	"\breserved\x18\a \x01(\x04R\breserved\x12\x14\n" +
+	"\x05input\x18\b \x01(\x04R\x05input\x12\x16\n" +
+	"\x06budget\x18\t \x01(\x04R\x06budget\x12\x14\n" +
+	"\x05media\x18\n" +
+	" \x01(\x04R\x05media\x12\x18\n" +
+	"\aunknown\x18\v \x03(\tR\aunknown\x12;\n" +
+	"\bsections\x18\f \x03(\v2\x1f.lobehub.loop.v1.ContextSectionR\bsections\x12\x1c\n" +
+	"\testimator\x18\r \x01(\tR\testimator\x12 \n" +
+	"\vcompression\x18\x0e \x01(\tR\vcompression\x12'\n" +
+	"\x0fpending_actions\x18\x0f \x01(\rR\x0ependingActionsJ\x04\b\x10\x10\x11\"i\n" +
 	"\x12AttachTraceRequest\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x19\n" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x1f\n" +
@@ -1134,76 +1474,78 @@ func file_lobehub_loop_v1_turn_proto_rawDescGZIP() []byte {
 	return file_lobehub_loop_v1_turn_proto_rawDescData
 }
 
-var file_lobehub_loop_v1_turn_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_lobehub_loop_v1_turn_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_lobehub_loop_v1_turn_proto_goTypes = []any{
 	(*StartRequest)(nil),            // 0: lobehub.loop.v1.StartRequest
-	(*StartResponse)(nil),           // 1: lobehub.loop.v1.StartResponse
-	(*Cause)(nil),                   // 2: lobehub.loop.v1.Cause
-	(*GetViewRequest)(nil),          // 3: lobehub.loop.v1.GetViewRequest
-	(*GetViewResponse)(nil),         // 4: lobehub.loop.v1.GetViewResponse
-	(*OpenDispatch)(nil),            // 5: lobehub.loop.v1.OpenDispatch
-	(*ContextSnapshot)(nil),         // 6: lobehub.loop.v1.ContextSnapshot
-	(*LlmCallTiming)(nil),           // 7: lobehub.loop.v1.LlmCallTiming
-	(*EstimateContextRequest)(nil),  // 8: lobehub.loop.v1.EstimateContextRequest
-	(*EstimateContextResponse)(nil), // 9: lobehub.loop.v1.EstimateContextResponse
-	(*AttachTraceRequest)(nil),      // 10: lobehub.loop.v1.AttachTraceRequest
-	(*AttachTraceResponse)(nil),     // 11: lobehub.loop.v1.AttachTraceResponse
-	(*PurgeRequest)(nil),            // 12: lobehub.loop.v1.PurgeRequest
-	(*PurgeResponse)(nil),           // 13: lobehub.loop.v1.PurgeResponse
-	(*TurnScope)(nil),               // 14: lobehub.loop.v1.TurnScope
-	(*TurnContext)(nil),             // 15: lobehub.loop.v1.TurnContext
-	(*Toolset)(nil),                 // 16: lobehub.loop.v1.Toolset
-	(*Approval)(nil),                // 17: lobehub.loop.v1.Approval
-	(*ModelRoute)(nil),              // 18: lobehub.loop.v1.ModelRoute
-	(*Compression)(nil),             // 19: lobehub.loop.v1.Compression
-	(*TurnLimits)(nil),              // 20: lobehub.loop.v1.TurnLimits
-	(*TracePolicy)(nil),             // 21: lobehub.loop.v1.TracePolicy
-	(*GatewayRoute)(nil),            // 22: lobehub.loop.v1.GatewayRoute
-	(*Decision)(nil),                // 23: lobehub.loop.v1.Decision
-	(*Steer)(nil),                   // 24: lobehub.loop.v1.Steer
-	(*ContextEstimate)(nil),         // 25: lobehub.loop.v1.ContextEstimate
-	(*SignalRequest)(nil),           // 26: lobehub.loop.v1.SignalRequest
-	(*SignalResponse)(nil),          // 27: lobehub.loop.v1.SignalResponse
+	(*GatewayRoute)(nil),            // 1: lobehub.loop.v1.GatewayRoute
+	(*StartResponse)(nil),           // 2: lobehub.loop.v1.StartResponse
+	(*Cause)(nil),                   // 3: lobehub.loop.v1.Cause
+	(*GetViewRequest)(nil),          // 4: lobehub.loop.v1.GetViewRequest
+	(*GetViewResponse)(nil),         // 5: lobehub.loop.v1.GetViewResponse
+	(*OpenDispatch)(nil),            // 6: lobehub.loop.v1.OpenDispatch
+	(*ContextSnapshot)(nil),         // 7: lobehub.loop.v1.ContextSnapshot
+	(*LlmCallTiming)(nil),           // 8: lobehub.loop.v1.LlmCallTiming
+	(*EstimateContextRequest)(nil),  // 9: lobehub.loop.v1.EstimateContextRequest
+	(*EstimateContextResponse)(nil), // 10: lobehub.loop.v1.EstimateContextResponse
+	(*ContextSection)(nil),          // 11: lobehub.loop.v1.ContextSection
+	(*ContextEstimate)(nil),         // 12: lobehub.loop.v1.ContextEstimate
+	(*AttachTraceRequest)(nil),      // 13: lobehub.loop.v1.AttachTraceRequest
+	(*AttachTraceResponse)(nil),     // 14: lobehub.loop.v1.AttachTraceResponse
+	(*PurgeRequest)(nil),            // 15: lobehub.loop.v1.PurgeRequest
+	(*PurgeResponse)(nil),           // 16: lobehub.loop.v1.PurgeResponse
+	(*TurnScope)(nil),               // 17: lobehub.loop.v1.TurnScope
+	(*TurnContext)(nil),             // 18: lobehub.loop.v1.TurnContext
+	(*Toolset)(nil),                 // 19: lobehub.loop.v1.Toolset
+	(*Approval)(nil),                // 20: lobehub.loop.v1.Approval
+	(*ModelRoute)(nil),              // 21: lobehub.loop.v1.ModelRoute
+	(*Compression)(nil),             // 22: lobehub.loop.v1.Compression
+	(*TurnLimits)(nil),              // 23: lobehub.loop.v1.TurnLimits
+	(*TracePolicy)(nil),             // 24: lobehub.loop.v1.TracePolicy
+	(*Decision)(nil),                // 25: lobehub.loop.v1.Decision
+	(*Steer)(nil),                   // 26: lobehub.loop.v1.Steer
+	(*SignalRequest)(nil),           // 27: lobehub.loop.v1.SignalRequest
+	(*SignalResponse)(nil),          // 28: lobehub.loop.v1.SignalResponse
 }
 var file_lobehub_loop_v1_turn_proto_depIdxs = []int32{
-	14, // 0: lobehub.loop.v1.StartRequest.scope:type_name -> lobehub.loop.v1.TurnScope
-	15, // 1: lobehub.loop.v1.StartRequest.context:type_name -> lobehub.loop.v1.TurnContext
-	16, // 2: lobehub.loop.v1.StartRequest.toolset:type_name -> lobehub.loop.v1.Toolset
-	17, // 3: lobehub.loop.v1.StartRequest.approval:type_name -> lobehub.loop.v1.Approval
-	18, // 4: lobehub.loop.v1.StartRequest.route:type_name -> lobehub.loop.v1.ModelRoute
-	18, // 5: lobehub.loop.v1.StartRequest.fallbacks:type_name -> lobehub.loop.v1.ModelRoute
-	19, // 6: lobehub.loop.v1.StartRequest.compression:type_name -> lobehub.loop.v1.Compression
-	20, // 7: lobehub.loop.v1.StartRequest.limits:type_name -> lobehub.loop.v1.TurnLimits
-	21, // 8: lobehub.loop.v1.StartRequest.trace:type_name -> lobehub.loop.v1.TracePolicy
-	2,  // 9: lobehub.loop.v1.StartRequest.cause:type_name -> lobehub.loop.v1.Cause
-	22, // 10: lobehub.loop.v1.StartRequest.gateway:type_name -> lobehub.loop.v1.GatewayRoute
-	23, // 11: lobehub.loop.v1.Cause.decision:type_name -> lobehub.loop.v1.Decision
-	24, // 12: lobehub.loop.v1.GetViewResponse.steers:type_name -> lobehub.loop.v1.Steer
-	5,  // 13: lobehub.loop.v1.GetViewResponse.dispatches:type_name -> lobehub.loop.v1.OpenDispatch
-	6,  // 14: lobehub.loop.v1.GetViewResponse.snapshots:type_name -> lobehub.loop.v1.ContextSnapshot
-	7,  // 15: lobehub.loop.v1.GetViewResponse.llm_calls:type_name -> lobehub.loop.v1.LlmCallTiming
-	14, // 16: lobehub.loop.v1.EstimateContextRequest.scope:type_name -> lobehub.loop.v1.TurnScope
-	15, // 17: lobehub.loop.v1.EstimateContextRequest.context:type_name -> lobehub.loop.v1.TurnContext
-	16, // 18: lobehub.loop.v1.EstimateContextRequest.toolset:type_name -> lobehub.loop.v1.Toolset
-	18, // 19: lobehub.loop.v1.EstimateContextRequest.route:type_name -> lobehub.loop.v1.ModelRoute
-	25, // 20: lobehub.loop.v1.EstimateContextResponse.estimate:type_name -> lobehub.loop.v1.ContextEstimate
-	0,  // 21: lobehub.loop.v1.TurnService.Start:input_type -> lobehub.loop.v1.StartRequest
-	26, // 22: lobehub.loop.v1.TurnService.Signal:input_type -> lobehub.loop.v1.SignalRequest
-	3,  // 23: lobehub.loop.v1.TurnService.GetView:input_type -> lobehub.loop.v1.GetViewRequest
-	8,  // 24: lobehub.loop.v1.TurnService.EstimateContext:input_type -> lobehub.loop.v1.EstimateContextRequest
-	10, // 25: lobehub.loop.v1.TurnService.AttachTrace:input_type -> lobehub.loop.v1.AttachTraceRequest
-	12, // 26: lobehub.loop.v1.TurnService.Purge:input_type -> lobehub.loop.v1.PurgeRequest
-	1,  // 27: lobehub.loop.v1.TurnService.Start:output_type -> lobehub.loop.v1.StartResponse
-	27, // 28: lobehub.loop.v1.TurnService.Signal:output_type -> lobehub.loop.v1.SignalResponse
-	4,  // 29: lobehub.loop.v1.TurnService.GetView:output_type -> lobehub.loop.v1.GetViewResponse
-	9,  // 30: lobehub.loop.v1.TurnService.EstimateContext:output_type -> lobehub.loop.v1.EstimateContextResponse
-	11, // 31: lobehub.loop.v1.TurnService.AttachTrace:output_type -> lobehub.loop.v1.AttachTraceResponse
-	13, // 32: lobehub.loop.v1.TurnService.Purge:output_type -> lobehub.loop.v1.PurgeResponse
-	27, // [27:33] is the sub-list for method output_type
-	21, // [21:27] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	17, // 0: lobehub.loop.v1.StartRequest.scope:type_name -> lobehub.loop.v1.TurnScope
+	18, // 1: lobehub.loop.v1.StartRequest.context:type_name -> lobehub.loop.v1.TurnContext
+	19, // 2: lobehub.loop.v1.StartRequest.toolset:type_name -> lobehub.loop.v1.Toolset
+	20, // 3: lobehub.loop.v1.StartRequest.approval:type_name -> lobehub.loop.v1.Approval
+	21, // 4: lobehub.loop.v1.StartRequest.route:type_name -> lobehub.loop.v1.ModelRoute
+	21, // 5: lobehub.loop.v1.StartRequest.fallbacks:type_name -> lobehub.loop.v1.ModelRoute
+	22, // 6: lobehub.loop.v1.StartRequest.compression:type_name -> lobehub.loop.v1.Compression
+	23, // 7: lobehub.loop.v1.StartRequest.limits:type_name -> lobehub.loop.v1.TurnLimits
+	24, // 8: lobehub.loop.v1.StartRequest.trace:type_name -> lobehub.loop.v1.TracePolicy
+	3,  // 9: lobehub.loop.v1.StartRequest.cause:type_name -> lobehub.loop.v1.Cause
+	1,  // 10: lobehub.loop.v1.StartRequest.gateway:type_name -> lobehub.loop.v1.GatewayRoute
+	25, // 11: lobehub.loop.v1.Cause.decision:type_name -> lobehub.loop.v1.Decision
+	26, // 12: lobehub.loop.v1.GetViewResponse.steers:type_name -> lobehub.loop.v1.Steer
+	6,  // 13: lobehub.loop.v1.GetViewResponse.dispatches:type_name -> lobehub.loop.v1.OpenDispatch
+	7,  // 14: lobehub.loop.v1.GetViewResponse.snapshots:type_name -> lobehub.loop.v1.ContextSnapshot
+	8,  // 15: lobehub.loop.v1.GetViewResponse.llm_calls:type_name -> lobehub.loop.v1.LlmCallTiming
+	17, // 16: lobehub.loop.v1.EstimateContextRequest.scope:type_name -> lobehub.loop.v1.TurnScope
+	18, // 17: lobehub.loop.v1.EstimateContextRequest.context:type_name -> lobehub.loop.v1.TurnContext
+	19, // 18: lobehub.loop.v1.EstimateContextRequest.toolset:type_name -> lobehub.loop.v1.Toolset
+	21, // 19: lobehub.loop.v1.EstimateContextRequest.route:type_name -> lobehub.loop.v1.ModelRoute
+	12, // 20: lobehub.loop.v1.EstimateContextResponse.estimate:type_name -> lobehub.loop.v1.ContextEstimate
+	11, // 21: lobehub.loop.v1.ContextEstimate.sections:type_name -> lobehub.loop.v1.ContextSection
+	0,  // 22: lobehub.loop.v1.TurnService.Start:input_type -> lobehub.loop.v1.StartRequest
+	27, // 23: lobehub.loop.v1.TurnService.Signal:input_type -> lobehub.loop.v1.SignalRequest
+	4,  // 24: lobehub.loop.v1.TurnService.GetView:input_type -> lobehub.loop.v1.GetViewRequest
+	9,  // 25: lobehub.loop.v1.TurnService.EstimateContext:input_type -> lobehub.loop.v1.EstimateContextRequest
+	13, // 26: lobehub.loop.v1.TurnService.AttachTrace:input_type -> lobehub.loop.v1.AttachTraceRequest
+	15, // 27: lobehub.loop.v1.TurnService.Purge:input_type -> lobehub.loop.v1.PurgeRequest
+	2,  // 28: lobehub.loop.v1.TurnService.Start:output_type -> lobehub.loop.v1.StartResponse
+	28, // 29: lobehub.loop.v1.TurnService.Signal:output_type -> lobehub.loop.v1.SignalResponse
+	5,  // 30: lobehub.loop.v1.TurnService.GetView:output_type -> lobehub.loop.v1.GetViewResponse
+	10, // 31: lobehub.loop.v1.TurnService.EstimateContext:output_type -> lobehub.loop.v1.EstimateContextResponse
+	14, // 32: lobehub.loop.v1.TurnService.AttachTrace:output_type -> lobehub.loop.v1.AttachTraceResponse
+	16, // 33: lobehub.loop.v1.TurnService.Purge:output_type -> lobehub.loop.v1.PurgeResponse
+	28, // [28:34] is the sub-list for method output_type
+	22, // [22:28] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_turn_proto_init() }
@@ -1212,7 +1554,6 @@ func file_lobehub_loop_v1_turn_proto_init() {
 		return
 	}
 	file_lobehub_loop_v1_input_proto_init()
-	file_lobehub_loop_v1_plan_proto_init()
 	file_lobehub_loop_v1_signal_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1220,7 +1561,7 @@ func file_lobehub_loop_v1_turn_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_lobehub_loop_v1_turn_proto_rawDesc), len(file_lobehub_loop_v1_turn_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
