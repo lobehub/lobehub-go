@@ -144,29 +144,6 @@ func InterruptedMessage(o *Output, accounting *js.Object) *js.Object {
 	return js.Obj("content", o.Content, "metadata", o.metadata(accounting, false), "reasoning", reasoning, "tools", storedCalls(o.Calls))
 }
 
-// HistoryMessage is how a reply joins the run's own messages. Its reasoning is
-// kept only for models that must read it again.
-func HistoryMessage(o *Output, id, provider, model string, keepReasoning bool) *js.Object {
-	reasoning := any(js.Undefined)
-	if keepReasoning {
-		reasoning = o.reasoning()
-	}
-	calls := []any{}
-	for _, item := range o.ToolCalls {
-		if nameOf(item) == "" {
-			continue
-		}
-		call := js.AsObject(item)
-		function := js.AsObject(call.Get("function"))
-		calls = append(calls, call.With("function", function.With("arguments", SanitizeArguments(function.Get("arguments")))))
-	}
-	toolCalls := any(js.Undefined)
-	if len(calls) > 0 {
-		toolCalls = calls
-	}
-	return js.Obj("content", o.Content, "id", id, "model", model, "provider", provider, "reasoning", reasoning, "role", "assistant", "tool_calls", toolCalls)
-}
-
 func usedTools(message any) bool {
 	if get(message, "role") == "tool" {
 		return true

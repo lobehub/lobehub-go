@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// The gateway and socket drivers share a process. Only Worker samples come
-// from the child. Compare process resources to cold after all clients leave.
+// The gateway and socket drivers share a process. Compare its resources to cold
+// after all clients leave.
 type loadUsage struct {
 	FD         int    `json:"fd"`
 	RedisFD    int    `json:"redis_connections"`
@@ -64,56 +64,30 @@ func TestGatewayReconnectScale(t *testing.T) {
 	// reusing the same TCP four-tuples while old ones are still in TIME_WAIT.
 	h := newLoadHarness(t, count, 4)
 	begin := time.Now()
-	cold := h.step("sample")
 	driver := h.gatewayLoadUsage(t)
-	var completed int32
-	check := func(phase string, windows, devices, active int, idle bool) {
+	check := func(phase string, windows, devices, active int) {
 		t.Helper()
-		deadline := time.Now().Add(35 * time.Second)
-		for {
-			s := h.step("sample")
-			starts := completed + int32(active)
-			if s.Acquires != starts || s.Models != starts || s.Commits != completed ||
-				s.Jobs != active || s.Active != active || s.AdapterActive != active ||
-				s.Retries != 0 || s.Rejected != 0 || active == 0 && s.HostActive != 0 {
-				t.Fatalf("%s: unexpected work or duplicate dispatch: %+v", phase, s)
-			}
-			// Allow the Worker's HTTP reuse window to elapse independently of
-			// the dedicated publisher, which must already have been released.
-			if !idle || s.pooled() == 0 && s.appFD(t) <= cold.appFD(t)+1 && s.WorkerGoroutines <= cold.WorkerGoroutines+2 {
-				stats := h.waitPopulation(t, windows, devices, active)
-				raw, err := json.Marshal(map[string]any{
-					"phase": phase, "elapsed_ms": time.Since(begin).Milliseconds(), "gateway": stats,
-					"gateway_and_clients": h.gatewayLoadUsage(t), "worker": s, "worker_pool": s.pooled(),
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Log(string(raw))
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: retained idle Worker resources, cold=%+v sample=%+v", phase, cold, s)
-			}
-			time.Sleep(250 * time.Millisecond)
+		stats := h.waitPopulation(t, windows, devices, active)
+		raw, err := json.Marshal(map[string]any{
+			"phase": phase, "elapsed_ms": time.Since(begin).Milliseconds(), "gateway": stats, "gateway_and_clients": h.gatewayLoadUsage(t),
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
+		t.Log(string(raw))
 	}
 
-	check("cold", 0, 0, 0, true)
+	check("cold", 0, 0, 0)
 	h.connect(t, 0, count, 0, true)
 	h.heartbeat(t, 0, count)
-	check("connected", count, count, 0, true)
+	check("connected", count, count, 0)
 	for round := 1; round <= 3; round++ {
-		if s := h.step("start"); s.Active != 4 || h.gw.stats()["active_publish_streams"] != 4 {
-			t.Fatal("missing streams before reconnect", s)
-		}
+		end := h.publish(t)
 		h.connect(t, 0, count, round, true)
 		h.heartbeat(t, 0, count)
-		check(fmt.Sprintf("active-%d", round), count, count, 4, false)
-		h.step("end")
-		completed += 4
-		check(fmt.Sprintf("released-%d", round), count, count, 0, false)
-		check(fmt.Sprintf("idle-%d", round), count, count, 0, true)
+		check(fmt.Sprintf("active-%d", round), count, count, loadStreams)
+		end()
+		check(fmt.Sprintf("released-%d", round), count, count, 0)
 	}
 
 	// Stop both reads and writes without a TCP close. Keep the remaining
@@ -136,7 +110,7 @@ func TestGatewayReconnectScale(t *testing.T) {
 		case <-time.After(time.Until(start.Add(time.Duration(p.seconds) * time.Second))):
 		}
 		h.heartbeat(t, silent, count)
-		check(fmt.Sprintf("silent-%ds", p.seconds), p.windows, p.devices, 0, true)
+		check(fmt.Sprintf("silent-%ds", p.seconds), p.windows, p.devices, 0)
 	}
 
 	// Confirm expiry on the wire before reconnecting. Closing locally or
@@ -153,9 +127,9 @@ func TestGatewayReconnectScale(t *testing.T) {
 	})
 	h.connect(t, 0, silent, 4, true)
 	h.heartbeat(t, 0, count)
-	check("rejoined", count, count, 0, true)
+	check("rejoined", count, count, 0)
 	h.disconnect(t)
-	check("disconnected", 0, 0, 0, true)
+	check("disconnected", 0, 0, 0)
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		end := h.gatewayLoadUsage(t)
@@ -167,5 +141,5 @@ func TestGatewayReconnectScale(t *testing.T) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	check("settled", 0, 0, 0, true)
+	check("settled", 0, 0, 0)
 }

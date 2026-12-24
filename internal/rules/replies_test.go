@@ -76,7 +76,6 @@ func TestReplies(t *testing.T) {
 			return js.Obj(
 				"update", FinalMessage(output, js.AsObject(in.Get("contextAccounting")), work),
 				"guard", limits.Guard,
-				"message", HistoryMessage(output, "a", "p", "m", in.Get("keepReasoning") == true),
 				"usage", used.Usage, "cost", orUndefined(used.Cost), "refused", refused,
 			), nil
 		},

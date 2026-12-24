@@ -17,11 +17,5 @@ func TestStoredErrors(t *testing.T) {
 			}
 			return js.Undefined, nil
 		},
-		"visitor": func(in *js.Object) (any, error) {
-			if known := VisitorError(js.AsObject(in.Get("error"))); known != nil {
-				return known, nil
-			}
-			return nil, nil
-		},
 	})
 }

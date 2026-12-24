@@ -13,7 +13,6 @@ const { chainCompressContext } = load('packages/prompts/src/chains/compressConte
 const { filesPrompts } = load('packages/prompts/src/prompts/files/index.ts');
 const { compressContextPrefixInstruction } = load('packages/prompts/src/prompts/compressContext/index.ts');
 const { USD_TO_CNY } = load('packages/const/src/currency.ts');
-const { resolveContextCompressionModel } = load('packages/const/src/settings/systemAgent.ts');
 const { getTextInputUnitRate } = load('packages/utils/src/pricing.ts');
 
 const words = (tokens: number) => 'word '.repeat(tokens);
@@ -92,7 +91,6 @@ const choose = async ({ window, messages, accounting, previews, model, pendingId
 const renderFiles = ({ message, previews }: any) => filesPrompts({ addUrl: false, ...message, messageId: message.id, previewFileIds: new Set(previews) });
 /** The fixed part of the instruction is checked once, by the case `instruction`. */
 const FIXED = 'closing remarks or questions.';
-const same = (a: any, b: any) => a?.model === b?.model && a?.provider === b?.provider;
 const compress = async ({ messages, rows, threadId, keep, warm, cheapOnly, toolChoice, model, summarizer, stored, summary = 'New summary' }: any) => {
   const attempts: any[] = [];
   let created: any, instruction: any, hasKept: any, result: any;
@@ -145,7 +143,6 @@ const resourceMessage = () => {
 const older = () => pick([null, maybe({ modifiedFiles: () => some(25, () => `/e${int(30)}`), readFiles: () => some(25, () => `/e${int(30)}`), urls: () => ['https://a'], skills: () => pick([['One'], 'x']) })]);
 
 const unit = () => ({ name: pick(['textInput', 'textInput', 'textOutput']), ...pick([{ strategy: 'fixed', rate: 3 }, { strategy: 'tiered', tiers: pick([[{ rate: 1.25, upTo: 1 }, { rate: 2 }], [{ rate: 2 }], []]) }, { strategy: 'lookup', lookup: { pricingParams: pick([['ttl'], ['size']]), prices: pick([{ '1h': 6, '5m': 4 }, { a: 7 }, {}]) } }, { strategy: 'other' }]) });
-const service = () => maybe({ model: () => pick(['m1', 'm2', '']), provider: () => 'p' }, 0.8);
 
 const inputRate = (pricing: any) => {
   const rate = getTextInputUnitRate(pricing);
@@ -270,10 +267,6 @@ const contextOf = (input: any) => countContextTokens({ messages: input.messages,
     await record('summarize', { messages: pick([history, history.reverse(), []]), existing: pick(['', ' ', 'Old\n\nsummary']), kept: chance(0.5) }, (input: any) => chainCompressContext(input.messages, input.existing, { hasKeptRecentHistory: input.kept }).messages[1]);
     await record('resources', { messages: some(40, resourceMessage), previous: some(2, older) }, (input: any) => collectCompressionResources(input.messages, input.previous) ?? null);
     await record('rate', maybe({ currency: () => pick(['USD', 'CNY']), units: () => some(3, unit) }, 0.9), inputRate);
-    await record('summaryModel', { settings: pick([null, maybe({ contextCompression: service, tiers: () => maybe({ flash: service }) })]), deployment: pick([null, service()]) }, (input: any) => {
-      const found = resolveContextCompressionModel(input.settings, input.deployment ?? undefined);
-      return same(found, resolveContextCompressionModel(null)) ? null : { model: found.model, provider: found.provider };
-    });
   }
   process.exit(0);
 })();

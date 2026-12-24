@@ -56,4 +56,5 @@ go test -race -count=1 -tags nodynamic ./...
 if [ "${1:-}" = "--images" ]; then
   docker build --target worker .
   docker build --target gateway .
+  docker build --target watchdog .
 fi

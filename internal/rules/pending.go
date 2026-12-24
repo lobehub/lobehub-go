@@ -1,8 +1,6 @@
 package rules
 
 import (
-	"errors"
-
 	"github.com/lobehub/lobehub-go/internal/js"
 )
 
@@ -64,48 +62,6 @@ func PendingRows(messages []any) []any {
 		return rows
 	}
 	return nil
-}
-
-// Repark is what keeps waiting after some approvals of a batch were answered.
-type Repark struct {
-	Parent string
-	Calls  []any
-	// Supersedes is the batch the rows belong to, or nil when they have none:
-	// batchId, operationId and toolCallIds.
-	Supersedes *js.Object
-}
-
-// ReparkPending asks again for the approvals that are still open, or returns
-// nil when there are none. Rows that do not form one batch are an error.
-func ReparkPending(messages []any) (*Repark, error) {
-	rows := PendingRows(messages)
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	repark := &Repark{Parent: js.AsString(get(rows[0], "parentId"))}
-	if repark.Parent == "" {
-		return nil, errors.New("Cannot re-park interventions without one authoritative assistant owner")
-	}
-	ids := []any{}
-	batch, operation := get(rows[0], "pluginIntervention", "batchId"), get(rows[0], "pluginIntervention", "operationId")
-	hasBatch, whole := false, js.AsString(batch) != "" && js.AsString(operation) != ""
-	for _, row := range rows {
-		if plugin := get(row, "plugin"); js.Truthy(plugin) {
-			repark.Calls = append(repark.Calls, plugin)
-		}
-		rowBatch, rowOperation := get(row, "pluginIntervention", "batchId"), get(row, "pluginIntervention", "operationId")
-		id := coalesce(get(row, "tool_call_id"), get(row, "plugin", "id"))
-		hasBatch = hasBatch || js.Truthy(rowBatch) || js.Truthy(rowOperation)
-		whole = whole && rowBatch == batch && rowOperation == operation && js.AsString(id) != ""
-		ids = append(ids, id)
-	}
-	if hasBatch {
-		if !whole {
-			return nil, errors.New("Cannot re-park a partial or mixed durable intervention batch")
-		}
-		repark.Supersedes = js.Obj("batchId", batch, "operationId", operation, "toolCallIds", ids)
-	}
-	return repark, nil
 }
 
 // PendingAtAbort returns every call that still waits for an approval, whatever
