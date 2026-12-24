@@ -394,7 +394,7 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 	request := name
 	request.Authority, request.RouteVersion, request.SessionEpoch = info.Authority, info.RouteVersion, info.SessionEpoch
 	request.Identifier, request.ToolName, request.Arguments = what.identifier, what.api, js.Stringify(what.arguments)
-	request.DeadlineMS = c.until.UnixMilli()
+	request.DeadlineMS, request.TimeoutMS = c.until.UnixMilli(), int64(c.allowed)
 	if wire, err := json.Marshal(request.Arguments); err != nil || len(wire) > mostArguments {
 		return gatewayFailure(413, ""), nil
 	}
@@ -411,6 +411,8 @@ func (c *call) once(ctx context.Context, name device.Request, sent *bool) (*js.O
 	case refusedAs(err, device.StaleSession, device.StaleRoute):
 		*sent = false
 		return nil, nil
+	case refusedAs(err, device.TooLarge):
+		return gatewayFailure(413, ""), nil
 	case refusedAs(err, device.Invalid, "invalid_dispatch", "invalid_target"):
 		return gatewayFailure(400, err.Error()), nil
 	case err == nil && result.Status == "offline":

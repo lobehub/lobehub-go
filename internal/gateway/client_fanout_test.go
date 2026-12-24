@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"github.com/lobehub/lobehub-go/internal/testredis"
@@ -18,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // TestProductMultiWindow drives actual app clients through both gateways.
@@ -45,29 +43,13 @@ func TestProductMultiWindow(t *testing.T) {
 				cfg := replicaConfig(t)
 				writer, ingress = replica(t, cfg), replica(t, cfg)
 			case "edge":
-				root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-				if root == "" {
-					t.Skip("set LOOP_GATEWAY_FIXTURES for a local edge peer")
-				}
-				key, err := rsa.GenerateKey(rand.Reader, 2048)
-				if err != nil {
-					t.Fatal(err)
-				}
-				keys := string(encode(map[string]any{"keys": []map[string]string{{
-					"alg": "RS256", "kty": "RSA", "e": "AQAB", "n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-				}}}))
-				now := time.Now()
-				legacyTicket, err = jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.RegisteredClaims{
-					Subject: "owner", Audience: jwt.ClaimStrings{"urn:lobehub:chat"},
-					IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),
-				}).SignedString(key)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testpeer.Fixtures(t)
+				users := testpeer.NewUsers(t)
+				legacyTicket = users.Token(t, "owner")
 				secret := func() string { return rand.Text() + rand.Text() }
 				cfg := Config{Mode: "hybrid", JWTSecret: secret(), ServiceToken: secret(), AdminToken: secret(),
 					CheckpointRedisURL: testredis.URL(t), DeploymentID: rand.Text(), HostURL: "http://127.0.0.1:1", ReceiptToken: secret()}
-				cfg.AgentBridge = startPeer(t, root, "agent", keys, cfg.JWTSecret)
+				cfg.AgentBridge = &testpeer.Start(t, testpeer.Options{Role: "agent", Users: users, TicketSecret: cfg.JWTSecret}).Config
 				endpoint = strings.Replace(cfg.AgentBridge.URL, "ws", "http", 1)
 				writer = replica(t, cfg)
 				ingress = writer

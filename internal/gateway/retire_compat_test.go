@@ -4,25 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // A gateway that lost a Worker can still have a live tunnel to the same
 // operation DO. Taking over via a second gateway must not close the observer.
 func TestLocalAgentPeerRetiresSupersededWorker(t *testing.T) {
-	root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-	if root == "" {
-		t.Skip("set LOOP_GATEWAY_FIXTURES for a local agent peer")
-	}
-	dir, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testpeer.Fixtures(t)
 	key := rand.Text() + rand.Text()
-	cfg := Config{JWTSecret: key, ServiceToken: rand.Text() + rand.Text(), AgentBridge: startPeer(t, dir, "agent", `{"keys":[]}`, key)}
+	cfg := Config{JWTSecret: key, ServiceToken: rand.Text() + rand.Text(), AgentBridge: &testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: key}).Config}
 	start := func() (*Server, string) {
 		t.Helper()
 		proxy, e := New(cfg)

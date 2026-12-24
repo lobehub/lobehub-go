@@ -19,6 +19,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lobehub/lobehub-go/internal/device"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 // Real application auth frame, CLI dispatcher, tool client and gateway.
@@ -33,14 +35,16 @@ func TestProductMCPCancellation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			secret := func() string { return rand.Text() + rand.Text() }
 			cfg := Config{Mode: "standalone", JWTSecret: secret(), ServiceToken: secret(), AdminToken: secret()}
-			endpoint := ""
+			endpoint, login := "", ""
+			target := device.Target{UserID: "owner", DeviceID: "test", WorkspaceID: "team"}
 			if mode == "edge" {
-				fixtures := os.Getenv("LOOP_GATEWAY_FIXTURES")
-				if fixtures == "" {
-					t.Skip("set LOOP_GATEWAY_FIXTURES for a local edge peer")
-				}
+				testpeer.Fixtures(t)
 				cfg.Mode = "hybrid"
-				cfg.DeviceBridge = startPeer(t, fixtures, "device", `{"keys":[]}`, cfg.JWTSecret)
+				users := testpeer.NewUsers(t)
+				cfg.DeviceBridge = &testpeer.Start(t, testpeer.Options{Role: "device", Users: users}).Config
+				// People log in to the Worker, and use no workspace here: only
+				// LobeHub can tell who is a member of one.
+				login, target.WorkspaceID = users.Token(t, target.UserID), ""
 				endpoint = strings.Replace(cfg.DeviceBridge.URL, "ws", "http", 1)
 			} else {
 				cfg.CheckpointRedisURL, cfg.DeploymentID = testredis.URL(t), rand.Text()
@@ -52,16 +56,15 @@ func TestProductMCPCancellation(t *testing.T) {
 				endpoint = gw.url
 			}
 			caller := device.Client{BaseURL: gw.url, ServiceToken: cfg.ServiceToken}
-			exerciseMCP(t, root, endpoint, cfg.JWTSecret, caller)
+			exerciseMCP(t, root, endpoint, cfg.JWTSecret, login, target, caller)
 		})
 	}
 }
 
-func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client) {
+func exerciseMCP(t *testing.T, root, endpoint, key, login string, target device.Target, caller device.Client) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	started := time.Now()
-	target := device.Target{UserID: "owner", DeviceID: "test", WorkspaceID: "team"}
 	// Tool-call IDs are scoped to an operation. A stale reconnect or another
 	// operation using the same ID must never stop the surviving request.
 	const op, tool = "op_go_localmcp", "tool"
@@ -148,7 +151,7 @@ func exerciseMCP(t *testing.T, root, endpoint, key string, caller device.Client)
 	}
 	cmd := exec.CommandContext(ctx, "bun", "--no-env-file", script)
 	cmd.Dir = root
-	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TEST_GATEWAY=" + endpoint, "TEST_TICKET=" + token, "TEST_HOST=" + host.URL}
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "TEST_GATEWAY=" + endpoint, "TEST_TICKET=" + token, "TEST_LOGIN=" + login, "TEST_WORKSPACE=" + target.WorkspaceID, "TEST_HOST=" + host.URL}
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
