@@ -53,6 +53,8 @@ if [ -z "${LOOP_TEST_DATABASE_URL:-}" ]; then
   export LOOP_TEST_DATABASE_URL
 fi
 go test -race -count=1 -tags nodynamic ./...
+# With the large images, which take too long above.
+go test -count=1 -tags nodynamic ./internal/picture/
 if [ "${1:-}" = "--images" ]; then
   docker build --target worker .
   docker build --target gateway .

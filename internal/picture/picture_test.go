@@ -40,7 +40,11 @@ func recorded(t *testing.T, check func(row *js.Object)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		check(js.AsObject(row))
+		// The race detector needs minutes for the large images. So
+		// scripts/check.sh runs them without it.
+		if row := js.AsObject(row); !raced || !row.Has("drawing") {
+			check(row)
+		}
 	}
 }
 
