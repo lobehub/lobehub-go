@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -88,16 +89,8 @@ func (c *cache) discard(op *operation) {
 // Only a Worker may establish ownership. An early browser subscription can
 // never claim an operation or observe its contents before this check.
 func (init Init) valid() bool {
-	if init.HistoryRev != 0 || init.OriginActionID != "" {
-		if (init.Scope != "" && init.Scope != "owner") || !validID(init.TopicID) || !validID(init.OriginActionID) || init.HistoryRev == 0 || init.HistoryRev > 1<<53-1 {
-			return false
-		}
-	}
-	if init.Epoch == 0 || init.Epoch > 1<<53-1 || init.RouteVersion > 1<<53-1 || !validID(init.OperationID) || !validID(init.StreamID) || !validID(init.UserID) ||
-		(init.TopicID != "" && !validID(init.TopicID)) || (init.AgentID != "" && !validID(init.AgentID)) || init.Scope != "" && !validID(init.Scope) {
-		return false
-	}
-	return true
+	return init.Epoch != 0 && init.Epoch <= 1<<53-1 && init.RouteVersion <= 1<<53-1 && validID(init.OperationID) && validID(init.StreamID) && validID(init.UserID) &&
+		!slices.ContainsFunc([]string{init.TopicID, init.AgentID, init.ThreadID, init.GroupID, init.ParentOperationID, init.Scope}, func(id string) bool { return id != "" && !validID(id) })
 }
 
 func (s *Server) open(ws *websocket.Conn, init Init, cursors *viewCursors) string {
@@ -107,7 +100,7 @@ func (s *Server) open(ws *websocket.Conn, init Init, cursors *viewCursors) strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if op := s.ops[init.OperationID]; op != nil {
-		if op.UserID != init.UserID || op.TopicID != init.TopicID || op.AgentID != init.AgentID || op.Scope != init.Scope || op.RouteVersion != init.RouteVersion || op.HistoryRev != init.HistoryRev || op.OriginActionID != init.OriginActionID {
+		if op.UserID != init.UserID || op.TopicID != init.TopicID || op.AgentID != init.AgentID || op.Scope != init.Scope || op.RouteVersion != init.RouteVersion {
 			return "identity_conflict"
 		}
 		if init.Epoch < op.Epoch || (init.Epoch == op.Epoch && init.StreamID != op.StreamID) {
@@ -311,18 +304,13 @@ func (s *Server) lifecycle(op *operation, status string) {
 	if op.Scope == "visitor" {
 		return
 	}
-	meta := map[string]any{}
-	if op.AgentID != "" {
-		meta["agentId"] = op.AgentID
-	}
-	if op.TopicID != "" {
-		meta["topicId"] = op.TopicID
-	}
-	// This is only a discovery hint for an authorized owner. The host
-	// resolves the successor and current branch again before any action.
-	if op.OriginActionID != "" {
-		meta["historyRev"] = op.HistoryRev
-		meta["originActionId"] = op.OriginActionID
+	meta := map[string]string{}
+	for name, id := range map[string]string{
+		"agentId": op.AgentID, "groupId": op.GroupID, "parentOperationId": op.ParentOperationID, "threadId": op.ThreadID, "topicId": op.TopicID,
+	} {
+		if id != "" {
+			meta[name] = id
+		}
 	}
 	data := encode(map[string]any{
 		"type": "op_lifecycle", "operationId": op.OperationID, "status": status,

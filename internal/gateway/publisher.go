@@ -26,10 +26,13 @@ type Init struct {
 	UserID         string `json:"userId"`
 	AgentID        string `json:"agentId,omitempty"`
 	TopicID        string `json:"topicId,omitempty"`
-	HistoryRev     uint64 `json:"historyRev,omitempty"`
-	OriginActionID string `json:"originActionId,omitempty"`
-	Scope          string `json:"scope,omitempty"`
-	RouteVersion   uint64 `json:"routeVersion,omitempty"`
+	// What else a page needs to tell a run of its conversation from one inside
+	// it.
+	ThreadID          string `json:"threadId,omitempty"`
+	GroupID           string `json:"groupId,omitempty"`
+	ParentOperationID string `json:"parentOperationId,omitempty"`
+	Scope             string `json:"scope,omitempty"`
+	RouteVersion      uint64 `json:"routeVersion,omitempty"`
 }
 
 type frame struct {

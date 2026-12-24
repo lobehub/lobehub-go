@@ -37,11 +37,6 @@ func (j *job) registration() gateway.Init {
 		OperationID:    j.Operation, StreamID: j.ClaimID, Epoch: j.Epoch, UserID: j.User, TopicID: j.Topic, AgentID: j.Agent,
 		RouteVersion: j.RouteVersion,
 	}
-	// Re-open with the admitted base revision, including after a terminal
-	// acknowledgement was lost. FinalRevision is the result of this turn.
-	if j.OriginActionID != "" {
-		reg.OriginActionID, reg.HistoryRev = j.OriginActionID, j.Revision
-	}
 	return reg
 }
 

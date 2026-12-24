@@ -105,10 +105,15 @@ func (t *turn) joined(batch []*loopv1.Steer) (store.UserMessage, object) {
 	last := batch[len(batch)-1]
 	metadata, _ := parseObject(last.GetMetadataJson(), "metadata of a message")
 	metadata.Set("sentAt", sentAt(last.GetSentAtMs(), last.GetTimeZone())).Set("steer", true)
-	content, ids := []string{}, []any{t.id, "steer"}
+	content, ids, queued := []string{}, []any{t.id, "steer"}, []any{}
 	for _, steer := range batch {
 		content = append(content, steer.GetText())
 		ids = append(ids, steer.GetId())
+		own, _ := parseObject(steer.GetMetadataJson(), "metadata of a message")
+		queued = append(queued, list(obj(own.Get("loopLink")).Get("queuedEntryIds"))...)
+	}
+	if link := obj(metadata.Get("loopLink")); link != nil && len(queued) > 0 {
+		link.Set("queuedEntryIds", queued)
 	}
 	message := store.UserMessage{
 		ID: t.rowID(Row{Role: "user", ID: messageID(ids...)}), ParentID: t.head(), Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
