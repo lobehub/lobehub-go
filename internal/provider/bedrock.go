@@ -84,11 +84,7 @@ func (c *conversion) bedrockMessages(payload *js.Object, model string) (*js.Obje
 	body := js.Obj("anthropic_version", "bedrock-2023-05-31", "max_tokens", maxTokens,
 		"messages", stripAssistantPrefill(upstream, history), "system", system, "tools", tools)
 
-	asked := js.AsObject(payload.Get("thinking"))
-	thinking := resolveClaudeThinking(asked, maxTokens, model)
-	if asked.Get("type") == "disabled" && isAlwaysThinkingClaude(upstream) {
-		thinking = nil
-	}
+	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model, upstream)
 	if thinking != nil && thinking.Get("type") != "disabled" {
 		if thinking.Get("type") == "adaptive" && js.Truthy(effort) {
 			body.Set("output_config", js.Obj("effort", effort))

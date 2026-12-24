@@ -117,7 +117,7 @@ func (c *conversion) anthropicMessages(runtime messagesRuntime, payload, plan *j
 	if messages, ok := js.AsArray(body.Get("messages")); ok {
 		body.Set("messages", stripAssistantPrefill(upstream, messages))
 	}
-	if js.AsObject(body.Get("thinking")).Get("type") == "disabled" && isAlwaysThinkingClaude(upstream) {
+	if js.AsObject(body.Get("thinking")).Get("type") == "disabled" && IsAlwaysThinkingClaude(upstream) {
 		body.Delete("thinking")
 	}
 	metadata := js.Undefined
@@ -196,7 +196,8 @@ func resolveMessagesMaxTokens(c *conversion, payload *js.Object, model, vendor s
 }
 
 // resolveClaudeThinking returns nil when the request carries no thinking field.
-func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js.Object {
+// upstream is the model a channel maps to, where the caller resolves it.
+func resolveClaudeThinking(thinking *js.Object, maxTokens any, model, upstream string) *js.Object {
 	display := js.Obj()
 	if value := thinking.Get("display"); js.Truthy(value) {
 		display.Set("display", value)
@@ -205,6 +206,10 @@ func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js
 	}
 	switch thinking.Get("type") {
 	case "enabled":
+		// How much these models think is set by the effort.
+		if rejectsThinkingBudget(model) || rejectsThinkingBudget(upstream) {
+			return js.Obj("type", "adaptive").Assign(display)
+		}
 		budget, _ := thinking.Get("budget_tokens").(float64)
 		if budget == 0 {
 			budget = 1024
@@ -214,7 +219,7 @@ func resolveClaudeThinking(thinking *js.Object, maxTokens any, model string) *js
 	case "adaptive":
 		return js.Obj("type", "adaptive").Assign(display)
 	case "disabled":
-		if !isAlwaysThinkingClaude(model) && isAdaptiveThinkingDefault(model) {
+		if !IsAlwaysThinkingClaude(model) && !IsAlwaysThinkingClaude(upstream) && isAdaptiveThinkingDefault(model) {
 			return js.Obj("type", "disabled")
 		}
 		return nil
@@ -271,7 +276,7 @@ func (c *conversion) defaultMessagesPayload(payload *js.Object) (*js.Object, err
 		caching = js.Truthy(value)
 	}
 	maxTokens := resolveMessagesMaxTokens(c, payload, model, "anthropic")
-	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model)
+	thinking := resolveClaudeThinking(js.AsObject(payload.Get("thinking")), maxTokens, model, "")
 	thinks := thinking != nil && thinking.Get("type") != "disabled"
 
 	tools := anthropicTools(payload.Get("tools"), caching)
