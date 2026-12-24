@@ -1,10 +1,16 @@
 package picture
 
 // This file is a Go translation of the parts of zlib-ng 2.2.5 that compress at
-// level 6 (deflate.c, deflate_medium.c, insert_string.c, match_tpl.h and
-// trees.c). It is an altered version, not the original software.
+// level 6: deflate.c, deflate_p.h, deflate_medium.c, insert_string.c,
+// insert_string_tpl.h, match_tpl.h, trees.c, slide_hash_c.c and compare256_c.c.
+// It is an altered version, not the original software. NOTICE has the authors of
+// each file.
 //
 //	(C) 1995-2024 Jean-loup Gailly and Mark Adler
+//	(C) 2013 Intel Corporation. All rights reserved.
+//	(C) 2014-2021 Konstantin Nosov
+//	(C) 2016 12Sided Technology, LLC.
+//	(C) 2020 Nathan Moinvaziri
 //
 //	This software is provided 'as-is', without any express or implied
 //	warranty. In no event will the authors be held liable for any damages
@@ -449,6 +455,8 @@ func (c *blockCodes) reset() {
 	c.own, c.fixed = 0, 0
 }
 
+// The extra bits of lengths, distances and repeated code lengths, and the order in
+// which code lengths are written, are those of RFC 1951.
 var (
 	extraLength    = [29]uint8{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0}
 	extraDistance  = [30]uint8{0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13}

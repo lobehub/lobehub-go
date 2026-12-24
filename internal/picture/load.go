@@ -9,6 +9,16 @@ import (
 	"math/bits"
 )
 
+// How the rows of a JPEG get their colors (colorRow and colorRows) is based on
+// jdsample.c, jdcolor.c and jdcolext.c of mozjpeg, a fork of libjpeg-turbo, and
+// altered.
+// NOTICE has the authors, and licenses/README.ijg the terms.
+//
+//	This software is based in part on the work of the Independent JPEG Group.
+//
+//	Copyright (C) 1991-1997, Thomas G. Lane.
+//	Copyright (C) 2009-2023, D. R. Commander.
+
 // loaded is a decoded image with 8 or 16 bits a sample. It has one band when it
 // is gray, three with colors, and four when the file has an alpha channel, even
 // one that hides nothing.
@@ -65,7 +75,7 @@ func sizeOnLoad(format string, size image.Point, edge int) image.Point {
 func fit[T sample](source raster[T], edge int) *pixels {
 	bands := source.bands
 	across, down := shrinkOf(source.width, source.height, edge)
-	x, y := newAxis(source.width, across), newAxis(source.height, down)
+	x, y := newAxis(source.width, across, source.width), newAxis(source.height, down, strip)
 	out := &pixels{x.out, y.out, max(bands, 3), make([]byte, x.out*y.out*max(bands, 3))}
 	clear := bands == 4 && (across > 1 || down > 1)
 	if clear {
@@ -191,7 +201,7 @@ func opaque(out, data []uint8) {
 	}
 }
 
-// colorRows converts the planes of a JPEG with the numbers of libjpeg.
+// colorRows converts the planes of a JPEG with the factors of JFIF in 1/65536.
 func colorRows(m *image.YCbCr) func(y int, out []uint8) {
 	width := m.Rect.Dx()
 	cb, cr := make([]uint8, width+1), make([]uint8, width+1)
@@ -248,9 +258,8 @@ func halved(m image.Image, size, small image.Point) image.Image {
 // smaller reads an image with rare planes.
 func smaller(m image.Image, small image.Point, by int) image.Image {
 	source := rasterOf(m, false).narrow
-	a := &axis{in: source.width, out: small.X, box: by}
 	out := image.NewNRGBA(image.Rectangle{Max: small})
-	resample(source, &axis{in: source.height, out: small.Y, box: by, step: 1}, &axis{in: a.in, out: a.out, box: by, step: 1}, func(y int, row []uint8) {
+	resample(source, &axis{in: source.height, out: small.Y, box: by}, &axis{in: source.width, out: small.X, box: by}, func(y int, row []uint8) {
 		for x := range small.X {
 			to := out.Pix[y*out.Stride+4*x:][:4]
 			copy(to[:3], row[x*source.bands:])

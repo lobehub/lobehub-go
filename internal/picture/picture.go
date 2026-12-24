@@ -1,5 +1,3 @@
-// Package picture makes images fit the limits of a provider like the
-// TypeScript runtime does with sharp.
 package picture
 
 import (
@@ -21,11 +19,8 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 )
 
-// Port of inlineImageNormalizer.ts. The steps after decoding repeat the numbers
-// of the libraries inside sharp 0.34.5: scaling like libvips 8.17, PNG like
-// libspng with zlib-ng, JPEG like mozjpeg without its own optimizations, and
-// WebP with the same libwebp. So a PNG gives the same bytes. A JPEG source is
-// decoded by Go, whose samples are now and then one apart.
+// Port of inlineImageNormalizer.ts. A JPEG source is decoded by Go, whose samples
+// are now and then one apart from those of sharp.
 
 // mostPixels is what one image may have. sharp takes 268 million, which would
 // be a gigabyte here.

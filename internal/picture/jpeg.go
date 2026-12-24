@@ -5,13 +5,21 @@ import (
 	"math/bits"
 )
 
-// A baseline JPEG writer with the numbers of libjpeg-turbo, which this file is
-// based in part on: the transform of jfdctint.c, the subsampling of jcsample.c
-// and the tables of jchuff.c.
+// A baseline JPEG writer with the numbers of mozjpeg without its optimizations.
+// It is new, but these parts are based on code of mozjpeg, a fork of
+// libjpeg-turbo, and altered: the transform of jfdctint.c, the subsampling of
+// jcsample.c, the colors of jccolor.c and jccolext.c, the quality of jcparam.c,
+// the division of jcdctmgr.c, what fills up the last blocks of jcprepct.c and
+// jccoefct.c, and the making of Huffman tables of jchuff.c. NOTICE has the
+// authors, and licenses/README.ijg the terms.
 //
 //	This software is based in part on the work of the Independent JPEG Group.
+//
+//	Copyright (C) 1991-1998, Thomas G. Lane.
+//	Copyright (C) 2009-2024, D. R. Commander.
+//	Copyright (C) 2014, Mozilla Corporation.
 
-// zigzag is the order in which coefficients are written.
+// zigzag is the order in which coefficients are written (ITU-T T.81, figure A.6).
 var zigzag = [64]uint8{
 	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
 	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
@@ -19,7 +27,8 @@ var zigzag = [64]uint8{
 	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 }
 
-// The tables of the standard for quality 50, for light and for color.
+// The tables for quality 50, for light and for color (ITU-T T.81, tables K.1 and
+// K.2).
 var quantities = [2][64]int32{{
 	16, 11, 10, 16, 24, 40, 51, 61,
 	12, 12, 14, 19, 26, 58, 60, 55,
@@ -178,7 +187,7 @@ func planesOf(p *pixels, tables *[2][64]int32) (light *plane, colors [2]*plane) 
 	return light, colors
 }
 
-// convertRow makes YCbCr of RGB.
+// convertRow makes YCbCr of RGB with the factors of JFIF in 1/65536.
 func convertRow(row, y, cb, cr []uint8) {
 	n := len(row) / 3
 	y, cb, cr = y[:n], cb[:n], cr[:n]
@@ -295,8 +304,8 @@ type huffman struct {
 	}
 }
 
-// newHuffman makes the shortest codes for symbols with these counts. Ties are
-// broken like in libjpeg.
+// newHuffman makes the shortest codes for symbols with these counts, like
+// jpeg_gen_optimal_table of jchuff.c and annex K.2 of ITU-T T.81.
 func newHuffman(all *[257]int) (h huffman) {
 	var symbols, counts []int
 	all[256] = 1 // takes the code with only ones, which is not allowed
