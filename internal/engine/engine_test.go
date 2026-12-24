@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1026,6 +1027,51 @@ func TestSeveralDecisionsAtOnce(t *testing.T) {
 	w.finished("done", "done")
 	w.equal(len(w.calls), 2)
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +3\ntool: removed\ntool: User reject this tool calling without reason\ntool: removed")
+}
+
+// The previous engine hung the next answer on the one that made the calls when
+// calls were approved together, and on the first card when none was.
+func TestWhereTheAnswerToSeveralDecisionsHangs(t *testing.T) {
+	for _, c := range []struct {
+		kinds []string
+		card  int
+	}{{[]string{"approve", "reject_continue"}, -1}, {[]string{"approve", "approve"}, -1}, {[]string{"reject_continue", "reject_continue"}, 1}} {
+		t.Run(strings.Join(c.kinds, " "), func(t *testing.T) {
+			w := newWorld(t)
+			w.replies = []reply{says("", `remove {"path":"a"}`, `remove {"path":"b"}`), says("done")}
+			w.tools["remove"] = gives("removed")
+			w.start(w.request())
+			w.engine()
+			cards := event(w, (*loopv1.TurnEvent).GetApprovalRequested).GetToolMessageIds()
+			w.is(`"server"`, `SELECT intervention -> 'runtimeType' FROM message_plugins WHERE id = $1`, cards[0])
+			for i, kind := range slices.Backward(c.kinds) {
+				w.signal(fmt.Sprint(i), &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{
+					Kind: kind, ToolMessageId: cards[i], ResolutionId: "r", BatchSize: 2,
+				}}})
+				time.Sleep(50 * time.Millisecond)
+			}
+			w.finished("done", "done")
+			want := "a1"
+			if c.card >= 0 {
+				want = cards[c.card]
+			}
+			w.is(strconv.Quote(want), `SELECT to_jsonb(parent_id) FROM messages WHERE content = 'done'`)
+			w.is(`"server"`, `SELECT intervention -> 'runtimeType' FROM message_plugins WHERE id = $1`, cards[0])
+		})
+	}
+}
+
+// Most tools have no executor of their own.
+func TestACallNamesNoExecutorWhenThereIsNone(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `read {}`), says("done")}
+	w.tools["read"] = gives("x")
+	r := w.request()
+	r.Toolset.Tools[0].Executor = ""
+	w.start(r)
+	w.engine()
+	w.finished("done", "done")
+	w.is(`false`, `SELECT to_jsonb(tools -> 0 ? 'executor') FROM messages WHERE id = 'a1'`)
 }
 
 // Another window decided one call of a batch. The rest of it is open again, and

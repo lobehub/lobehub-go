@@ -59,6 +59,7 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	bodies := t.Decisions
 	t.Decisions = nil
 	answered, from := map[*card]*loopv1.SignalRequest{}, map[*card][]byte{}
+	var order []*card // as the decisions came
 	for _, body := range bodies {
 		signal, err := readSignal(body)
 		if err != nil {
@@ -69,12 +70,14 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 			if decision.GetToolMessageId() == c.Row || decision.GetToolMessageId() == "" && decision.GetActionId() == c.Action {
 				// A second one only gets here when the first was given up.
 				answered[c], from[c] = signal, body
+				order = append(slices.DeleteFunc(order, func(o *card) bool { return o == c }), c)
 			}
 		}
 	}
-	early := []*card{}
-	for _, c := range s.Cards {
-		if signal := answered[c]; signal != nil && countBatch(answered, signal.GetDecision().GetResolutionId()) < int(signal.GetDecision().GetBatchSize()) {
+	var early []*card
+	for _, c := range order {
+		decision := answered[c].GetDecision()
+		if countBatch(answered, decision.GetResolutionId()) < int(decision.GetBatchSize()) {
 			early = append(early, c)
 		}
 	}
@@ -82,6 +85,7 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 		t.Decisions = append(t.Decisions, from[c])
 		delete(answered, c)
 	}
+	order = slices.DeleteFunc(order, func(c *card) bool { return answered[c] == nil })
 	if len(answered) == 0 {
 		return false, nil
 	}
@@ -90,7 +94,9 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	t.resumed()
 	t.newRun()
 	run, ask := step{Kind: rules.StepRun, Approved: true}, step{Kind: rules.StepAsk}
-	t.Round.Next = t.Round.Answer
+	// The next answer hangs on the first card that was decided. After calls that
+	// were allowed together it hangs on the answer that made them.
+	t.Round.Next = order[0].Row
 	refused := false
 	for i, c := range s.Cards {
 		signal := answered[c]
@@ -107,14 +113,12 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 				return false, err
 			}
 		}
-		if len(answered) == 1 {
-			t.Round.Next = c.Row
-		}
 		switch decision.GetKind() {
 		case "approve":
 			call = t.approve(c, call, decision)
 			run.Calls = append(run.Calls, call)
 			run.Runs = append(run.Runs, newRunOf(c.place))
+			run.Together = run.Together || decision.GetBatchSize() > 1
 		case "answer", "skip":
 			if err := t.answerCard(c, decision); err != nil {
 				return false, err

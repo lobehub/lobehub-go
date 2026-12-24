@@ -140,7 +140,9 @@ func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*pl
 		if tool.GetSource() != "" {
 			sources.Set(id, tool.GetSource())
 		}
-		executors.Set(id, tool.GetExecutor())
+		if tool.GetExecutor() != "" {
+			executors.Set(id, tool.GetExecutor())
+		}
 	}
 	p.tools = js.Obj("tools", definitions, "enabledToolIds", enabled, "manifestMap", manifests, "sourceMap", sources, "executorMap", executors)
 	if deferred := obj(p.materials.Get("deferredManifests")); deferred != nil {
