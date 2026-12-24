@@ -52,7 +52,8 @@ if [ -z "${LOOP_TEST_DATABASE_URL:-}" ]; then
   LOOP_TEST_DATABASE_URL=postgres://postgres:test@$(docker port "$postgres" 5432/tcp)/postgres
   export LOOP_TEST_DATABASE_URL
 fi
-go test -race -count=1 -tags nodynamic ./...
+# Two packages at a time: more slow each other down until tests with a time limit fail.
+go test -race -p 2 -count=1 -tags nodynamic ./...
 # With the large images, which take too long above.
 go test -count=1 -tags nodynamic ./internal/picture/
 if [ "${1:-}" = "--images" ]; then
