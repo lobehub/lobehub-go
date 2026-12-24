@@ -978,7 +978,9 @@ func TestLongArguments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			l := w.connect()
-			done := w.start(t.Context(), request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", content)))))
+			long := request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", content))))
+			long.DeadlineMs = time.Now().Add(time.Minute).UnixMilli()
+			done := w.start(t.Context(), long)
 			call := l.next("tool_call_request")
 			l.answer(call.RequestID, `{"content":"written","success":true}`)
 			expect(t, <-done, "written", true, "")
