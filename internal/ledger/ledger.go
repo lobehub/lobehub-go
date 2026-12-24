@@ -146,9 +146,10 @@ func (l *Ledger) run(ctx context.Context, s *redis.Script, turn string, args ...
 func unexpected(status string) error { return fmt.Errorf("execution state: unexpected %q", status) }
 
 // Start stores a new turn and queues it. owner names the conversation, group
-// shares the workers fairly. A repeated start keeps the first request.
-func (l *Ledger) Start(ctx context.Context, turn, owner, group string, request []byte) (duplicate bool, err error) {
-	status, _, err := l.run(ctx, startScript, turn, digest(owner), group, request, l.cfg.Limit, l.channel())
+// shares the workers fairly. catalog is the hash of the catalog that the request
+// refers to, if any. A repeated start keeps the first request.
+func (l *Ledger) Start(ctx context.Context, turn, owner, group, catalog string, request []byte) (duplicate bool, err error) {
+	status, _, err := l.run(ctx, startScript, turn, digest(owner), group, request, l.cfg.Limit, l.channel(), catalog)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +170,9 @@ func (l *Ledger) Drop(ctx context.Context, turn string) error {
 	return err
 }
 
-const catalogTTL = 90 * 24 * time.Hour
+// catalogTTL is how long a catalog stays that no unfinished turn refers to. The
+// watchdog renews the others, and may be away for less than this.
+const catalogTTL = 7 * 24 * time.Hour
 
 func (l *Ledger) catalogKey(hash string) string {
 	return "loop:catalog:" + digest(l.cfg.Deployment) + ":" + hash
@@ -190,6 +193,29 @@ func (l *Ledger) SaveCatalog(ctx context.Context, hash string, catalog []byte) e
 	ctx, cancel := context.WithTimeout(ctx, durable.Timeout)
 	defer cancel()
 	return l.db.Set(ctx, l.catalogKey(hash), catalog, catalogTTL).Err()
+}
+
+// KeepCatalogs renews catalogs without reading them, and returns those that are
+// gone.
+func (l *Ledger) KeepCatalogs(ctx context.Context, hashes []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, durable.Timeout)
+	defer cancel()
+	kept := make([]*redis.BoolCmd, len(hashes))
+	if _, err := l.db.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i, hash := range hashes {
+			kept[i] = p.PExpire(ctx, l.catalogKey(hash), catalogTTL)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var gone []string
+	for i, hash := range hashes {
+		if !kept[i].Val() {
+			gone = append(gone, hash)
+		}
+	}
+	return gone, nil
 }
 
 func number(v any) int64 {

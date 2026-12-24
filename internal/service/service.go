@@ -125,7 +125,7 @@ func (s *Service) Start(ctx context.Context, r *connect.Request[loopv1.StartRequ
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	duplicate, err := s.Ledger.Start(ctx, start.GetTurnId(), engine.Owner(scope), engine.Group(scope), body)
+	duplicate, err := s.Ledger.Start(ctx, start.GetTurnId(), engine.Owner(scope), engine.Group(scope), start.GetToolset().GetCatalogHash(), body)
 	switch {
 	case errors.Is(err, ledger.ErrOwner):
 		return nil, refuse(connect.CodeAlreadyExists, "the turn belongs to another conversation")

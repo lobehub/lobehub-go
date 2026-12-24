@@ -120,7 +120,7 @@ func (f *fixture) play(s *Service, id string) *played {
 	f.t.Helper()
 	p := &played{f: f, id: id, at: time.Now().Add(-time.Minute).UnixMilli(), said: []any{js.Obj("role", "system", "content", "<Be> kind & brief")}}
 	p.ledger = ledger.New(f.db, ledger.Config{Deployment: f.dep, Worker: "worker"})
-	_, err := p.ledger.Start(f.ctx, id, "topic-"+id, "group", []byte("start"))
+	_, err := p.ledger.Start(f.ctx, id, "topic-"+id, "group", "", []byte("start"))
 	f.ok(err)
 	p.take(s, startOf(id))
 	return p

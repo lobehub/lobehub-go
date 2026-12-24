@@ -47,7 +47,7 @@ func run() error {
 	}
 	defer shared.Close()
 	db, turns := store.New(pool), ledger.New(shared, ledger.Config{Deployment: deployment, Worker: "watchdog-" + rand.Text()})
-	w, err := watchdog.New(watchdog.Config{Ledger: turns, Store: db, Engine: engine.New(turns, engine.Config{Store: db}), Checks: []watchdog.Check{watchdog.Traces(shared, deployment)}})
+	w, err := watchdog.New(watchdog.Config{Ledger: turns, Store: db, Engine: engine.New(turns, engine.Config{Store: db}), Checks: []watchdog.Check{watchdog.Traces(shared, deployment), watchdog.Receipts(shared, deployment)}})
 	if err != nil {
 		return err
 	}

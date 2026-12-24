@@ -114,7 +114,7 @@ func (w *world) start(id string) {
 	w.t.Helper()
 	body, err := proto.Marshal(&loopv1.StartRequest{TurnId: id, Scope: &loopv1.TurnScope{UserId: "u", TopicId: "tpc_" + id}})
 	w.ok(err)
-	_, err = w.ledger("host").Start(w.ctx, id, "topic", "u", body)
+	_, err = w.ledger("host").Start(w.ctx, id, "topic", "u", "", body)
 	w.ok(err)
 }
 
@@ -404,5 +404,109 @@ func TestTracesThatNobodyWrites(t *testing.T) {
 	ended(10 * time.Minute)
 	if alerts := scan(dog); !strings.Contains(alerts, "overdue") || dog.counters["traces_requeued_total"] != 1 {
 		t.Fatal(alerts, dog.counters)
+	}
+}
+
+// wait parks a turn without a limit.
+func (w *world) wait(id string) {
+	w.t.Helper()
+	c := w.claim(id)
+	_, err := c.Signals(w.ctx)
+	w.ok(err)
+	w.ok(c.Enter(w.ctx, "p", time.Time{}, ledger.Change{}))
+	w.ok(c.Wait(w.ctx))
+}
+
+func TestATurnWhoseOperationIsOverIsNotLeftWaiting(t *testing.T) {
+	w := newWorld(t)
+	dog := w.watchdog()
+	all := []string{"op_go_waits", "op_go_ended", "op_go_deleted", "op_go_topic", "op_go_held", "op_go_early"}
+	for _, id := range all {
+		w.turn(id, "waiting_for_human", `{"generation":1,"epoch":1}`, true)
+		if id != "op_go_early" {
+			w.wait(id)
+		}
+	}
+	w.exec(`UPDATE agent_operations SET status = 'done' WHERE id = 'op_go_ended'`)
+	w.exec(`DELETE FROM agent_operations WHERE id IN ('op_go_deleted', 'op_go_early')`)
+	w.exec(`DELETE FROM topics WHERE id = 'tpc_op_go_topic'`)
+	// A worker has this one, and finds out by itself.
+	_, err := w.ledger("host").Signal(w.ctx, ledger.Signal{Turn: "op_go_held", ID: "d", Kind: ledger.Decision, Subject: "a", Body: []byte("d")})
+	w.ok(err)
+	held := w.claim("op_go_held")
+	w.exec(`DELETE FROM agent_operations WHERE id = 'op_go_held'`)
+	rows := `SELECT string_agg(to_jsonb(o)::text, ',' ORDER BY id) FROM agent_operations o`
+	before := w.read(rows)
+	for range 2 {
+		scan(dog)
+	}
+	if n := dog.counters["orphaned_turns_total"]; n != 3 {
+		t.Fatal(n, "were found")
+	}
+	if w.read(rows) != before {
+		t.Fatal("the watchdog changed the database")
+	}
+	w.ok(held.Release(w.ctx, 0, false))
+	for _, id := range all {
+		c, err := w.ledger("worker").Take(w.ctx, id)
+		w.ok(err)
+		if (c == nil) != (id == "op_go_waits") {
+			t.Fatal(id, c)
+		}
+	}
+}
+
+func TestCatalogsStayWithTheirTurns(t *testing.T) {
+	w := newWorld(t)
+	dog, l := w.watchdog(), w.ledger("host")
+	w.ok(l.SaveCatalog(w.ctx, "used", []byte("{}")))
+	w.ok(l.SaveCatalog(w.ctx, "unused", []byte("{}")))
+	keys, err := w.db.Keys(w.ctx, "loop:catalog:*:*used").Result()
+	w.ok(err)
+	key := func(hash string) string {
+		for _, key := range keys {
+			if strings.HasSuffix(key, ":"+hash) {
+				return key
+			}
+		}
+		t.Fatal("no " + hash)
+		return ""
+	}
+	t.Cleanup(func() { w.db.Del(w.ctx, key("used"), key("unused")) })
+	_, err = l.Start(w.ctx, "op_go_1", "topic", "u", "used", []byte("start"))
+	w.ok(err)
+	w.exec(`INSERT INTO topics (id, user_id) VALUES ('tpc', 'u')`)
+	w.exec(`INSERT INTO agent_operations (id, user_id, topic_id, status) VALUES ('op_go_1', 'u', 'tpc', 'waiting_for_human')`)
+	w.wait("op_go_1")
+	for _, hash := range []string{"used", "unused"} {
+		w.ok(w.db.Expire(w.ctx, key(hash), time.Minute).Err())
+	}
+	if alerts := scan(dog); strings.Contains(alerts, "catalog") {
+		t.Fatal(alerts)
+	}
+	if ttl := w.db.TTL(w.ctx, key("used")).Val(); ttl < 24*time.Hour {
+		t.Fatal("a turn that waits loses its catalog in", ttl)
+	}
+	if ttl := w.db.TTL(w.ctx, key("unused")).Val(); ttl > time.Minute {
+		t.Fatal("kept without a turn for", ttl)
+	}
+	w.ok(w.db.Del(w.ctx, key("used")).Err())
+	if alerts := scan(dog); !strings.Contains(alerts, "catalog") {
+		t.Fatal(alerts)
+	}
+}
+
+func TestLateResultsOfDevicesThatNobodyTakes(t *testing.T) {
+	w := newWorld(t)
+	dog := w.watchdog(Receipts(w.db, w.dep))
+	prefix := durable.Prefix(w.dep, 3) + "device:"
+	w.ok(w.db.HSet(w.ctx, prefix+"callbacks", "a", "{}").Err())
+	w.ok(w.db.HSet(w.ctx, prefix+"retries", "a", mostTries-1).Err())
+	if alerts := scan(dog); strings.Contains(alerts, "receipts") || dog.gauges["receipts_waiting"] != 1 {
+		t.Fatal(alerts, dog.gauges)
+	}
+	w.ok(w.db.HSet(w.ctx, prefix+"retries", "a", mostTries).Err())
+	if alerts := scan(dog); !strings.Contains(alerts, "receipts") {
+		t.Fatal(alerts)
 	}
 }
