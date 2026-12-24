@@ -132,19 +132,10 @@ func newAxis(n int, shrink float64) *axis {
 	return a
 }
 
-// arm is set by tests with images from an arm64 machine. LobeHub runs on
-// x86-64, and that is what the code repeats everywhere. On arm64 libvips rounds
-// a product and a sum only once, which moves a sample that lies exactly between
-// two phases, and libwebp scales with 31 bits instead of 32.
-var arm = false
-
-func multiplyAdd(a, b, c float64) float64 {
-	if arm {
-		return math.FMA(a, b, c)
-	}
-	// The conversion keeps the compiler from doing the same on arm64.
-	return float64(a*b) + c
-}
+// multiplyAdd rounds twice, like libvips on x86-64, which LobeHub runs on. The
+// conversion keeps the compiler from rounding once on arm64. That would move a
+// sample that lies exactly between two phases.
+func multiplyAdd(a, b, c float64) float64 { return float64(a*b) + c }
 
 // lanczos is sharp's default kernel.
 func lanczos(x float64) float64 {

@@ -23,7 +23,12 @@ if [ "$#" -lt 4 ]; then
   tsx scripts/record-signatures.mts "$root" > "$vectors/signatures.jsonl"
   tsx scripts/record-copilot.mts "$root" > "$vectors/copilot.jsonl"
   tsx scripts/record-upstream.mts "$root" > internal/upstream/testdata/upstream.jsonl
-  tsx scripts/record-images.mts "$root" > internal/picture/testdata/images.jsonl
+  # sharp rounds differently on other machines.
+  if [ "$(node -p process.arch)" = x64 ]; then
+    tsx scripts/record-images.mts "$root" > internal/picture/testdata/images.jsonl
+  else
+    echo "Kept the recorded images, which need x86-64" >&2
+  fi
 else
   EVERY_MODEL=1 tsx scripts/record-costs.mts "$root" "$seed" 12 > "$vectors/costs.jsonl"
 fi

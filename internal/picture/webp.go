@@ -1,5 +1,38 @@
 package picture
 
+// The scaling, the chroma and the colors are translations from libwebp 1.6
+// (rescaler_utils.c, rescaler.c, upsampling.c, yuv.h and alpha_processing.c).
+//
+//	Copyright (c) 2010, Google Inc. All rights reserved.
+//
+//	Redistribution and use in source and binary forms, with or without
+//	modification, are permitted provided that the following conditions are
+//	met:
+//
+//	  * Redistributions of source code must retain the above copyright
+//	    notice, this list of conditions and the following disclaimer.
+//
+//	  * Redistributions in binary form must reproduce the above copyright
+//	    notice, this list of conditions and the following disclaimer in
+//	    the documentation and/or other materials provided with the
+//	    distribution.
+//
+//	  * Neither the name of Google nor the names of its contributors may
+//	    be used to endorse or promote products derived from this software
+//	    without specific prior written permission.
+//
+//	THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+//	"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+//	LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+//	A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+//	HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+//	SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+//	LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+//	DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+//	THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+//	(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+//	OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 import (
 	"bytes"
 	"encoding/binary"
@@ -344,36 +377,26 @@ func (s *areas) take(row []uint8) {
 }
 
 func (s *areas) give(out []uint8) {
-	n := 0
-	if arm {
-		// NEON drops the last bit of a factor, eight samples at a time.
-		n = len(out) &^ 7
-		s.giveSome(0, n, s.scaleY*uint32(-s.left)&^1, s.scaleY&^1, s.scale&^1, out)
-	}
-	s.giveSome(n, len(out), s.scaleY*uint32(-s.left), s.scaleY, s.scale, out)
-}
-
-func (s *areas) giveSome(from, to int, part, scaleY, scale uint32, out []uint8) {
-	line, sum, out := s.line[from:to], s.sum[from:to], out[from:to]
 	switch {
 	case s.higher:
 		b := fraction(uint64(-s.left), uint64(s.ySub))
 		a := 1<<32 - uint64(b)
-		for i, v := range line {
+		for i, v := range s.line {
 			if s.left != 0 {
-				v = uint32((a*uint64(v) + uint64(b)*uint64(sum[i]) + 1<<31) >> 32)
+				v = uint32((a*uint64(v) + uint64(b)*uint64(s.sum[i]) + 1<<31) >> 32)
 			}
-			out[i] = uint8(min(rounded(v, scaleY), 255))
+			out[i] = uint8(min(rounded(v, s.scaleY), 255))
 		}
 	case s.scale == 0:
-		for i, v := range sum {
-			out[i], sum[i] = uint8(v), 0
+		for i, v := range s.sum {
+			out[i], s.sum[i] = uint8(v), 0
 		}
 	default:
-		for i, v := range sum {
-			rest := uint32(uint64(line[i]) * uint64(part) >> 32)
-			out[i] = uint8(min(rounded(v-rest, scale), 255))
-			sum[i] = rest
+		part := s.scaleY * uint32(-s.left)
+		for i, v := range s.sum {
+			rest := uint32(uint64(s.line[i]) * uint64(part) >> 32)
+			out[i] = uint8(min(rounded(v-rest, s.scale), 255))
+			s.sum[i] = rest
 		}
 	}
 }

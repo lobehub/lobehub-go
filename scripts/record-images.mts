@@ -5,6 +5,9 @@
  * with the same numbers.
  *
  *   tsx scripts/record-images.mts <lobehub checkout> > images.jsonl
+ *
+ * It has to run on x86-64, for example in a container, because the libraries
+ * inside sharp round differently on arm64.
  */
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+if (process.arch !== 'x64') throw new Error('Record the images on x86-64: sharp rounds differently elsewhere.');
 const [root] = process.argv.slice(2);
 const sharp = createRequire(path.resolve(root, 'package.json'))('sharp');
 const { sharpInlineImageNormalizer } = await import(
@@ -36,8 +40,6 @@ const noise = (width: number, height: number) => {
   return sharp(data, { raw: { channels: 3, height, width } });
 };
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-// Libraries inside sharp round differently on arm64, and the test does the same then.
-const arm = process.arch === 'arm64';
 const describe = async (base64: string) => {
   const file = Buffer.from(base64, 'base64');
   const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -48,7 +50,7 @@ const record = async (name: string, mime: string, source: Buffer, maxLongEdge: n
   const image = { base64: source.toString('base64'), mimeType: mime };
   const out = await sharpInlineImageNormalizer(image, { maxBase64Bytes, maxLongEdge });
   const same = out.base64 === image.base64;
-  if (!quiet) process.stdout.write(`${JSON.stringify({ arm, kind: 'image', maxBase64Bytes, maxLongEdge, mime, name, out: { mime: out.mimeType, same, ...(await describe(out.base64)) }, ...(drawing ? { drawing } : { source: image.base64 }) })}\n`);
+  if (!quiet) process.stdout.write(`${JSON.stringify({ kind: 'image', maxBase64Bytes, maxLongEdge, mime, name, out: { mime: out.mimeType, same, ...(await describe(out.base64)) }, ...(drawing ? { drawing } : { source: image.base64 }) })}\n`);
   return out.base64.length;
 };
 

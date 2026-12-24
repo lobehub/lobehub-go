@@ -149,11 +149,9 @@ func exact(t *testing.T, source provider.Media, size image.Point) bool {
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
 func TestImagesLikeSharp(t *testing.T) {
-	defer func() { arm = false }()
 	recorded(t, func(row *js.Object) {
 		name, want := js.AsString(row.Get("name")), js.AsObject(row.Get("out"))
 		source := sourceOf(t, row)
-		arm = row.Get("arm") == true
 		out, step, err := Fit(source, number(row.Get("maxLongEdge")), number(row.Get("maxBase64Bytes")))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
