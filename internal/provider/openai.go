@@ -519,6 +519,11 @@ func (c *conversion) download(uri string, use Use, limit int) (*Media, error) {
 		message := "Fetch failed: node-fetch cannot load " + uri + ". URL scheme \"" + scheme + "\" is not supported."
 		return nil, undownloaded(errors.New(message), limit, "AgentRuntimeError")
 	}
+	// The conversion runs again for a file it lacks. To ask for another form of
+	// it as well would load the file twice.
+	if c.lacks("assets[" + uri + "]") {
+		return nil, nil
+	}
 	if c.Assets != nil {
 		asset, ok := c.Assets.Asset(uri, use)
 		switch {
