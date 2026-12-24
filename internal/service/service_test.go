@@ -202,12 +202,27 @@ func TestSignal(t *testing.T) {
 	w.equal(status("d1", decision("t1", "approve", "r1", 0)), "ACCEPTED")
 	w.equal(status("d1", decision("t1", "approve", "r1", 0)), "DUPLICATE")
 	w.equal(status("d2", decision("t1", "approve", "r1", 0)), "DUPLICATE")
+	// Sent again, it brings a plan that was worked out anew.
+	repeated := decision("t1", "approve", "r1", 0)
+	for _, prompt := range []string{"{}", `{"input":{}}`} {
+		repeated.GetDecision().Plan = &loopv1.Plan{MaterialsJson: prompt, Route: &loopv1.ModelRoute{Provider: "p", Model: "m"}}
+		w.equal(status("d1", repeated), "DUPLICATE")
+		w.equal(status("d2", repeated), "DUPLICATE")
+	}
 	w.equal(status("d3", decision("t1", "reject", "r2", 0)), `CONFLICT{"conflict":"decision:t1"}`)
 	w.equal(status("d4", decision("t2", "approve", "r3", 2)), "ACCEPTED")
 	w.equal(status("d5", decision("t2", "approve", "r4", 0)), "ACCEPTED")
 	// What the engine could not read is refused.
+	route := &loopv1.ModelRoute{Provider: "p", Model: "m"}
+	planned := func(next *loopv1.Plan) *loopv1.SignalRequest {
+		m := decision("t3", "approve", "r", 0)
+		m.GetDecision().Plan = next
+		return m
+	}
 	for i, bad := range []*loopv1.SignalRequest{
 		{}, decision("", "approve", "r", 0), decision("t3", "maybe", "r", 0), decision("t3", "answer", "r", 0), decision("t3", "approve", "", 2),
+		planned(&loopv1.Plan{}), planned(&loopv1.Plan{Route: route, MaterialsJson: "[]"}), planned(&loopv1.Plan{Route: route, Toolset: &loopv1.Toolset{DefinitionsJson: "{}"}}),
+		planned(&loopv1.Plan{Route: route, Toolset: &loopv1.Toolset{CatalogHash: "x"}}), planned(&loopv1.Plan{Route: route, Toolset: &loopv1.Toolset{Tools: []*loopv1.Tool{{Identifier: "x"}}}}),
 		{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{DispatchId: "d", MaterialsPatchJson: "[1]"}}},
 		{Kind: &loopv1.SignalRequest_ToolResult{ToolResult: &loopv1.ToolResult{DispatchId: "d", StateJson: "{"}}},
 		{Kind: &loopv1.SignalRequest_SwitchModel{SwitchModel: &loopv1.SwitchModel{Route: &loopv1.ModelRoute{Provider: "p"}}}},

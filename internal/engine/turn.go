@@ -99,6 +99,13 @@ func (t *turn) load(ctx context.Context) error {
 	if t.Recorder != nil {
 		t.record = t.Recorder.Open(start)
 	}
+	if saved := t.claim.Parts[renewedPart]; saved != nil {
+		next := &loopv1.Plan{}
+		if err := proto.Unmarshal(saved, next); err != nil {
+			return unreadable(err)
+		}
+		t.plan.start = renewed(start, next)
+	}
 	if saved := t.claim.Parts[planPart]; saved != nil {
 		if err := unmarshal(saved, &t.amend); err != nil {
 			return unreadable(err)
@@ -111,7 +118,15 @@ func (t *turn) load(ctx context.Context) error {
 		return err
 	}
 	if t.claim.Parts[basePart] == nil {
-		t.talk.Base = list(t.plan.input().Get("messages"))
+		first := t.plan.materials
+		if t.plan.start != start {
+			// Only the start has the conversation.
+			var err error
+			if first, err = parseObject(start.GetContext().GetMaterialsJson(), "materials"); err != nil {
+				return unreadable(err)
+			}
+		}
+		t.talk.Base = list(obj(first.Get("input")).Get("messages"))
 	}
 	if t.Next == "" {
 		t.activate()
@@ -126,8 +141,28 @@ func (t *turn) load(ctx context.Context) error {
 	return nil
 }
 
-// activate restores the tools that earlier turns activated.
+// renew goes on with what a run started now would get. The previous engine
+// started one after every decision. What changed the plan before is part of it.
+func (t *turn) renew(ctx context.Context, next *loopv1.Plan) error {
+	encoded, err := proto.Marshal(next)
+	if err != nil {
+		return err
+	}
+	t.change.Set[renewedPart] = encoded
+	t.plan.start, t.amend = renewed(t.plan.start, next), amendment{Model: t.amend.Model}
+	if err = t.keepPlan(); err != nil {
+		return err
+	}
+	if err = t.replan(ctx); err != nil {
+		return err
+	}
+	t.activate()
+	return nil
+}
+
+// activate restores the tools that were activated before the run.
 func (t *turn) activate() {
+	t.Activated = nil
 	manifests := obj(t.plan.tools.Get("manifestMap"))
 	for _, tool := range list(t.plan.materials.Get("activatedStepTools")) {
 		t.Activated = append(t.Activated, obj(tool).With("manifest", manifests.Get(str(obj(tool).Get("id")))))
@@ -377,28 +412,17 @@ func (t *turn) apply(ctx context.Context, signal *loopv1.SignalRequest, from led
 		}
 	case *loopv1.SignalRequest_Decision:
 		t.Decisions = append(t.Decisions, body)
+		if kind.Decision.GetPlan() != nil && t.amend.Model != nil {
+			// The plan knows the model that was chosen before. One that is
+			// chosen from now on counts after it.
+			t.amend.Model = nil
+			return t.keepPlan()
+		}
 	case *loopv1.SignalRequest_ToolResult:
 		t.received(kind.ToolResult.GetDispatchId(), body)
 		return t.amended(ctx, kind.ToolResult.GetMaterialsPatchJson())
 	case *loopv1.SignalRequest_ToolInput:
 		t.received(kind.ToolInput.GetDispatchId(), body)
-	case *loopv1.SignalRequest_PlanUpdate:
-		update := kind.PlanUpdate
-		for _, tool := range update.GetTools() {
-			if t.amend.Tools == nil {
-				t.amend.Tools = map[string]*loopv1.Tool{}
-			}
-			t.amend.Tools[tool.GetIdentifier()] = tool
-			delete(t.amend.Removed, tool.GetIdentifier())
-		}
-		for _, id := range update.GetRemovedToolIds() {
-			if t.amend.Removed == nil {
-				t.amend.Removed = map[string]bool{}
-			}
-			t.amend.Removed[id] = true
-			delete(t.amend.Tools, id)
-		}
-		return t.amended(ctx, update.GetMaterialsPatchJson())
 	}
 	return nil
 }

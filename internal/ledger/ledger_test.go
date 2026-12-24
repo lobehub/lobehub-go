@@ -283,7 +283,7 @@ func TestSignalsAreOrderedAndOnce(t *testing.T) {
 	if r := f.signal(l, one, Accepted, ""); r.Seq != 1 {
 		t.Fatalf("seq %d", r.Seq)
 	}
-	f.signal(l, Signal{Turn: "t", ID: "2", Kind: Update, Body: []byte("two")}, Accepted, "")
+	f.signal(l, Signal{Turn: "t", ID: "2", Kind: Switch, Body: []byte("two")}, Accepted, "")
 	if r := f.signal(l, one, Duplicate, ""); r.Seq != 1 {
 		t.Fatalf("seq %d", r.Seq)
 	}
@@ -432,7 +432,7 @@ func TestActionsAndDispatchesAreAnsweredOnce(t *testing.T) {
 		return Signal{Turn: "t", ID: id, Kind: Result, Subject: "call", Body: []byte(body), Grant: grant}
 	}
 	f.signal(l, result("r1", "forged", "guess"), Conflict, "grant")
-	f.signal(l, Signal{Turn: "t", ID: "u", Kind: Update, Subject: "call"}, Accepted, "")
+	f.signal(l, Signal{Turn: "t", ID: "u", Kind: Switch, Subject: "call"}, Accepted, "")
 	f.signal(l, result("r2", "done", grant), Accepted, "")
 	f.signal(l, result("r3", "done", grant), Duplicate, "")
 	f.signal(l, result("r4", "other", grant), Conflict, "result:call")

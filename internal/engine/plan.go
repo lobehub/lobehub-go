@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"google.golang.org/protobuf/proto"
+
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
 	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/rules"
@@ -40,9 +42,7 @@ type amendment struct {
 	Materials object             `json:"materials,omitempty"`
 	Route     *loopv1.ModelRoute `json:"route,omitempty"`
 	// Definitions replace the ones offered at the start.
-	Definitions js.Array                `json:"definitions,omitempty"`
-	Tools       map[string]*loopv1.Tool `json:"tools,omitempty"`
-	Removed     map[string]bool         `json:"removed,omitempty"`
+	Definitions js.Array `json:"definitions,omitempty"`
 	// Approval is what a person set for later calls when they allowed one.
 	Approval *loopv1.Approval `json:"approval,omitempty"`
 	// Model waits for the next request.
@@ -101,6 +101,22 @@ func (p *plan) tellDevice() {
 	p.materials.Set("input", p.input().With("contextReplay", replay.With("runtimeContext", next)))
 }
 
+// renewed is a start as if the turn began with next. The conversation and what
+// is not in next stay.
+func renewed(start *loopv1.StartRequest, next *loopv1.Plan) *loopv1.StartRequest {
+	out := proto.CloneOf(start)
+	out.Toolset, out.Route, out.Fallbacks, out.Compression = next.GetToolset(), next.GetRoute(), nil, next.GetCompression()
+	if out.Context == nil {
+		out.Context = &loopv1.TurnContext{}
+	}
+	out.Context.MaterialsJson = next.GetMaterialsJson()
+	if out.Limits == nil {
+		out.Limits = &loopv1.TurnLimits{}
+	}
+	out.Limits.MaxSteps, out.Limits.ResultMaxLength = next.GetMaxSteps(), next.GetResultMaxLength()
+	return out
+}
+
 func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*plan, error) {
 	p := &plan{start: start, route: start.GetRoute(), known: map[string]*loopv1.Tool{}}
 	var err error
@@ -129,33 +145,14 @@ func newPlan(start *loopv1.StartRequest, catalog object, change *amendment) (*pl
 	if change.Definitions != nil {
 		definitions = []any(change.Definitions)
 	}
-	tools := []*loopv1.Tool{}
-	for _, tool := range set.GetTools() {
-		if replaced := change.Tools[tool.GetIdentifier()]; replaced != nil {
-			tool = replaced
-		}
-		tools = append(tools, tool)
-		p.known[tool.GetIdentifier()] = tool
-	}
-	for id, tool := range change.Tools {
-		if p.known[id] == nil {
-			tools = append(tools, tool)
-			p.known[id] = tool
-		}
-	}
 	manifests, sources, executors := js.Obj(), js.Obj(), js.Obj()
 	enabled := []any{}
 	for _, id := range set.GetEnabledIds() {
-		if !change.Removed[id] {
-			enabled = append(enabled, id)
-		}
+		enabled = append(enabled, id)
 	}
-	for _, tool := range tools {
+	for _, tool := range set.GetTools() {
 		id := tool.GetIdentifier()
-		if change.Removed[id] {
-			delete(p.known, id)
-			continue
-		}
+		p.known[id] = tool
 		manifest := obj(catalog.Get(id))
 		if tool.GetManifestJson() != "" {
 			if manifest, err = parseObject(tool.GetManifestJson(), "manifest of "+id); err != nil {

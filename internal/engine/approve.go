@@ -93,6 +93,14 @@ func (t *turn) decide(ctx context.Context, at int) (bool, error) {
 	s.Done = true
 	t.resumed()
 	t.newRun()
+	for _, c := range slices.Backward(order) {
+		if next := answered[c].GetDecision().GetPlan(); next != nil {
+			if err := t.renew(ctx, next); err != nil {
+				return false, err
+			}
+			break
+		}
+	}
 	run, ask := step{Kind: rules.StepRun, Approved: true}, step{Kind: rules.StepAsk}
 	// The next answer hangs on the first card that was decided. After calls that
 	// were allowed together it hangs on the answer that made them.

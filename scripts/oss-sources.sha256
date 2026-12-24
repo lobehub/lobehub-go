@@ -1,5 +1,5 @@
 1942232c1681e3330a6ec461fef47f9d69a0364221029b71a9e2c97043342fa5  lobehub/loop/schema.sql
 34be84794723be322453f058c35b4ac98f005a3b59874c65fc496c3ccef1aa8e  lobehub/loop/v1/host.proto
 88598b6d40e65263be5161de5e61bc3830ca623fc134e64304b446a140217592  lobehub/loop/v1/input.proto
-0e788835cdfe9e706fc93eca9d9fa2533354bdec2e9c066d968f7162c231f4a1  lobehub/loop/v1/signal.proto
+2c18d0a46039c71ed1ee829e47984d1f398cdeea54cbc8f2ab6f0035b96d88c5  lobehub/loop/v1/signal.proto
 0cbd56af6b7b5762579f57054c0e17e9e0abd997414ba1781ac9898f5ba84cfd  lobehub/loop/v1/turn.proto

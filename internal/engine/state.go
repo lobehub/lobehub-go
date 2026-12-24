@@ -204,8 +204,10 @@ const (
 	writesPart = "writes"
 	basePart   = "base"
 	planPart   = "plan"
-	rowPrefix  = "row:"
-	fixPrefix  = "fix:"
+	// renewedPart is the last loopv1.Plan that came with a decision.
+	renewedPart = "renewed"
+	rowPrefix   = "row:"
+	fixPrefix   = "fix:"
 )
 
 func rowPart(i int) string { return fmt.Sprintf("%s%08d", rowPrefix, i) }
