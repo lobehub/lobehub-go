@@ -1,7 +1,7 @@
 package picture
 
 // The conversion is a translation of parts of Little CMS 2.17 (cmsopt.c,
-// cmsgamma.c and cmsintrp.c).
+// cmsgamma.c, cmsintrp.c and lcms2_internal.h). The reading of profiles is new.
 //
 //	Copyright (c) 1998-2024 Marti Maria Saguer
 //
@@ -74,7 +74,8 @@ func (c *conversion) on(source raster[uint8]) raster[uint8] {
 	return source
 }
 
-// The sRGB profile of libvips, in 1/65536: a color a column, and its curve.
+// The numbers of the sRGB profile that libvips brings, in 1/65536: a color a
+// column, and its curve. The profile is marked as CC0.
 var (
 	sRGBColors = [3][3]float64{{28576, 25238, 9376}, {14578, 46985, 3973}, {911, 6362, 46788}}
 	sRGBCurve  = []float64{157289, 62119, 3417, 5072, 2651}

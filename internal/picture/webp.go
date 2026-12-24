@@ -2,6 +2,7 @@ package picture
 
 // The scaling, the chroma and the colors are translations from libwebp 1.6
 // (rescaler_utils.c, rescaler.c, upsampling.c, yuv.h and alpha_processing.c).
+// NOTICE has the years of each file. The reading of the file is new.
 //
 //	Copyright (c) 2010, Google Inc. All rights reserved.
 //
@@ -54,8 +55,9 @@ type webpFrame struct {
 	alpha, scales bool        // scales: every frame has the size of the canvas
 }
 
-// decodeWebP reads a file. The size is the one that was checked, because a
-// file may have a second header.
+// decodeWebP reads a file. When there is an alpha channel, and when an animation
+// can be scaled as it is read, is decided like in libvips. The size is the one
+// that was checked, because a file may have a second header.
 func decodeWebP(data []byte, width, height int) (*webpFrame, error) {
 	frame := &webpFrame{size: image.Pt(width, height), scales: true}
 	moving, first := false, []byte(nil)

@@ -9,6 +9,15 @@ import (
 	"math/bits"
 )
 
+// How the rows of a JPEG get their colors (colorRow and colorRows) is based on
+// jdsample.c and jdcolor.c of mozjpeg, a fork of libjpeg-turbo, and altered.
+// NOTICE has the authors, and licenses/README.ijg the terms.
+//
+//	This software is based in part on the work of the Independent JPEG Group.
+//
+//	Copyright (C) 1991-1997, Thomas G. Lane.
+//	Copyright (C) 2009-2022, D. R. Commander.
+
 // loaded is a decoded image with 8 or 16 bits a sample. It has one band when it
 // is gray, three with colors, and four when the file has an alpha channel, even
 // one that hides nothing.
@@ -191,7 +200,7 @@ func opaque(out, data []uint8) {
 	}
 }
 
-// colorRows converts the planes of a JPEG with the numbers of libjpeg.
+// colorRows converts the planes of a JPEG with the factors of JFIF in 1/65536.
 func colorRows(m *image.YCbCr) func(y int, out []uint8) {
 	width := m.Rect.Dx()
 	cb, cr := make([]uint8, width+1), make([]uint8, width+1)
