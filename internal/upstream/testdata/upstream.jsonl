@@ -806,6 +806,10 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"LocationNotSupportError"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"WorkspaceModelRestricted"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"WorkspaceModelRestricted"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"WorkspaceFrozenByAdmin"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"WorkspaceFrozenByAdmin"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"WorkspaceFrozenByRiskControl"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"WorkspaceFrozenByRiskControl"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"InsufficientQuota"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"InsufficientQuota"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"FreePlanLimit"},"kind":"fallback","stop":false}
@@ -814,6 +818,22 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"InsufficientBudgetForModel"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"SubscriptionPlanLimit"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"SubscriptionPlanLimit"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"InsufficientBudgetForAgentRunFee"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"InsufficientBudgetForAgentRunFee"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"WorkspaceSubscriptionInactive"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"WorkspaceSubscriptionInactive"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareSpendLimitExceeded"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareSpendLimitExceeded"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareFundingExhausted"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareFundingExhausted"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareMessageLimitExceeded"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareMessageLimitExceeded"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareFileStorageExceeded"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareFileStorageExceeded"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ManagedDeviceEnded"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ManagedDeviceEnded"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ManagedDeviceFrozen"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ManagedDeviceFrozen"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"RateLimitExceeded"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"RateLimitExceeded"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ProviderServiceUnavailable"},"kind":"fallback","stop":false}
@@ -824,6 +844,8 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"OllamaServiceUnavailable"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ComfyUIServiceUnavailable"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ComfyUIServiceUnavailable"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"AgentConcurrencyLimitExceeded"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"AgentConcurrencyLimitExceeded"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ModelNotFound"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ModelNotFound"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ExceededContextWindow"},"kind":"fallback","stop":true}
@@ -842,6 +864,16 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"InputFileTooLarge"},"kind":"fallback","stop":true}
 {"failure":{"errorType":"LobeHubModelDeprecated"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"LobeHubModelDeprecated"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"SharePromptTooLong"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"SharePromptTooLong"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareAttachmentTooLarge"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareAttachmentTooLarge"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareHeterogeneousAgentUnsupported"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareHeterogeneousAgentUnsupported"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"AgentShareProviderNotSupported"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"AgentShareProviderNotSupported"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ChannelAttachmentUnavailable"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ChannelAttachmentUnavailable"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ContentModeration"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ContentModeration"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ProviderNetworkError"},"kind":"fallback","stop":false}
@@ -854,6 +886,8 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ClientLlmTimeout"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ProviderStreamInterrupted"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ProviderStreamInterrupted"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ShareHeteroDeviceUnavailable"},"kind":"fallback","stop":false}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ShareHeteroDeviceUnavailable"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"StreamChunkError"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"StreamChunkError"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"OperationInactivityTimeout"},"kind":"fallback","stop":false}
@@ -902,6 +936,8 @@
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ModelEmptyCompletion"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"ModelRefusal"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"ModelRefusal"},"kind":"fallback","stop":false}
+{"failure":{"errorType":"ModelOutputLimitReached"},"kind":"fallback","stop":true}
+{"failure":{"error":{"message":"quota","status":429},"errorType":"ModelOutputLimitReached"},"kind":"fallback","stop":true}
 {"failure":{"errorType":"InvalidOllamaArgs"},"kind":"fallback","stop":false}
 {"failure":{"error":{"message":"quota","status":429},"errorType":"InvalidOllamaArgs"},"kind":"fallback","stop":false}
 {"failure":{"errorType":"InvalidComfyUIArgs"},"kind":"fallback","stop":false}
@@ -1190,6 +1226,6 @@
 {"failure":{"error":{"message":"invalid","other":"request"},"errorType":"ProviderBizError","provider":"openai"},"kind":"fallback","stop":false}
 {"failure":{"error":null,"errorType":"ProviderBizError","provider":"openai"},"kind":"fallback","stop":false}
 {"failure":{"error":"invalid request","errorType":"ProviderBizError","provider":"openai"},"kind":"fallback","stop":true}
-{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"ddf418aaeb62bd464f878bcb:1eb5be6dd5723d7a402d2bb3315d5b89:ca1d17229983d12f70e8e48b4e2f75f67525263cf7ed1abfcd87b74ecbea1f4c85598f00af72c7cf113e0fbeb1787249e8d7aed774","secret":"EBAQEBAQEBAQEBAQEBAQEA=="}
-{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"8742682dd747baebc8efb209:a408ca7e576a3a35923d61f2f4a8ebe5:6c946e520a9a33fb616daae6b838c11c7dedeb2ae7c2e27fca412465d1ce27a36363e52a705ffa0e1ac8769e762f1b4d32fb5b0db2","secret":"GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY"}
-{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"8dfeead1498eb9f5a53ebae4:44f974b02de0cb2fd6a58a27ae4a1fa5:e2df551689d1d344e1f9b777760f9a7d1027be7ac5d6f02c4a4bdbd5292ec8d7f31374b303baf1df4ea2273de4ae8e36795ee9edda","secret":"ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA="}
+{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"64b927a24b0147309a59ea9f:bab5718bd89b1a4eda4a461849302cf7:a032bdc3b8aa54351fbfb822a8c465d30d14023ba66094826dc27e9ff86b9ca255ef54833ecf89946ef94c146ec2a531831d8a1ca8","secret":"EBAQEBAQEBAQEBAQEBAQEA=="}
+{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"17b257d3a489d9a5cbd9c35d:704f2f106d157072c6301e7a2eec367d:b64764ae1de350f9830583369f028fe9c58053b30ed26baf5c6185ab814f33fb8525e0f8f2840ad3b38468cbbf53669cee1d3416e8","secret":"GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY"}
+{"fields":"{\"apiKey\":\"fake-密钥-🔑\",\"baseURL\":\"http://x/\\\"\"}","kind":"vault","sealed":"f10efa63aa3d7b280809dc09:ddb8a52d8aad5f0f909897581466d24f:61e1a621af557502d787b2af35dc91ec795c448f16183f96d0966fddd43a09f69895b994918f2302136396508153d840b2a6927bd4","secret":"ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA="}

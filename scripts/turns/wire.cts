@@ -5,6 +5,8 @@ type Any = any;
 interface Reply {
   /** Ends the stream with an error after what was said so far. */
   cut?: { message: string; type: string };
+  /** The provider stops because it may not write more. */
+  full?: boolean;
   /** The provider refuses with this status and body. */
   refuse?: { body: Any; status: number };
   text?: string;
@@ -52,7 +54,7 @@ const anthropic = (r: Reply, id: string, model: string) => {
     block({ id: tool.id, input: {}, name: tool.name, type: 'tool_use' }, halves(tool.args).map((partial_json) => ({ partial_json, type: 'input_json_delta' })));
   if (r.cut) return stream([...events, { error: r.cut, type: 'error' }], true);
   events.push(
-    { delta: { stop_reason: r.tools?.length ? 'tool_use' : 'end_turn' }, type: 'message_delta', usage: { output_tokens: r.usage.output } },
+    { delta: { stop_reason: r.full ? 'max_tokens' : r.tools?.length ? 'tool_use' : 'end_turn' }, type: 'message_delta', usage: { output_tokens: r.usage.output } },
     { type: 'message_stop' },
   );
   return stream(events, true);
@@ -69,7 +71,7 @@ const chat = (r: Reply, id: string, model: string) => {
     for (const part of rest) events.push(chunk({ tool_calls: [{ function: { arguments: part }, index }] }));
   });
   if (r.cut) return stream([...events, { error: r.cut }], false);
-  events.push(chunk({}, r.tools?.length ? 'tool_calls' : 'stop'), {
+  events.push(chunk({}, r.full ? 'length' : r.tools?.length ? 'tool_calls' : 'stop'), {
     choices: [], created: 1, id, model, object: 'chat.completion.chunk',
     usage: {
       completion_tokens: r.usage.output, prompt_tokens: r.usage.input, total_tokens: r.usage.input + r.usage.output,
@@ -123,13 +125,13 @@ const responses = (r: Reply, id: string, model: string) => {
   if (r.cut) return stream([...events, { code: r.cut.type, message: r.cut.message, type: 'error' }], true);
   events.push({
     response: {
-      ...base, output, status: 'completed',
+      ...base, output, status: r.full ? 'incomplete' : 'completed', ...(r.full && { incomplete_details: { reason: 'max_output_tokens' } }),
       usage: {
         input_tokens: r.usage.input, input_tokens_details: { cached_tokens: r.usage.cached ?? 0 }, output_tokens: r.usage.output,
         output_tokens_details: { reasoning_tokens: 0 }, total_tokens: r.usage.input + r.usage.output,
       },
     },
-    type: 'response.completed',
+    type: r.full ? 'response.incomplete' : 'response.completed',
   });
   return stream(events, true);
 };
@@ -158,7 +160,7 @@ const google = (r: Reply, id: string, model: string) => {
       ),
     );
   if (r.cut) return stream([...events, { error: { code: 503, message: r.cut.message, status: 'UNAVAILABLE' } }], false);
-  events.push(chunk([{ text: '' }], 'STOP'));
+  events.push(chunk([{ text: '' }], r.full ? 'MAX_TOKENS' : 'STOP'));
   return stream(events, false);
 };
 

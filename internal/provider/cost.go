@@ -3,6 +3,7 @@ package provider
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lobehub/lobehub-go/internal/js"
@@ -38,6 +39,14 @@ type costContext struct {
 
 func number(usage *js.Object, key string) float64 {
 	return js.ToNumber(js.Coalesce(usage.Get(key), 0.0))
+}
+
+// defined is a count that is 0 when it is left out.
+func defined(usage *js.Object, key string) float64 {
+	if value := usage.Get(key); !js.IsUndefined(value) {
+		return js.ToNumber(value)
+	}
+	return 0
 }
 
 func hasNumber(usage *js.Object, key string) bool { _, ok := isNumber(usage.Get(key)); return ok }
@@ -281,6 +290,37 @@ func lookupRate(unit, usage *js.Object, ttl string) float64 {
 	return rate
 }
 
+// weighedCacheWrites is weighCacheWriteTokens: cache writes counted in those of
+// 5 minutes. One for an hour costs 2 times the input price instead of 1.25.
+func weighedCacheWrites(usage *js.Object) float64 {
+	ratio := 2 / 1.25 // a variable, to round like JavaScript
+	// Without the conversion some processors would round the sum only once.
+	return defined(usage, "inputWriteCacheTokens") + float64(defined(usage, "inputWriteCacheTokens1h")*(ratio-1))
+}
+
+type cachePortion struct {
+	tokens float64
+	ttl    string
+}
+
+// cachePortions is resolveLookupPortions: a card can have a price for each
+// cache lifetime.
+func cachePortions(unit, usage *js.Object, quantity float64, ttl string) []cachePortion {
+	lookup := js.AsObject(unit.Get("lookup"))
+	params, _ := js.AsArray(lookup.Get("pricingParams"))
+	hour := usage.Get("inputWriteCacheTokens1h")
+	if unit.Get("name") != "textInput_cacheWrite" || js.IsUndefined(hour) || !slices.Contains(params, any("ttl")) {
+		return []cachePortion{{quantity, ttl}}
+	}
+	if !js.AsObject(lookup.Get("prices")).Has("1h") {
+		return []cachePortion{{weighedCacheWrites(usage), defaultCacheTTL}}
+	}
+	tokens := js.ToNumber(hour)
+	return slices.DeleteFunc([]cachePortion{{quantity - tokens, defaultCacheTTL}, {tokens, "1h"}}, func(p cachePortion) bool {
+		return !(p.tokens > 0)
+	})
+}
+
 // chatCost reports false when the price of the call cannot be known.
 func chatCost(pricing, usage *js.Object, ttl string) (float64, bool) {
 	units, _ := js.AsArray(pricing.Get("units"))
@@ -309,28 +349,36 @@ func chatCost(pricing, usage *js.Object, ttl string) (float64, bool) {
 		if !ok {
 			continue
 		}
-		credits := 0.0
+		// Only lookup cards have a price for writes that last an hour.
+		priced := quantity
+		if unit.Get("name") == "textInput_cacheWrite" {
+			priced = weighedCacheWrites(usage)
+		}
+		charge := func(credits float64) {
+			if pricing.Get("currency") == "CNY" {
+				credits /= usdToCNY
+			}
+			total += math.Ceil(credits)
+		}
 		switch unit.Get("strategy") {
 		case "fixed":
 			if kind := unit.Get("unit"); kind != "millionTokens" && kind != "millionCharacters" {
 				throw("Error", "Unsupported chat pricing unit: "+js.ToString(kind))
 			}
-			credits = quantity * js.ToNumber(unit.Get("rate"))
+			charge(priced * js.ToNumber(unit.Get("rate")))
 		case "tiered":
-			if !(quantity <= 0) {
-				tier := quantity
+			if !(priced <= 0) {
+				tier := priced
 				if n := js.Coalesce(usage.Get("totalInputTokens"), usage.Get("inputTextTokens")); !js.Nullish(n) {
 					tier = js.ToNumber(n)
 				}
-				credits = quantity * tieredRate(unit, tier)
+				charge(priced * tieredRate(unit, tier))
 			}
 		case "lookup":
-			credits = quantity * lookupRate(unit, usage, ttl)
+			for _, portion := range cachePortions(unit, usage, quantity, ttl) {
+				charge(portion.tokens * lookupRate(unit, usage, portion.ttl))
+			}
 		}
-		if pricing.Get("currency") == "CNY" {
-			credits /= usdToCNY
-		}
-		total += math.Ceil(credits)
 	}
 	return math.Ceil(total) / creditsPerDollar, true
 }

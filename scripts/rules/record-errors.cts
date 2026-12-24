@@ -5,7 +5,7 @@ const { CODE_ALIASES, ERROR_CODE_SPECS } = loadInternals('packages/model-runtime
 const { ServerLLMTransport } = load('apps/server/src/modules/AgentRuntime/adapters/ServerLLMTransport.ts');
 const { ModelEmptyError } = load('packages/model-runtime/src/errors/modelEmptyCompletion.ts');
 const { executeToolWithRetry, getLLMRetryDelayMs, shouldRetryLLM } = load('packages/agent-runtime/src/utils/runtimeRetry.ts');
-const { normalizeExecutionError, settleFailedResult } = load('apps/server/src/services/toolExecution/normalizeExecutionError.ts');
+const { ToolExecutionService, normalizeExecutionError } = loadInternals('apps/server/src/services/toolExecution/index.ts', ['ToolExecutionService', 'normalizeExecutionError']);
 const { truncateToolResult } = load('packages/prompts/src/toolResult/index.ts');
 const policy = new ServerLLMTransport({ operationId: 'op', stepIndex: 0 }).retryPolicy;
 
@@ -42,7 +42,11 @@ const toolFailure = () => pick([
   exception, () => pick(MESSAGES), () => pick([null, undefined, '']),
 ])();
 // The raw error stays in the result as it was.
-const settle = (result: any) => ({ ...settleFailedResult(result), ...('errorData' in result && { errorData: undefined }) });
+const settle = async (result: any) => {
+  const service = new ToolExecutionService({ builtinToolsExecutor: { execute: async () => ({ ...result, success: false }) } });
+  const { executionTime, success, ...settled } = await service.executeTool({ apiName: 'run', identifier: 'x', type: 'builtin' }, { skipResultTruncation: true });
+  return { ...settled, ...('errorData' in result && { errorData: undefined }) };
+};
 const LONG = ['x'.repeat(4005), `${'line\n'.repeat(900)}end`, `${'é'.repeat(3999)}😀tail\nmore`, `a\n${'b'.repeat(5000)}\nc`, 'y'.repeat(4000), 'y'.repeat(4001), `${'z'.repeat(3999)}\n${'w'.repeat(4001)}`];
 
 (async () => {

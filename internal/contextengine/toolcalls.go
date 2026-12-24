@@ -19,9 +19,10 @@ func isPending(message object) bool {
 
 // callName is the name the model knows a tool by.
 func (e *engine) callName(tool object) string {
-	identifier := text(tool.Get("identifier"))
-	if name, ok := e.params.renamed.Get(identifier).(string); ok {
-		identifier = name
+	identifier := e.params.current(text(tool.Get("identifier")))
+	if identifier == "lobe-skills" {
+		// Renamed before LobeHub listed what it renames.
+		identifier = "builtin-skills"
 	}
 	return e.toolName(identifier, text(tool.Get("apiName")), js.AsString(tool.Get("type")))
 }
@@ -456,12 +457,10 @@ func (e *engine) agentSenders(s *state) *state {
 // cleanMessages is MessageCleanupProcessor: only what a request may hold is
 // left.
 func cleanMessages(s *state) *state {
-	ids := make([]any, len(s.messages))
 	s = s.clone()
 	cleaned := 0
 	for i, item := range s.messages {
 		message := obj(item)
-		ids[i] = message.Get("id")
 		next := js.Obj("content", message.Get("content"))
 		switch role(message) {
 		case "system", "user":
@@ -481,5 +480,5 @@ func cleanMessages(s *state) *state {
 		s.messages[i] = next
 		cleaned++
 	}
-	return marks("sourceMessageIds", ids, "messageCleanup", js.Obj("cleanedCount", float64(cleaned), "totalMessages", float64(len(s.messages))))(s)
+	return marks("messageCleanup", js.Obj("cleanedCount", float64(cleaned), "totalMessages", float64(len(s.messages))))(s)
 }

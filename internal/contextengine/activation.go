@@ -230,11 +230,13 @@ func isActivation(message object) bool {
 		plugin.Get("identifier") == activator && plugin.Get("apiName") == "activateTools"
 }
 
-func activatedToolIDs(state any) []string {
+// activatedToolIDs names the tools as they are now: one activated under a former
+// name still is.
+func (e *engine) activatedToolIDs(state any) []string {
 	var ids []string
 	for _, tool := range list(obj(state).Get("activatedTools")) {
 		if id := obj(tool).Get("identifier"); js.Truthy(id) {
-			ids = append(ids, text(id))
+			ids = append(ids, e.params.current(text(id)))
 		}
 	}
 	return ids
@@ -276,7 +278,7 @@ func (e *engine) anchorActivations(s *state) *state {
 			continue
 		}
 		var activated []any
-		for _, id := range activatedToolIDs(message.Get("pluginState")) {
+		for _, id := range e.activatedToolIDs(message.Get("pluginState")) {
 			if manifest := remaining.byID[id]; len(list(manifest.Get("api"))) > 0 {
 				remaining.remove(id)
 				activated = append(activated, manifest)
@@ -400,7 +402,7 @@ func (e *engine) replayedActivations(messages []any, own object, manifests []any
 		}
 		var names []any
 		revisions := js.Obj()
-		for _, id := range activatedToolIDs(message.Get("pluginState")) {
+		for _, id := range e.activatedToolIDs(message.Get("pluginState")) {
 			manifest := remaining.byID[id]
 			if manifest == nil {
 				continue

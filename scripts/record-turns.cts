@@ -243,6 +243,11 @@ const scenarios: Record<string, () => Omit<Talk, 'model' | 'name'>> = {
   retries: () => ({ turns: [
     { steps: [{ refuse: { body: { error: { message: 'overloaded', type: 'overloaded_error' } }, status: 529 } }, { cut: { message: 'overloaded', type: 'overloaded_error' }, text: 'Half an' }, says('', call(read))] }, { steps: [{ text: '' }, { text: 'Now.' }] }, {},
   ] }),
+  // Nothing but thinking, shown or not, is not an answer. What was shown stays.
+  'output-limit': () => ({ turns: [
+    { steps: [says('', call(read)), { full: true, thinking: 'It could be one thing. Or another.' }] }, { steps: [{ full: true, text: '' }] }, { steps: [{ full: true, text: ' ', thinking: 'Hm.' }] },
+    { steps: [{ full: true, text: 'The first half', thinking: 'Hm.' }] }, {},
+  ] }),
   fails: () => ({ turns: [{ steps: [says('', call(read)), { refuse: { body: { error: { message: 'bad request', type: 'invalid_request_error' } }, status: 400 } }] }, {}] }),
 };
 

@@ -14,7 +14,6 @@ var texts = func() (t struct {
 	GroupContext        string   `json:"groupContext"`
 	InlineVisuals       string   `json:"inlineVisuals"`
 	NoReplyReasons      []string `json:"noReplyReasons"`
-	PageAgent           string   `json:"pageAgent"`
 	Providers           []string `json:"providers"`
 	SandboxSessionFiles string   `json:"sandbox_session_files"`
 	SandboxWorkspace    string   `json:"sandbox_workspace"`

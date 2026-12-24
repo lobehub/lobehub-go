@@ -221,8 +221,18 @@ type folder struct {
 	id, title string
 	kind      any
 	docs      []any
+	updated   float64
 }
 
+// What one request lists. Older documents are found by searching.
+const (
+	mostIndexRows    = 100
+	mostIndexFolders = 50
+	mostChanges      = 50
+)
+
+// partitionFolders returns the documents to list one by one and the folders, the
+// latest first.
 func partitionFolders(docs []any) (flat []any, folders []*folder) {
 	byParent := map[string]*folder{}
 	var groups []*folder
@@ -238,6 +248,9 @@ func partitionFolders(docs []any) (flat []any, folders []*folder) {
 			groups = append(groups, byParent[id])
 		}
 		byParent[id].docs = append(byParent[id].docs, item)
+		if at := updatedAt(d); at > byParent[id].updated {
+			byParent[id].updated = at
+		}
 	}
 	for _, group := range groups {
 		if len(group.docs) >= 2 {
@@ -246,12 +259,7 @@ func partitionFolders(docs []any) (flat []any, folders []*folder) {
 			flat = append(flat, group.docs...)
 		}
 	}
-	return flat, folders
-}
-
-func indexTable(docs []any, started float64) string {
-	docs = slices.Clone(docs)
-	slices.SortStableFunc(docs, func(a, b any) int {
+	slices.SortStableFunc(flat, func(a, b any) int {
 		if left, right := updatedAt(obj(a)), updatedAt(obj(b)); left > right {
 			return -1
 		} else if left < right {
@@ -259,6 +267,11 @@ func indexTable(docs []any, started float64) string {
 		}
 		return 0
 	})
+	slices.SortStableFunc(folders, func(a, b *folder) int { return cmp.Compare(b.updated, a.updated) })
+	return flat, folders
+}
+
+func indexTable(docs []any, started float64) string {
 	rows := [][]string{{"TITLE", "ID", "SIZE", "UPDATED"}}
 	for _, item := range docs {
 		d := obj(item)
@@ -272,22 +285,15 @@ func indexTable(docs []any, started float64) string {
 }
 
 func folderTable(folders []*folder, started float64) string {
-	type line struct {
-		time  float64
-		cells []string
-	}
-	var lines []line
-	for _, f := range folders {
-		smallest, largest, newest, fresh := math.Inf(1), 0.0, 0.0, 0
+	rows := make([][]string, len(folders))
+	for i, f := range folders {
+		smallest, largest, fresh := math.Inf(1), 0.0, 0
 		for _, item := range f.docs {
 			d := obj(item)
 			length := documentLength(d)
 			largest = max(largest, length)
 			if length > 0 {
 				smallest = min(smallest, length)
-			}
-			if at := updatedAt(d); at > newest {
-				newest = at
 			}
 			if isNewSince(d, started) {
 				fresh++
@@ -309,15 +315,10 @@ func folderTable(folders []*folder, started float64) string {
 		if f.kind == "document" {
 			icon = "📄"
 		}
-		if newest > 0 {
-			day = isoDay(newest)
+		if f.updated > 0 {
+			day = isoDay(f.updated)
 		}
-		lines = append(lines, line{newest, []string{icon + " " + shortTitle(f.title), f.id, summary, day}})
-	}
-	slices.SortStableFunc(lines, func(a, b line) int { return cmp.Compare(b.time, a.time) })
-	rows := make([][]string, len(lines))
-	for i, line := range lines {
-		rows[i] = line.cells
+		rows[i] = []string{icon + " " + shortTitle(f.title), f.id, summary, day}
 	}
 	return table(rows)
 }
@@ -333,6 +334,13 @@ func combineDocuments(docs []any, started float64) string {
 	}
 	own := filter(indexed, func(d object) bool { return d.Get("sourceType") != "web" })
 	flat, folders := partitionFolders(own)
+	var omitted []string
+	if older := len(flat) - mostIndexRows; older > 0 {
+		flat, omitted = flat[:mostIndexRows], append(omitted, fmt.Sprintf("%d older docs", older))
+	}
+	if older := len(folders) - mostIndexFolders; older > 0 {
+		folders, omitted = folders[:mostIndexFolders], append(omitted, fmt.Sprintf("%d older groups", older))
+	}
 	lines := []string{"User-created docs, when present, are listed below — use readDocument(id) for full content."}
 	if len(indexed) > len(own) {
 		lines = append(lines, "Web-crawled docs are available but omitted here — call listDocuments(sourceType='web') to discover them.")
@@ -358,6 +366,9 @@ func combineDocuments(docs []any, started float64) string {
 	if parents := len(folders) - plain; parents > 0 {
 		lines = append(lines, fmt.Sprintf("%d document%s with nested docs collapsed (📄, e.g. a workflow and its run records) — the parent itself is listed by title; call listDocuments(parentId=<id>) to list what is nested under it.", parents, plural(parents)))
 	}
+	if len(omitted) > 0 {
+		lines = append(lines, fmt.Sprintf("Only the most recently updated are listed; %s are not. Find them with listDocuments(titleContains=…) before saying a doc does not exist.", strings.Join(omitted, " and ")))
+	}
 	index := strings.Join(lines, "\n")
 	if len(flat) > 0 {
 		index += "\n\n" + indexTable(flat, started)
@@ -380,6 +391,17 @@ func documentChanges(changes []any) string {
 	}
 	if kind("edited") {
 		head += " Content read earlier from an edited document is outdated; read it again before using it."
+	}
+	if omitted := len(changes) - mostChanges; omitted > 0 {
+		head += fmt.Sprintf(" %d more changed and are not listed here; call listDocuments for the current list.", omitted)
+		order := []any{"deleted", "edited", "created"}
+		changes = slices.Clone(changes)
+		slices.SortStableFunc(changes, func(a, b any) int {
+			left, right := obj(a), obj(b)
+			return cmp.Or(cmp.Compare(slices.Index(order, left.Get("kind")), slices.Index(order, right.Get("kind"))),
+				cmp.Compare(js.AsString(right.Get("updatedAt")), js.AsString(left.Get("updatedAt"))))
+		})
+		changes = changes[:mostChanges]
 	}
 	rows := [][]string{{"CHANGE", "TITLE", "ID", "SIZE", "UPDATED"}}
 	for _, item := range changes {

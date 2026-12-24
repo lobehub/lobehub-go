@@ -246,7 +246,7 @@ func (e *engine) skillContext(s *state) string {
 	}
 	available := filter(skills, func(s object) bool { return !js.Truthy(s.Get("activated")) })
 	if len(available) > 0 {
-		parts = append(parts, skillList(available, e.canActivateSkill, e.skillStore))
+		parts = append(parts, skillList(available, e.canActivateSkill, e.skillStore, e.params.current(skillStore)))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -270,7 +270,7 @@ func skillTag(skill object, description string, location any) string {
 
 // skillList is skillsPrompts. A list over the budget shortens descriptions,
 // then drops them, then leaves skills out.
-func skillList(skills []any, canActivate, canInstall bool) string {
+func skillList(skills []any, canActivate, canInstall bool, store string) string {
 	filesystem := slices.ContainsFunc(skills, func(item any) bool {
 		source := obj(item).Get("source")
 		return source == "project" || source == "device"
@@ -278,7 +278,7 @@ func skillList(skills []any, canActivate, canInstall bool) string {
 	intro := "The following skills are installed and provide specialized instructions for specific tasks.\n"
 	switch {
 	case canActivate && canInstall:
-		intro += "Use the activateSkill tool to load a skill when the user's task matches its description. activateSkill loads installed skills only: a skill the user links by URL is not installed, even when a listed skill has the same name, so install it with the Skill Store (lobe-skill-store) first and activate it by the name the install returns."
+		intro += "Use the activateSkill tool to load a skill when the user's task matches its description. activateSkill loads installed skills only: a skill the user links by URL is not installed, even when a listed skill has the same name, so install it with the Skill Store (" + store + ") first and activate it by the name the install returns."
 	case canActivate:
 		intro += "Use the activateSkill tool to load a skill when the user's task matches its description. activateSkill loads installed skills only: a skill the user links by URL is not installed, even when a listed skill has the same name, and it cannot be installed in this run, so do not activate a listed skill in its place."
 	case filesystem:

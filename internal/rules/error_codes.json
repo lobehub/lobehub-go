@@ -90,9 +90,29 @@
       "countAsFailure": false,
       "httpStatus": 403,
       "isFallback": false,
-      "numericId": 1901,
+      "numericId": 1001,
       "retryable": false,
       "severity": "info"
+    },
+    "WorkspaceFrozenByAdmin": {
+      "attribution": "user",
+      "category": "auth",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 1002,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "WorkspaceFrozenByRiskControl": {
+      "attribution": "user",
+      "category": "auth",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 1003,
+      "retryable": false,
+      "severity": "warning"
     },
     "InsufficientQuota": {
       "attribution": "user",
@@ -110,7 +130,7 @@
       "countAsFailure": false,
       "httpStatus": 402,
       "isFallback": false,
-      "numericId": 2901,
+      "numericId": 2001,
       "retryable": false,
       "severity": "warning"
     },
@@ -120,7 +140,7 @@
       "countAsFailure": false,
       "httpStatus": 402,
       "isFallback": false,
-      "numericId": 2902,
+      "numericId": 2002,
       "retryable": false,
       "severity": "warning"
     },
@@ -130,7 +150,87 @@
       "countAsFailure": false,
       "httpStatus": 402,
       "isFallback": false,
-      "numericId": 2903,
+      "numericId": 2003,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "InsufficientBudgetForAgentRunFee": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 402,
+      "isFallback": false,
+      "numericId": 2004,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "WorkspaceSubscriptionInactive": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 2005,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareSpendLimitExceeded": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 2006,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareFundingExhausted": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 2007,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareMessageLimitExceeded": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 429,
+      "isFallback": false,
+      "numericId": 2008,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareFileStorageExceeded": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 2009,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ManagedDeviceEnded": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 410,
+      "isFallback": false,
+      "numericId": 2010,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ManagedDeviceFrozen": {
+      "attribution": "user",
+      "category": "quota",
+      "countAsFailure": false,
+      "httpStatus": 402,
+      "isFallback": false,
+      "numericId": 2011,
       "retryable": false,
       "severity": "warning"
     },
@@ -182,6 +282,16 @@
       "isFallback": false,
       "numericId": 3005,
       "retryable": false,
+      "severity": "warning"
+    },
+    "AgentConcurrencyLimitExceeded": {
+      "attribution": "user",
+      "category": "capacity",
+      "countAsFailure": false,
+      "httpStatus": 429,
+      "isFallback": false,
+      "numericId": 3001,
+      "retryable": true,
       "severity": "warning"
     },
     "ModelNotFound": {
@@ -270,7 +380,57 @@
       "countAsFailure": false,
       "httpStatus": 404,
       "isFallback": false,
-      "numericId": 4901,
+      "numericId": 4001,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "SharePromptTooLong": {
+      "attribution": "user",
+      "category": "request",
+      "countAsFailure": false,
+      "httpStatus": 400,
+      "isFallback": false,
+      "numericId": 4002,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareAttachmentTooLarge": {
+      "attribution": "user",
+      "category": "request",
+      "countAsFailure": false,
+      "httpStatus": 413,
+      "isFallback": false,
+      "numericId": 4003,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ShareHeterogeneousAgentUnsupported": {
+      "attribution": "user",
+      "category": "request",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 4004,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "AgentShareProviderNotSupported": {
+      "attribution": "user",
+      "category": "request",
+      "countAsFailure": false,
+      "httpStatus": 403,
+      "isFallback": false,
+      "numericId": 4005,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ChannelAttachmentUnavailable": {
+      "attribution": "user",
+      "category": "request",
+      "countAsFailure": false,
+      "httpStatus": 400,
+      "isFallback": false,
+      "numericId": 4006,
       "retryable": false,
       "severity": "warning"
     },
@@ -332,6 +492,16 @@
       "isFallback": false,
       "numericId": 6005,
       "retryable": true,
+      "severity": "warning"
+    },
+    "ShareHeteroDeviceUnavailable": {
+      "attribution": "user",
+      "category": "network",
+      "countAsFailure": false,
+      "httpStatus": 409,
+      "isFallback": false,
+      "numericId": 6001,
+      "retryable": false,
       "severity": "warning"
     },
     "StreamChunkError": {
@@ -571,6 +741,16 @@
       "httpStatus": 471,
       "isFallback": false,
       "numericId": 8015,
+      "retryable": false,
+      "severity": "warning"
+    },
+    "ModelOutputLimitReached": {
+      "attribution": "harness",
+      "category": "provider",
+      "countAsFailure": true,
+      "httpStatus": 471,
+      "isFallback": false,
+      "numericId": 8016,
       "retryable": false,
       "severity": "warning"
     },

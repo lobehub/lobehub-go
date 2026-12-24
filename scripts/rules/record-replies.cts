@@ -8,7 +8,7 @@ const { resetToolCallRepeatGuardOnSteer, updateToolCallRepeatGuard } = load('pac
 console.error = () => {};
 
 const NUMBERS = [0, 1, 7, 120, 0.1, 0.2, 3.3e-7, 1e9];
-const FIELDS = ['inputCachedTokens', 'inputCacheMissTokens', 'inputWriteCacheTokens', 'inputTextTokens', 'inputImageTokens', 'inputAudioTokens', 'inputVideoTokens', 'inputCitationTokens', 'inputToolTokens', 'outputTextTokens', 'outputImageTokens', 'outputAudioTokens', 'outputReasoningTokens', 'acceptedPredictionTokens', 'rejectedPredictionTokens', 'totalInputTokens', 'totalOutputTokens', 'totalTokens', 'cost'];
+const FIELDS = ['inputCachedTokens', 'inputCacheMissTokens', 'inputWriteCacheTokens', 'inputWriteCacheTokens1h', 'inputTextTokens', 'inputImageTokens', 'inputAudioTokens', 'inputVideoTokens', 'inputCitationTokens', 'inputToolTokens', 'outputTextTokens', 'outputImageTokens', 'outputAudioTokens', 'outputReasoningTokens', 'acceptedPredictionTokens', 'rejectedPredictionTokens', 'totalInputTokens', 'totalOutputTokens', 'totalTokens', 'cost'];
 const modelUsage = () => ({ ...Object.fromEntries(some(20, () => [pick(FIELDS), pick(NUMBERS)])), ...maybe({ totalInputTokens: () => int(999), totalTokens: () => int(999), cost: () => pick(NUMBERS), extra: () => 1 }, 0.6) });
 const IDS = ['c0', 'c1', 'c2', 'c3', 'c4'];
 const TOOLS = [['web', 'search'], ['web', 'open'], ['files', 'read'], ['none', 'x'], ['web', 'once']];

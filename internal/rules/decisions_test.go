@@ -79,6 +79,13 @@ func TestDecisions(t *testing.T) {
 		"generate": func(in *js.Object) (any, error) {
 			return namesOf(in).Generate(js.AsString(in.Get("identifier")), js.AsString(in.Get("apiName")), js.AsString(in.Get("type"))), nil
 		},
+		"mostOutput": func(in *js.Object) (any, error) {
+			model := Model{js.AsString(in.Get("provider")), js.AsString(in.Get("model"))}
+			if most := MostOutput(array(in.Get("cards")), model, in.Get("reasoningEffort"), in.Get("requested")); most > 0 {
+				return most, nil
+			}
+			return js.Undefined, nil
+		},
 		"resolve": func(in *js.Object) (any, error) {
 			return namesOf(in).Resolve(array(in.Get("calls")), js.AsObject(in.Get("manifests")), stringsOf(in.Get("offered"))), nil
 		},

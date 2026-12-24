@@ -224,9 +224,11 @@ const chatMessage = (): any => ({
 });
 
 // --- Claude Messages -------------------------------------------------------
+/** Calls whose cache is written for an hour. */
+const longSteps = api.startsWith('long-steps');
 const claudeUsage = (): any =>
   chance(0.05) ? pick([null, undefined, {}]) : ({
-    cache_creation: some(0.1, () => ({ ephemeral_1h_input_tokens: count10(), ephemeral_5m_input_tokens: count10() })),
+    cache_creation: some(longSteps ? 0.5 : 0.1, () => ({ ephemeral_1h_input_tokens: count10(), ephemeral_5m_input_tokens: count10() })),
     cache_creation_input_tokens: some(0.6, () => pick([null, 0, count10()])),
     cache_read_input_tokens: some(0.6, () => pick([null, 0, count10()])),
     cost: some(0.05, () => pick([0.0012, '0.5'])),
@@ -538,6 +540,10 @@ interface Set {
   whole?: RegExp;
 }
 const ENV = { DEEPSEEK_TOOL_ANCHORING: null, OPENAI_RESPONSES_TOOL_ANCHORING: null, ANTHROPIC_BETA_HEADERS: null, ANTHROPIC_ENABLE_INLINE_TOOLS: null, ANTHROPIC_MAX_USES: null, OPENAI_SERVICE_TIER_FLEX: null };
+const LONG_STEPS = () => ({
+  effort: pick(['xhigh', 'max']), messages: [{ content: 'be kind', role: 'system' }, { content: 'hi', role: 'user' }],
+  thinking: { type: 'adaptive' }, tools: [{ function: { name: 'run', parameters: { type: 'object' } }, type: 'function' }],
+});
 const SETS: Record<string, Set> = {
   azure: {
     apiTypes: { azure: ['DeepSeek-V3', 'o1', 'gpt-4o'] },
@@ -593,6 +599,20 @@ const SETS: Record<string, Set> = {
     stream: chatStream,
   },
   ollama: { apiTypes: { ollama: ['llama3.1', 'qwen3'] }, reply: ollamaReply, stream: () => [] },
+  'long-steps': {
+    apiTypes: { anthropic: ['claude-opus-5-6', 'claude-opus-4-8'] },
+    message: claudeMessage,
+    payload: LONG_STEPS,
+    stream: claudeStream,
+  },
+  'long-steps-aws': {
+    apiTypes: { bedrock: ['us.anthropic.claude-opus-4-8', 'claude-opus-5-6'] },
+    options: { bedrock: [{}] },
+    payload: LONG_STEPS,
+    reply: () => awsStream(false),
+    server: true,
+    stream: claudeStream,
+  },
   'vendor-google': {
     apiTypes: { aihubmix: ['gemini-2.5-pro'], lobebase: ['gemini-2.5-flash'], zenmux: ['gemini-2.5-pro'] },
     options: { zenmux: [{ baseURL: 'https://relay.test/api' }] },
