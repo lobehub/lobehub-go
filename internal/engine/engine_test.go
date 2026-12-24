@@ -560,6 +560,7 @@ func TestApproval(t *testing.T) {
 			card := asked.GetToolMessageIds()[0]
 			w.is(`"waiting_for_human"`, `SELECT status FROM agent_operations WHERE id = 'op'`)
 			w.is(`"pending"`, `SELECT intervention -> 'status' FROM message_plugins WHERE id = $1`, card)
+			w.is(`2`, `SELECT to_jsonb(step_count) FROM agent_operations WHERE id = 'op'`)
 			w.signal("s1", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Decision{Decision: &loopv1.Decision{
 				Kind: kind, ToolMessageId: card, ResolutionId: "r1", Reason: "because", Answer: &loopv1.ToolAnswer{Content: "blue", StateJson: `{"askUserAnswers":{"c":"blue"}}`},
 			}}})
