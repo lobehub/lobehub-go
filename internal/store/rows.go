@@ -243,7 +243,7 @@ func toolRows(tools []NewTool) ([]byte, error) {
 	for i, r := range tools {
 		r.Position = i
 		r.Identifier, r.APIName = clampName(clean(r.Identifier)), clampName(clean(r.APIName))
-		r.Arguments, r.Content = clean(r.Arguments), clean(r.Content)
+		r.Arguments, r.Content, r.CallID = clean(r.Arguments), clean(r.Content), clean(r.CallID)
 		r.Metadata = e.object(r.Metadata)
 		r.Intervention, r.State, r.Error = e.json(r.Intervention), e.json(r.State), e.json(r.Error)
 		if r.Type == "" {
