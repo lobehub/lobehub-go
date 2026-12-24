@@ -253,13 +253,14 @@ func TestWorker(t *testing.T) {
 				if cancel := l.next("tool_call_cancel"); cancel.RequestID != f.RequestID {
 					t.Error(cancel)
 				}
-				l.answer(f.RequestID, `{"content":"half","success":false,"error":"killed"}`)
 			}
 			return f, <-done
 		}
 		// An old client is not told, and may finish later.
 		f, got := stop(l, "stop-old")
-		expect(t, got, abortedText, false, "")
+		if !errors.Is(got.err, engine.ErrStopped) {
+			t.Error(got.err)
+		}
 		l.answer(f.RequestID, `{"content":"finished anyway","success":true}`)
 		name := device.Request{Target: device.Target{UserID: "alice", DeviceID: "laptop"}, OperationID: "op_go_stop-old", ToolCallID: "stop-old", ActionID: "stop-old", DispatchID: "stop-old"}
 		for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -271,7 +272,9 @@ func TestWorker(t *testing.T) {
 		}
 		recent := w.login("cli", "cli", map[string]bool{"toolCallCancelV1": true})
 		_, got = stop(recent, "stop-new")
-		expect(t, got, "half", false, "killed")
+		if !errors.Is(got.err, engine.ErrStopped) {
+			t.Error(got.err)
+		}
 		l = w.login("cli", "cli", nil)
 	})
 
