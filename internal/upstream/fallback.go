@@ -77,7 +77,7 @@ func another(err error) bool {
 
 // decided are the error types whose name alone answers: true for another try.
 var decided = map[string]bool{
-	"ExceededContextWindow": false, "InvalidRequestFormat": false, "RequestBodyTooLarge": false, "InputFileTooLarge": false,
+	"ExceededContextWindow": false, "InvalidRequestFormat": false, "RequestBodyTooLarge": false, "InputFileTooLarge": false, "ModelOutputLimitReached": false,
 	"ProviderNoImageGenerated": false, "ProviderContentPolicyViolation": false,
 	"ExceededImageLimit": true, "RemoteMediaDownloadTimeout": true, "ProviderStreamInterrupted": true,
 }
