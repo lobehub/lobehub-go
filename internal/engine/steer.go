@@ -20,6 +20,8 @@ import (
 type early struct {
 	Entry string `json:"entry"`
 	Seq   uint64 `json:"seq"`
+	// Last is when it was asked again, for a message behind it.
+	Last uint64 `json:"last"`
 }
 
 // join takes messages that were sent while the turn ran into the conversation,
@@ -38,6 +40,9 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 	received, err := t.steers(ctx)
 	if err != nil {
 		return false, err
+	}
+	if t.End == nil && !t.hasNews(received) {
+		return false, nil
 	}
 	var batch []*loopv1.Steer
 	author := ""
@@ -78,6 +83,14 @@ func (t *turn) join(ctx context.Context) (bool, error) {
 	t.Parent, t.Guard = message.ID, rules.ResetLimits(t.Guard)
 	t.ledTo("user_input", js.Obj("parentMessageId", message.ID))
 	return true, nil
+}
+
+// hasNews reports whether a message came since the last decision. The previous
+// engine started another run for a decision, which left alone what waited for
+// the one before until there was something new.
+func (t *turn) hasNews(received []ledger.Received) bool {
+	return t.Early != nil && t.Early.Last > t.Decided ||
+		slices.ContainsFunc(received, func(one ledger.Received) bool { return one.Seq > t.Decided })
 }
 
 // steers are the messages nobody took in or withdrew yet.

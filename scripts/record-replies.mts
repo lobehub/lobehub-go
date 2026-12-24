@@ -115,6 +115,8 @@ const respond = (reply: Reply) => {
 };
 globalThis.fetch = (async (target: any) => {
   if (String(target).startsWith('https://models.dev/')) throw new TypeError('fetch failed');
+  // Copilot gets a new token after a 401, and is refused again with the same reply.
+  if (String(target).endsWith('/copilot_internal/v2/token')) return Response.json({ expires_at: Number.MAX_SAFE_INTEGER, token: 'offline' });
   const next = replies.length > 1 ? replies.shift() : replies[0];
   return respond(next!);
 }) as typeof fetch;
@@ -147,7 +149,7 @@ const describe = (error: any) => ({
 
 const credentials = (apiType: string) =>
   apiType === 'githubcopilot'
-    ? { bearerToken: 'offline', bearerTokenExpiresAt: Number.MAX_SAFE_INTEGER, maxRetries: 0, oauthAccessToken: 'account' }
+    ? { bearerToken: 'offline', bearerTokenExpiresAt: Number.MAX_SAFE_INTEGER, oauthAccessToken: 'account' }
     : { apiKey: apiType === 'huggingface' ? 'hf_offline' : 'offline' };
 
 const lines = readFileSync(input, 'utf8').split('\n').filter(Boolean);
