@@ -32,8 +32,6 @@ const (
 	drainTime = 10 * time.Minute
 	// outageTime is how long a host may be out of reach.
 	outageTime = 10 * time.Minute
-	// stopTime is how long a stopped call may take to say what it did.
-	stopTime = 3 * time.Second
 
 	// UnknownOutcome is the text of a call whose result never arrived.
 	UnknownOutcome = "The connection to the tool was lost before its result arrived. Its outcome is unknown. Do not repeat the tool automatically."
@@ -123,7 +121,7 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 		}); err != nil && !errors.Is(err, errChanged) {
 			if errors.Is(err, ErrStopped) {
 				stopDevices(ErrStopped)
-				t.cancelCalls(ctx, s, busy, outcomes, &seen)
+				t.cancelled(s)
 			}
 			return false, err
 		} else if err != nil {
@@ -175,7 +173,7 @@ func (t *turn) runCalls(ctx context.Context, s *step) (waiting bool, err error) 
 			}
 			if t.Stop != nil {
 				stopDevices(ErrStopped)
-				t.cancelCalls(ctx, s, busy, outcomes, &seen)
+				t.cancelled(s)
 				return false, ErrStopped
 			}
 			open := t.awaited(s, busy)
@@ -847,37 +845,8 @@ func (t *turn) expire(s *step) {
 	}
 }
 
-// cancelCalls tells the host that a stopped turn does not need its calls, and
-// takes the results that arrive right away.
-func (t *turn) cancelCalls(ctx context.Context, s *step, busy map[int]bool, outcomes <-chan outcome, seen *rules.Discoveries) {
-	t.cancelled(s)
-	if len(busy) == 0 {
-		return
-	}
-	if err := t.save(ctx, false); err != nil {
-		return
-	}
-	limit := time.After(stopTime)
-	for len(busy) > 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-limit:
-			return
-		case o := <-outcomes:
-			delete(busy, o.at)
-			if o.result == nil {
-				continue
-			}
-			if _, more, err := resultOf(o.result); err != nil || more.Get("aborted") == true {
-				continue
-			}
-			_ = t.settle(ctx, s, o.at, o.result, seen)
-		}
-	}
-}
-
-// cancelled announces the end of calls that still run somewhere.
+// cancelled announces the end of calls that still run somewhere. Whatever they
+// say from now on is not used.
 func (t *turn) cancelled(s *step) {
 	var ids []string
 	for _, r := range s.Runs {

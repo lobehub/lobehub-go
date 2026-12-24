@@ -12,8 +12,6 @@ const (
 	// The answer of the TypeScript gateway, which the model reads after the
 	// explanation.
 	timeoutBody = `{"content":"工具调用超时（%ss）","error":"TIMEOUT","success":false}`
-
-	abortedText = "Tool execution was aborted by user."
 )
 
 // failed is a result whose text and error say the same.

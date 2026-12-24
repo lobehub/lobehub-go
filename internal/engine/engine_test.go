@@ -735,6 +735,24 @@ func TestStopWhileAToolRuns(t *testing.T) {
 	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
 }
 
+// Like in LobeHub, a stop does not wait for what the tool says about it.
+func TestStopWhileAToolFinishes(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("", `write {}`)}
+	w.tools["write"] = func(ctx context.Context, r *loopv1.ExecuteToolRequest, send func(*loopv1.ExecuteToolEvent) error) error {
+		w.signal("stop", &loopv1.SignalRequest{Kind: &loopv1.SignalRequest_Stop{Stop: &loopv1.Stop{}}})
+		select {
+		case <-ctx.Done():
+		case <-time.After(500 * time.Millisecond):
+		}
+		return send(&loopv1.ExecuteToolEvent{Kind: &loopv1.ExecuteToolEvent_Result{Result: &loopv1.ToolResult{DispatchId: r.DispatchId, Content: "written", Success: true}}})
+	}
+	w.start(w.request())
+	w.engine()
+	w.finished("interrupted", "interrupted")
+	w.is(`{"content":"Tool execution was aborted by user.","intervention":{"runtimeType":"server","status":"aborted"}}`, `SELECT jsonb_build_object('content', m.content, 'intervention', p.intervention) FROM messages m JOIN message_plugins p USING (id)`)
+}
+
 // A card of an earlier turn that nobody answered is not part of this one.
 func TestAStopLeavesTheCardsOfEarlierTurns(t *testing.T) {
 	w := newWorld(t)
@@ -783,7 +801,7 @@ func TestADeviceCall(t *testing.T) {
 	w.engine()
 	w.finished("interrupted", "interrupted")
 	w.equal(errors.Is(<-stopped, ErrStopped), true)
-	w.is(`"written before it could be stopped"`, `SELECT content FROM messages WHERE role = 'tool'`)
+	w.is(`"Tool execution was aborted by user."`, `SELECT content FROM messages WHERE role = 'tool'`)
 	runtime, err := js.Parse(w.calls[0].GetRuntimeJson())
 	w.ok(err)
 	w.equal(string(js.Stringify(obj(runtime).Get("device"))),

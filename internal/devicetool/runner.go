@@ -28,9 +28,8 @@ const (
 	leastTime = 5000
 	// connectTime is how long a gateway may be out of reach.
 	connectTime = 5 * time.Second
-	// stopTime is how long a stopped call may take to get and store what the
-	// device did. The engine waits a little longer.
-	stopTime = 2500 * time.Millisecond
+	// stopTime is how long it may take to tell a device to stop.
+	stopTime = 5 * time.Second
 	// hostTime bounds a call to LobeHub that belongs to a finished one.
 	hostTime = 30 * time.Second
 
@@ -99,8 +98,6 @@ type call struct {
 	// until ends the attempt, and allowed is the time it had from the start.
 	until   time.Time
 	allowed float64
-	// left is when the engine stops waiting for a stopped call.
-	left time.Time
 	// way is the saved route of the call. It is inherited when another attempt
 	// may have sent the call.
 	way       string
@@ -214,17 +211,7 @@ func (c *call) toHost(ctx context.Context, receive func(*loopv1.ExecuteToolEvent
 		request = proto.CloneOf(request)
 		request.DeadlineMs += engine.ReconnectTime.Milliseconds()
 	}
-	line, hang := context.WithCancelCause(context.WithoutCancel(ctx))
-	defer hang(nil)
-	defer context.AfterFunc(ctx, func() {
-		if errors.Is(context.Cause(ctx), engine.ErrStopped) {
-			// The host hears of the stop from the engine, and answers with what
-			// the tool did.
-			time.Sleep(stopTime)
-		}
-		hang(context.Cause(ctx))
-	})()
-	return c.Host.ExecuteTool(line, request, receive)
+	return c.Host.ExecuteTool(ctx, request, receive)
 }
 
 // execute answers the call from here, or fails with errAway.
@@ -267,17 +254,8 @@ func (c *call) execute(ctx context.Context, receive func(*loopv1.ExecuteToolEven
 			break
 		}
 	}
-	if errors.Is(err, engine.ErrStopped) {
-		return c.event(js.Obj("content", abortedText, "success", false), js.Obj("aborted", true)), nil
-	}
 	if err != nil {
 		return nil, err
-	}
-	if ctx.Err() != nil {
-		// The call was stopped, but its result still wants to be stored.
-		var cancel context.CancelFunc
-		ctx, cancel = c.afterStop(ctx)
-		defer cancel()
 	}
 	result := c.finished(ctx, answer, owner)
 	if shell := watchedShell(js.AsObject(result.Get("state"))); shell != "" && c.runs() && c.scope.GetAgentId() != "" && c.scope.GetTopicId() != "" {
@@ -346,7 +324,7 @@ func (c *call) ask(ctx context.Context, owner Enrollment, sent bool) (*js.Object
 	for wait := leastWait; ; wait = min(wait*3/2, mostWait) {
 		switch late := !time.Now().Before(c.until); {
 		case ctx.Err() != nil:
-			return c.stopped(ctx, name, sent || c.inherited)
+			return nil, c.stopped(ctx, name, sent || c.inherited)
 		case late && (sent || c.inherited):
 			return timedOut(c.allowed), nil
 		case late || !sent && !c.inherited && time.Now().After(patience):
@@ -453,42 +431,18 @@ func (c *call) answered(result device.Result) *js.Object {
 	return normalized(js.AsObject(body))
 }
 
-// afterStop is the context for what a stopped call still has to do.
-func (c *call) afterStop(ctx context.Context) (context.Context, context.CancelFunc) {
-	if c.left.IsZero() {
-		c.left = time.Now().Add(stopTime)
-	}
-	return context.WithDeadline(context.WithoutCancel(ctx), c.left)
-}
-
 // stopped ends a call whose context is over. Only a stop of the user ends it on
-// the device too, and what the device did meanwhile still counts.
-func (c *call) stopped(ctx context.Context, name device.Request, sent bool) (*js.Object, error) {
+// the device too.
+func (c *call) stopped(ctx context.Context, name device.Request, sent bool) error {
 	if !errors.Is(context.Cause(ctx), engine.ErrStopped) {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
-	if !sent {
-		return nil, engine.ErrStopped
+	if sent {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTime)
+		defer cancel()
+		_, _ = c.Gateway.Cancel(ctx, name)
 	}
-	ctx, cancel := c.afterStop(ctx)
-	defer cancel()
-	result, err := c.Gateway.Cancel(ctx, name)
-	for {
-		if result.Status == "completed" && err == nil {
-			if answer := c.answered(result); answer != nil {
-				return answer, nil
-			}
-		}
-		if refusedAs(err, device.NeverSent) {
-			return nil, engine.ErrStopped
-		}
-		select {
-		case <-ctx.Done():
-			return nil, engine.ErrStopped
-		case <-time.After(leastWait):
-		}
-		result, err = c.Gateway.Probe(ctx, name)
-	}
+	return engine.ErrStopped
 }
 
 // finished turns the answer of the device into the result of the tool.
