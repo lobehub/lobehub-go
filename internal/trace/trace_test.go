@@ -33,6 +33,8 @@ type fixture struct {
 	dep    string
 	s3, r2 *s3test.Server
 	log    *lines
+	// row is what the database says about a turn.
+	row func(turn string) (path string, err error)
 }
 
 // lines collects the log.
@@ -60,7 +62,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, ctx: context.Background(), db: db, dep: dep, s3: s3test.New(t, "recordings"), r2: s3test.New(t, "files"), log: &lines{}}
+	f := &fixture{t: t, ctx: context.Background(), db: db, dep: dep, s3: s3test.New(t, "recordings"), r2: s3test.New(t, "files"), log: &lines{}, row: func(turn string) (string, error) { return pathOf(turn), nil }}
 	f.r2.R2 = true
 	t.Cleanup(func() {
 		for i := range durable.Partitions {
@@ -86,10 +88,12 @@ func bucket(s *s3test.Server) Bucket {
 
 func (f *fixture) service() *Service {
 	f.t.Helper()
-	s, err := New(Config{Redis: f.db, Deployment: f.dep, Recordings: bucket(f.s3), Snapshots: bucket(f.r2), Log: slog.New(slog.NewTextHandler(f.log, nil))})
+	s, err := New(Config{Redis: f.db, Deployment: f.dep, Recordings: bucket(f.s3), Snapshots: bucket(f.r2), Finished: f.finished, Log: slog.New(slog.NewTextHandler(f.log, nil))})
 	f.ok(err)
 	return s
 }
+
+func (f *fixture) finished(_ context.Context, turn string) (string, error) { return f.row(turn) }
 
 func rootOf(turn string) string {
 	return "agent-traces/v1/" + fingerprint([]byte("tenant")) + "/" + fingerprint([]byte(turn)) + "/"
@@ -100,7 +104,7 @@ func pathOf(turn string) string { return "agent-traces/agt/tpc/" + turn + ".json
 func startOf(turn string) *loopv1.StartRequest {
 	return &loopv1.StartRequest{
 		TurnId: turn, Scope: &loopv1.TurnScope{UserId: "user", AgentId: "agt", TopicId: "tpc"}, Route: &loopv1.ModelRoute{Provider: "openai", Model: "gpt"},
-		Trace: &loopv1.TracePolicy{Record: true, Prefix: rootOf(turn), RetentionDays: 30},
+		Trace: &loopv1.TracePolicy{Record: true, Prefix: rootOf(turn)},
 	}
 }
 
@@ -120,7 +124,7 @@ func (f *fixture) play(s *Service, id string) *played {
 	f.t.Helper()
 	p := &played{f: f, id: id, at: time.Now().Add(-time.Minute).UnixMilli(), said: []any{js.Obj("role", "system", "content", "<Be> kind & brief")}}
 	p.ledger = ledger.New(f.db, ledger.Config{Deployment: f.dep, Worker: "worker"})
-	_, err := p.ledger.Start(f.ctx, id, "topic-"+id, "group", []byte("start"))
+	_, err := p.ledger.Start(f.ctx, id, "topic-"+id, "group", "", []byte("start"))
 	f.ok(err)
 	p.take(s, startOf(id))
 	return p

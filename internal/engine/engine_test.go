@@ -389,7 +389,7 @@ func (w *world) start(r *loopv1.StartRequest) {
 	}
 	body, err := proto.Marshal(r)
 	w.ok(err)
-	_, err = w.ledger("").Start(context.Background(), r.GetTurnId(), "tpc", "u", body)
+	_, err = w.ledger("").Start(context.Background(), r.GetTurnId(), "tpc", "u", r.GetToolset().GetCatalogHash(), body)
 	w.ok(err)
 }
 
@@ -620,6 +620,8 @@ func TestSteerJoinsBetweenSteps(t *testing.T) {
 	w.equal(w.sent(1), "system: Be brief.\nuser: hi\nassistant:  +1\ntool: x\nuser: one\n\ntwo")
 	w.is(`{"c":"one\n\ntwo","s":true,"t":{"time":"2026-01-02T11:04:05+08:00","timezone":"Asia/Shanghai"}}`,
 		`SELECT jsonb_build_object('c', content, 's', metadata -> 'steer', 't', metadata -> 'sentAt') FROM messages WHERE role = 'user' AND id <> 'q'`)
+	// It follows the answer that made the calls, never the result of one.
+	w.is(`true`, `SELECT to_jsonb(p.role = 'assistant' AND p.tools IS NOT NULL) FROM messages m JOIN messages p ON p.id = m.parent_id WHERE m.role = 'user' AND m.id <> 'q'`)
 }
 
 // A message that joins the turn gets the limits on repeated calls anew.
@@ -864,6 +866,20 @@ func TestDeletedConversation(t *testing.T) {
 	w.engine()
 	f := event(w, (*loopv1.TurnEvent).GetFinished)
 	w.equal(f.GetStatus(), "error")
+	// The host takes the end only once the operation has one.
+	w.is(`{"s":"error","t":null}`, `SELECT jsonb_build_object('s', status, 't', topic_id) FROM agent_operations WHERE id = 'op' AND completed_at IS NOT NULL`)
+}
+
+// Without its catalog the turn would go on with other tools.
+func TestAMissingCatalogEndsTheTurn(t *testing.T) {
+	w := newWorld(t)
+	w.replies = []reply{says("never")}
+	r := w.request()
+	r.Toolset.CatalogHash = "gone"
+	w.start(r)
+	w.engine()
+	w.finished("error", "error")
+	w.equal(len(w.requests), 0)
 }
 
 func TestLostRights(t *testing.T) {

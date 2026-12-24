@@ -5,9 +5,11 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -91,7 +93,16 @@ func (l *lobehub) ExecuteTool(_ context.Context, r *connect.Request[loopv1.Execu
 func (l *lobehub) OnTurnEvent(_ context.Context, r *connect.Request[loopv1.TurnEvent]) (*connect.Response[loopv1.TurnEventAck], error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// The end only counts once the operation has ended, as in LobeHub.
+	var status string
+	err := l.sql.QueryRow(context.Background(), `SELECT status FROM agent_operations WHERE id = $1`, r.Msg.GetTurnId()).Scan(&status)
+	if err == nil && r.Msg.GetFinished() != nil && (status == "running" || strings.HasPrefix(status, "waiting")) {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the turn has not ended"))
+	}
 	l.events = append(l.events, r.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, err)
+	}
 	return connect.NewResponse(&loopv1.TurnEventAck{}), nil
 }
 
@@ -112,10 +123,8 @@ func newLobehub(t *testing.T) *lobehub {
 		db, err := durable.Open(l.config.RedisURL, l.config.Deployment, 1)
 		ok(t, err)
 		defer db.Close()
-		for i := range durable.Partitions {
-			if keys, _ := db.Keys(context.Background(), durable.Prefix(l.config.Deployment, i)+"*").Result(); len(keys) > 0 {
-				db.Del(context.Background(), keys...)
-			}
+		if keys, _ := db.Keys(context.Background(), l.pattern()).Result(); len(keys) > 0 {
+			db.Del(context.Background(), keys...)
 		}
 	})
 
@@ -159,6 +168,12 @@ func newLobehub(t *testing.T) *lobehub {
 			END LOOP;
 		END $$`)
 	return l
+}
+
+// pattern matches every key of the deployment.
+func (l *lobehub) pattern() string {
+	sum := sha256.Sum256([]byte(l.config.Deployment))
+	return "*" + hex.EncodeToString(sum[:]) + "*"
 }
 
 type testLog struct{ t *testing.T }

@@ -142,6 +142,9 @@ func (t *turn) replan(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if text == nil {
+			return unreadable(errors.New("its tool catalog is gone"))
+		}
 		if catalog, err = parseObject(string(text), "tool catalog"); err != nil {
 			return unreadable(err)
 		}
@@ -199,7 +202,7 @@ func (t *turn) resume(ctx context.Context) error {
 		if late, broken := t.late(ctx, err); late || broken != nil {
 			return broken
 		}
-		t.row = store.Turn{ID: t.id}
+		t.row.ID = t.id
 		if !errors.Is(err, store.ErrGone) && !errors.As(err, &t.over) {
 			return err
 		}

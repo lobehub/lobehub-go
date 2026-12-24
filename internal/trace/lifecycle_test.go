@@ -232,24 +232,41 @@ func TestAnOutageOfOneBucketHoldsUpNothingElse(t *testing.T) {
 	}
 }
 
-func TestTheRecordingExpiresAfterTheEnd(t *testing.T) {
+// clean deletes the recording, or looks at its place once more.
+func (f *fixture) clean(s *Service, turn string) {
+	f.t.Helper()
+	f.now(turn, expirySet)
+	f.ok(s.ship(f.ctx, turn))
+}
+
+// gone checks that Redis has nothing of the turn any more.
+func (f *fixture) gone(turn string) {
+	f.t.Helper()
+	keys := f.keys(turn)
+	if n := f.db.Exists(f.ctx, keys[0], keys[1], keys[0]+":stage").Val(); n != 0 {
+		f.t.Fatalf("the record stays: %v", f.db.HGetAll(f.ctx, keys[0]).Val())
+	}
+	for _, set := range keys[3:8] {
+		if f.db.ZScore(f.ctx, set, turn).Err() != redis.Nil {
+			f.t.Fatalf("%s still names the turn", set)
+		}
+	}
+	if used := f.db.HGet(f.ctx, keys[2], "bytes").Val(); used != "0" {
+		f.t.Fatalf("%s bytes are counted", used)
+	}
+}
+
+func TestTheRecordingGoesOnceTheSnapshotIsThere(t *testing.T) {
 	f := setup(t)
 	s := f.service()
 	p := f.ended(s, "op_go_1")
+	f.upload(s, p.id)
+	if len(f.s3.Keys("")) == 0 || f.db.ZScore(f.ctx, f.keys(p.id)[4], p.id).Err() != redis.Nil {
+		t.Fatal("deleted before the snapshot was written")
+	}
+	f.ok(s.Attach(f.ctx, p.id, "early", event))
 	f.store(s, p.id)
-	keys := f.keys(p.id)
-	left := time.Until(time.UnixMilli(int64(f.db.ZScore(f.ctx, keys[4], p.id).Val())))
-	if left < 30*24*time.Hour-time.Minute || left > 30*24*time.Hour {
-		t.Fatalf("expires in %v", left)
-	}
-	// Not one day earlier.
-	f.now(p.id, expirySet)
-	f.ok(s.ship(f.ctx, p.id))
-	if f.latest(p.id) == nil || f.db.ZScore(f.ctx, keys[4], p.id).Val() < float64(time.Now().UnixMilli()) {
-		t.Fatal("deleted too early")
-	}
-	f.ok(f.db.HSet(f.ctx, keys[0], "expires", 1).Err())
-	f.now(p.id, expirySet)
+	// It is due at once.
 	f.ok(s.ship(f.ctx, p.id))
 	if left := f.s3.Keys(""); len(left) != 0 {
 		t.Fatalf("left: %q", left)
@@ -257,22 +274,167 @@ func TestTheRecordingExpiresAfterTheEnd(t *testing.T) {
 	if f.r2.Body(pathOf(p.id)) == nil {
 		t.Fatal("the snapshot is gone")
 	}
-	// What arrives afterwards goes with a second look.
-	f.s3.Store(rootOf(p.id)+fingerprint([]byte("late"))+".zst", nil)
-	f.now(p.id, expirySet)
+	// Until the second look, Redis only knows the place.
+	record := f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val()
+	at, _ := strconv.ParseInt(record["recheckAt"], 10, 64)
+	if left := time.Until(time.UnixMilli(at)); left < 59*time.Minute || left > time.Hour {
+		t.Fatalf("looks again in %v", left)
+	}
+	delete(record, "recheckAt")
+	if want := map[string]string{"about": `{"root":"` + rootOf(p.id) + `","path":"` + pathOf(p.id) + `"}`, "purging": "1", "attached": "1", "written": "1"}; !maps.Equal(record, want) {
+		t.Fatalf("%v stays", record)
+	}
 	f.ok(s.ship(f.ctx, p.id))
-	if len(f.s3.Keys("")) != 0 || f.db.ZScore(f.ctx, keys[4], p.id).Err() != redis.Nil {
+	if f.field(p.id, "about") == "" {
+		t.Fatal("looked again too early")
+	}
+	// What arrived meanwhile goes with the second look.
+	f.s3.Store(rootOf(p.id)+fingerprint([]byte("late"))+".zst", nil)
+	f.clean(s, p.id)
+	if len(f.s3.Keys("")) != 0 {
 		t.Fatal("not swept")
 	}
-	if ttl := f.db.TTL(f.ctx, keys[0]).Val(); ttl <= 0 || ttl > 24*time.Hour {
-		t.Fatalf("the record stays for %v", ttl)
+	f.gone(p.id)
+}
+
+func TestAResultAfterTheCleanup(t *testing.T) {
+	for _, swept := range []bool{false, true} {
+		t.Run(map[bool]string{false: "before the second look", true: "after it"}[swept], func(t *testing.T) {
+			f := setup(t)
+			s := f.service()
+			p := f.ended(s, "op_go_1")
+			f.ok(s.Attach(f.ctx, p.id, "first", event))
+			f.store(s, p.id)
+			f.clean(s, p.id)
+			if swept {
+				f.clean(s, p.id)
+				f.gone(p.id)
+			}
+			write := func(want string) {
+				t.Helper()
+				f.now(p.id, finalSet)
+				f.ok(s.writeBack(f.ctx, p.id))
+				if got := f.snapshot(p.id); len(got.Steps) != 3 || kinds(got.Steps[2].Events) != want {
+					t.Fatalf("%v", got.Steps[2].Events)
+				}
+			}
+			// The snapshot has this one, whatever Redis forgot.
+			f.ok(s.Attach(f.ctx, p.id, "first", event))
+			write("done agent_signal.result")
+			// These two come at the same time as a write of somebody else.
+			f.ok(s.Attach(f.ctx, p.id, "second", event))
+			f.ok(s.Attach(f.ctx, p.id, "second", event))
+			f.ok(s.Attach(f.ctx, p.id, "third", event))
+			others := f.r2.Body(pathOf(p.id))
+			raced := false
+			f.r2.Break(func(r s3test.Request) *s3test.Fault {
+				if r.Op == "Put" && !raced {
+					raced = true
+					var out strings.Builder
+					changed, err := amend(strings.NewReader(string(others)), []result{{"other", []json.RawMessage{json.RawMessage(`{"type":"other"}`)}}}, 0, &out)
+					if err != nil || !changed {
+						t.Error(changed, err)
+					}
+					f.r2.Store(pathOf(p.id), []byte(out.String()))
+				}
+				return nil
+			})
+			f.now(p.id, finalSet)
+			if err := s.writeBack(f.ctx, p.id); err != errReplaced {
+				t.Fatal(err)
+			}
+			// Nothing goes before it is written.
+			if swept == (f.db.ZScore(f.ctx, f.keys(p.id)[4], p.id).Err() == nil) {
+				t.Fatal("a second look at the wrong time")
+			}
+			if !swept {
+				f.clean(s, p.id)
+			}
+			write("done agent_signal.result other agent_signal.result agent_signal.result")
+			if ids, _ := json.Marshal(f.snapshot(p.id).Loop["attachedEvents"]); string(ids) != `["first","other","second","third"]` {
+				t.Fatalf("%s", ids)
+			}
+			if len(f.s3.Keys("")) != 0 {
+				t.Fatalf("built up again: %q", f.s3.Keys(""))
+			}
+			f.gone(p.id)
+		})
 	}
-	// Even now a result finds the snapshot.
-	f.ok(s.Attach(f.ctx, p.id, "late", event))
+}
+
+// A result that comes while the recording is being deleted is written, and the
+// deletion is finished all the same.
+func TestAResultDuringTheCleanup(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	p := f.ended(s, "op_go_1")
 	f.store(s, p.id)
-	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done agent_signal.result" || len(f.s3.Keys(rootOf(p.id))) != 0 {
+	arrived, release := f.hold(f.s3, "Delete", 0)
+	done := make(chan error)
+	go func() { done <- s.ship(f.ctx, p.id) }()
+	<-arrived
+	f.ok(s.Attach(f.ctx, p.id, "first", event))
+	f.ok(s.writeBack(f.ctx, p.id))
+	f.ok(s.Attach(f.ctx, p.id, "second", event))
+	close(release)
+	f.ok(<-done)
+	if len(f.s3.Keys("")) != 0 || f.field(p.id, "result:1") != "" || f.field(p.id, "result:2") == "" {
+		t.Fatalf("%q %v", f.s3.Keys(""), f.db.HGetAll(f.ctx, f.keys(p.id)[0]).Val())
+	}
+	f.now(p.id, finalSet)
+	f.ok(s.writeBack(f.ctx, p.id))
+	if got := f.snapshot(p.id); kinds(got.Steps[2].Events) != "done agent_signal.result agent_signal.result" {
 		t.Fatalf("%v", got.Steps[2].Events)
 	}
+	f.clean(s, p.id)
+	f.gone(p.id)
+}
+
+func TestAResultWithoutASnapshot(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	f.row = func(string) (string, error) { return "", errors.New("the database is away") }
+	if s.Attach(f.ctx, "op_go_1", "e", event) == nil {
+		t.Fatal("the result is lost")
+	}
+	// The operation was deleted, had no trace, or names one that is not its own.
+	for _, path := range []string{"", pathOf("op_go_2"), rootOf("op_go_1") + "op_go_1.json.zst", "files/op_go_1.json.zst"} {
+		f.row = func(string) (string, error) { return path, nil }
+		f.ok(s.Attach(f.ctx, "op_go_1", "e", event))
+		if f.db.Exists(f.ctx, f.keys("op_go_1")[0]).Val() != 0 {
+			t.Fatalf("%q was taken", path)
+		}
+	}
+	// Someone deleted the file. Nothing can bring it back.
+	f.row = func(turn string) (string, error) { return pathOf(turn), nil }
+	f.ok(s.Attach(f.ctx, "op_go_1", "e", event))
+	f.now("op_go_1", finalSet)
+	f.ok(s.writeBack(f.ctx, "op_go_1"))
+	if f.db.Exists(f.ctx, f.keys("op_go_1")[0]).Val() != 0 || len(f.r2.Keys("")) != 0 {
+		t.Fatal(f.r2.Keys(""))
+	}
+}
+
+func TestNothingGoesWhileTheSnapshotCannotBeWritten(t *testing.T) {
+	f := setup(t)
+	s := f.service()
+	p := f.ended(s, "op_go_1")
+	f.store(s, p.id)
+	f.clean(s, p.id)
+	f.clean(s, p.id)
+	f.r2.Break(func(s3test.Request) *s3test.Fault { return &s3test.Fault{Status: 503, Code: "SlowDown"} })
+	f.ok(s.Attach(f.ctx, p.id, "late", event))
+	if s.writeBack(f.ctx, p.id) == nil || f.field(p.id, "result:1") == "" {
+		t.Fatal("given up")
+	}
+	f.ok(f.db.ZAdd(f.ctx, f.keys(p.id)[6], redis.Z{Member: p.id, Score: float64(time.Now().Add(-10 * time.Minute).UnixMilli())}).Err())
+	if report, err := Check(f.ctx, f.db, f.dep); err != nil || report.Overdue != 1 {
+		t.Fatalf("nobody hears of it: %+v %v", report, err)
+	}
+	f.r2.Break(nil)
+	f.now(p.id, finalSet)
+	f.ok(s.writeBack(f.ctx, p.id))
+	f.gone(p.id)
 }
 
 func TestADeletedSource(t *testing.T) {
@@ -477,7 +639,7 @@ func TestAWorkerWithoutItsLeaseWritesNothing(t *testing.T) {
 	if f.field(p.id, "writer") == "" || f.r2.Body(pathOf(p.id)) != nil {
 		t.Fatal("the lease is not renewed")
 	}
-	refused(finishScript, "another", 0, 30)
+	refused(finishScript, "another", 0)
 	f.ok(f.db.HSet(f.ctx, f.keys(p.id)[0], "writer", "", "writeUntil", 0).Err())
 	f.now(p.id, finalSet)
 	f.ok(fast.writeBack(f.ctx, p.id))
@@ -506,7 +668,7 @@ func TestWorkerProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{Redis: db, Deployment: dep, Recordings: *recordings, Snapshots: *snapshots, Log: slog.New(slog.DiscardHandler)})
+	s, err := New(Config{Redis: db, Deployment: dep, Recordings: *recordings, Snapshots: *snapshots, Finished: func(_ context.Context, turn string) (string, error) { return pathOf(turn), nil }, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,15 +752,14 @@ func TestAnotherProcessFinishesWhatAKilledOneBegan(t *testing.T) {
 			_ = first.Wait()
 			close(dead)
 			f.process()
-			eventually(t, "the end of the work", func() bool { l := f.latest(p.id); return l != nil && l.Snapshot != nil })
+			eventually(t, "the end of the work", func() bool { return f.field(p.id, "recheckAt") != "" })
 			got := f.snapshot(p.id)
-			if len(got.Steps) != 3 || got.Loop["state"] != "ready" {
+			if len(got.Steps) != 3 || got.Loop["state"] != "ready" || got.Loop["version"] != 1.0 {
 				t.Fatalf("%d steps, %v", len(got.Steps), got.Loop)
 			}
-			if l := f.latest(p.id); l.Revision != 1 || l.State != "ready" {
-				t.Fatalf("%+v", l)
+			if left := f.s3.Keys(""); len(left) != 0 || f.db.ZCard(f.ctx, f.keys(p.id)[7]).Val() != 0 {
+				t.Fatalf("left: %q", left)
 			}
-			eventually(t, "nothing left to do", func() bool { return f.db.ZCard(f.ctx, f.keys(p.id)[7]).Val() == 0 })
 			if f.r2.Uploads() != 0 {
 				t.Fatal("parts stay behind")
 			}

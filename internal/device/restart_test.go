@@ -173,8 +173,8 @@ func TestGatewayProcessAndRedisRestart(t *testing.T) {
 			if rec.Arguments != nil || rec.SessionEpoch != request.SessionEpoch || !bytes.Equal(rec.Outcome.Result, receipt.Result) {
 				t.Fatal("receipt contains a changed identity or retained arguments")
 			}
-			if ttl := db.PTTL(ctx, k.base).Val(); ttl != -1 {
-				t.Fatal("session clock can expire")
+			if ttl := db.PTTL(ctx, k.base).Val(); ttl < known-time.Minute || ttl > known {
+				t.Fatal("wrong lifetime of the session clock", ttl)
 			}
 			expiry := time.UnixMilli(request.DeadlineMS).Add(24 * time.Hour)
 			if drift := db.PTTL(ctx, k.dispatch(request.DispatchID)).Val() - time.Until(expiry); drift < -2*time.Second || drift > 2*time.Second {

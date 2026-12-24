@@ -9,11 +9,19 @@ import (
 	"time"
 
 	"github.com/lobehub/lobehub-go/internal/ledger"
+	"github.com/lobehub/lobehub-go/internal/trace/s3test"
 )
 
 func TestATurnIsRecordedWhileItRunsAndWrittenWhenItEnds(t *testing.T) {
 	f := setup(t)
 	s := f.service()
+	// The recording can be looked at after the end.
+	f.s3.Break(func(r s3test.Request) *s3test.Fault {
+		if r.Op == "Delete" {
+			return &s3test.Fault{Status: 503, Code: "SlowDown"}
+		}
+		return nil
+	})
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()

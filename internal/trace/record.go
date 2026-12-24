@@ -25,13 +25,15 @@ type about struct {
 	Model     string `json:"model"`
 	Provider  string `json:"provider"`
 	StartedAt int64  `json:"startedAt"`
-	// Days is how long the segments are kept after the end.
-	Days uint32 `json:"days"`
 	// Signals adds what the previous engine recorded around each step.
 	Signals bool `json:"signals,omitempty"`
 }
 
-const defaultDays, mostDays = 30, 3650
+// place is what stays of it while the recording is cleaned up.
+type place struct {
+	Root string `json:"root,omitempty"`
+	Path string `json:"path"`
+}
 
 // Open returns where to record a turn, or nil when the host does not want that.
 func (s *Service) Open(start *loopv1.StartRequest) engine.Record {
@@ -42,12 +44,8 @@ func (s *Service) Open(start *loopv1.StartRequest) engine.Record {
 	a := about{
 		Root: policy.GetPrefix(), Path: snapshotPath(scope.GetAgentId(), scope.GetTopicId(), start.GetTurnId()), Operation: start.GetTurnId(),
 		Agent: scope.GetAgentId(), Topic: scope.GetTopicId(), User: scope.GetUserId(), Model: start.GetRoute().GetModel(), Provider: start.GetRoute().GetProvider(),
-		StartedAt: s.now().UnixMilli(), Days: policy.GetRetentionDays(), Signals: policy.GetCaptureSignals() && scope.GetVisitor() == nil,
+		StartedAt: s.now().UnixMilli(), Signals: policy.GetCaptureSignals() && scope.GetVisitor() == nil,
 	}
-	if a.Days == 0 {
-		a.Days = defaultDays
-	}
-	a.Days = min(a.Days, mostDays)
 	if a.Path == "" || !rootPath.MatchString(a.Root) || !strings.HasSuffix(a.Root, "/"+fingerprint([]byte(a.Operation))+"/") {
 		s.log.Error("a turn is not recorded: its trace has no valid place", "turn", start.GetTurnId())
 		return nil
