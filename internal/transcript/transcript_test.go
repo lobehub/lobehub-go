@@ -76,3 +76,39 @@ func TestAConversationReadsAsLobeHubStoresIt(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+// A summary takes over what somebody else said like any other message.
+func TestSummariesCoverWhatOthersSaid(t *testing.T) {
+	read := func(text string) *js.Object {
+		value, err := js.Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obj(value)
+	}
+	conversation := &Transcript{Base: []any{read(`{"id":"q","role":"user","content":"hi"}`)}}
+	conversation.Put(read(`{"id":"a1","role":"assistant","content":"","parentId":"q","tools":[{"id":"c1"}]}`))
+	conversation.Put(read(`{"id":"t1","role":"tool","content":"spoke","parentId":"a1","tool_call_id":"c1"}`))
+	conversation.Put(Join(read(`{"id":"m1","role":"assistantGroup","content":"","agentId":"helper","parentId":"a1","children":[
+		{"id":"m1","content":"","tools":[{"id":"c2","result":{"id":"t2","content":"x"},"result_msg_id":"t2"}]},{"id":"m2","content":"42"}]}`)))
+	conversation.Put(read(`{"id":"a2","role":"assistant","content":"done","parentId":"t1"}`))
+	ids := func(messages []any) (out string) {
+		for _, m := range messages {
+			out += js.AsString(id(m)) + " "
+		}
+		return out
+	}
+	if got := ids(conversation.Messages()); got != "q a1 m1 " {
+		t.Fatal(got)
+	}
+	if got := ids(conversation.Flat()); got != "q a1 t1 m1 t2 m2 a2 " {
+		t.Fatal(got)
+	}
+	group := js.Obj("id", "g", "content", "summary")
+	if got := ids(conversation.Compress(group, []any{"q", "a1", "t1", "m1", "t2", "m2"}, nil)); got != "g a2 " {
+		t.Fatal(got)
+	}
+	if got := ids(conversation.Compress(group, []any{"q", "a1", "t1"}, nil)); got != "g a2 m1 " {
+		t.Fatal(got)
+	}
+}

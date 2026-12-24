@@ -114,8 +114,16 @@ func (t *turn) joined(batch []*loopv1.Steer) (store.UserMessage, object) {
 		ID: t.rowID(Row{Role: "user", ID: messageID(ids...)}), ParentID: t.head(), Content: strings.Join(content, "\n\n"), Metadata: rawOf(metadata), CreatedAt: t.Now(),
 	}
 	created := t.nowText()
-	return message, js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,
+	row := js.Obj("id", message.ID, "role", "user", "content", message.Content, "parentId", message.ParentID, "createdAt", created,
 		"updatedAt", created, "agentId", t.plan.start.GetScope().GetAgentId(), "metadata", metadata)
+	if len(batch) == 1 {
+		// Rich text describes one message, never several that became one.
+		if editor, _ := parseObject(last.GetEditorDataJson(), "rich text of a message"); editor.Len() > 0 {
+			message.Editor = rawOf(editor)
+			row.Set("editorData", editor)
+		}
+	}
+	return message, row
 }
 
 // head is what a message of the user follows: the last row of the conversation

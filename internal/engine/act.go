@@ -58,6 +58,8 @@ type step struct {
 	Cost  object `json:"cost,omitempty"`
 	// Todos is the list the last todo call of the batch left.
 	Todos object `json:"todos,omitempty"`
+	// Patches are the changes of materials that results brought, in order.
+	Patches js.Array `json:"patches,omitempty"`
 	// Cards are the calls that wait for a person.
 	Cards []*card `json:"cards,omitempty"`
 	// Approved marks calls that a person allowed, and Together that they

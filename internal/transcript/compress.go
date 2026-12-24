@@ -16,6 +16,8 @@ func (t *Transcript) Compress(group *js.Object, rows, sources []any) []any {
 		last    any
 		place   = 0
 		created any
+		// split is set once rows that stay come after some that went.
+		split bool
 	)
 	for _, message := range t.Messages() {
 		if obj(message).Get("role") == "compressedGroup" {
@@ -42,9 +44,14 @@ func (t *Transcript) Compress(group *js.Object, rows, sources []any) []any {
 				created, last = obj(row).Get("createdAt"), id(row)
 			}
 		}
-		// What is left of an answer follows the rows that went.
-		place = len(out)
-		out = (&Transcript{Base: out, Rows: slices.DeleteFunc(own, goes)}).Messages()
+		// What is left of an answer follows the rows that went, also those that
+		// somebody else wrote during the answer.
+		if !split {
+			place = len(out)
+		}
+		left := slices.DeleteFunc(own, goes)
+		split = split || len(left) > 0
+		out = (&Transcript{Base: out, Rows: left}).Messages()
 	}
 	node := js.Obj(
 		"compressedMessages", taken.states, "compressedOmittedIds", taken.ids, "compressedTurnCount", taken.turns(),

@@ -20,15 +20,19 @@ const InternalTool = "lobehub-internal"
 
 const imageTime = 2 * time.Minute
 
-// askHost makes an internal call.
-func (t *turn) askHost(ctx context.Context, api string, arguments object, limit time.Duration) (object, error) {
+// askHost makes an internal call. The host may need further facts of the run.
+func (t *turn) askHost(ctx context.Context, api string, arguments object, limit time.Duration, facts ...object) (object, error) {
+	step := js.Obj("mode", "single", "model", t.model().ID, "provider", t.model().Provider)
+	for _, more := range facts {
+		step.Assign(more)
+	}
 	o := t.send(ctx, t.Host, &loopv1.ExecuteToolRequest{
 		DispatchId: t.NewID(), TurnId: t.id, Scope: t.plan.start.GetScope(), StepIndex: uint32(max(0, t.Step-1)),
 		AssistantMessageId: t.Answer, Identifier: InternalTool, ApiName: api, ArgumentsJson: string(js.Stringify(arguments)),
 		DeadlineMs: t.millis() + limit.Milliseconds(), Epoch: t.claim.Epoch,
 		RuntimeJson: string(js.Stringify(js.Obj(
 			"run", js.Coalesce(t.plan.materials.Get("toolRun"), js.Undefined),
-			"step", js.Obj("mode", "single", "model", t.model().ID, "provider", t.model().Provider),
+			"step", step,
 		))),
 	}, replyTime)
 	switch {

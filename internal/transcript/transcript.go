@@ -16,8 +16,30 @@ import (
 type Transcript struct {
 	// Base is the history, answers with tools grouped.
 	Base []any
-	// Rows are the messages of this turn as the database stores them.
+	// Rows are the messages of this turn as the database stores them, and what
+	// others said meanwhile, see Join.
 	Rows []any
+}
+
+// joined is the role of a row that holds a message of somebody else, such as
+// the member of a group that the turn called on.
+const joined = "joined"
+
+// Join makes the row for a message of somebody else. The message has the form
+// of the history and stays a message of its own.
+func Join(message *js.Object) *js.Object {
+	return js.Obj("id", message.Get("id"), "role", joined, "message", message)
+}
+
+// Shown are the rows with the messages of others as themselves.
+func Shown(rows []any) []any {
+	out := slices.Clone(rows)
+	for i, r := range out {
+		if obj(r).Get("role") == joined {
+			out[i] = obj(r).Get("message")
+		}
+	}
+	return out
 }
 
 func obj(value any) *js.Object { return js.AsObject(value) }
@@ -95,7 +117,20 @@ func (t *Transcript) Messages() []any {
 		for to < len(t.Rows) && obj(t.Rows[to]).Get("role") != "user" {
 			to++
 		}
-		chain := t.Rows[from:to]
+		// Others answer after everything that the turn did in between.
+		var chain, others []any
+		for _, r := range t.Rows[from:to] {
+			if obj(r).Get("role") == joined {
+				others = append(others, obj(r).Get("message"))
+			} else {
+				chain = append(chain, r)
+			}
+		}
+		if len(chain) == 0 {
+			out = append(out, others...)
+			from = to
+			continue
+		}
 		if from == 0 && len(out) > 0 && continues(obj(out[len(out)-1]), obj(chain[0])) {
 			last := obj(out[len(out)-1])
 			out[len(out)-1] = group(answerOf(last), slices.Concat(list(last.Get("children")), blocks(chain)))
@@ -109,6 +144,7 @@ func (t *Transcript) Messages() []any {
 			})
 			out = append(out, grouped(chain, asked)...)
 		}
+		out = append(out, others...)
 		from = to
 	}
 	return out
@@ -117,8 +153,19 @@ func (t *Transcript) Messages() []any {
 // Flat is the conversation as single rows, which is how it is stored. Older
 // summaries stay what they are.
 func (t *Transcript) Flat() []any {
-	out := []any{}
-	for _, m := range t.Base {
+	out := flat([]any{}, t.Base)
+	for _, r := range t.Rows {
+		if obj(r).Get("role") == joined {
+			out = flat(out, []any{obj(r).Get("message")})
+		} else {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func flat(out, messages []any) []any {
+	for _, m := range messages {
 		message := obj(m)
 		if !js.Truthy(message.Get("children")) {
 			out = append(out, m)
@@ -153,7 +200,7 @@ func (t *Transcript) Flat() []any {
 			}
 		}
 	}
-	return append(out, t.Rows...)
+	return out
 }
 
 func toolRow(tool, block *js.Object) *js.Object {

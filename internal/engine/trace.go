@@ -140,7 +140,7 @@ func (t *turn) closing(kind string, more object) Part {
 	fields := js.Obj(
 		"stepIndex", float64(s.Step), "stepType", kind, "startedAt", float64(s.Started), "completedAt", float64(now),
 		"executionTimeMs", float64(max(0, now-s.Started)), "externalRetryCount", float64(t.claim.Crashes),
-		"messagesDelta", slices.Clone(t.talk.Rows[from:]), "totalCost", 0.0, "totalTokens", 0.0,
+		"messagesDelta", transcript.Shown(t.talk.Rows[from:]), "totalCost", 0.0, "totalTokens", 0.0,
 	)
 	switch {
 	case t.before != nil:

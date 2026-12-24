@@ -235,8 +235,6 @@ type TurnContext struct {
 	// Context snapshots that only the previous engine's store holds, by
 	// assistant message ID.
 	SnapshotsJson map[string]string `protobuf:"bytes,3,rep,name=snapshots_json,json=snapshotsJson,proto3" json:"snapshots_json,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Documents, files and other sources whose access is checked before use.
-	SourceIds     []string `protobuf:"bytes,4,rep,name=source_ids,json=sourceIds,proto3" json:"source_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -288,13 +286,6 @@ func (x *TurnContext) GetMaterialsJson() string {
 func (x *TurnContext) GetSnapshotsJson() map[string]string {
 	if x != nil {
 		return x.SnapshotsJson
-	}
-	return nil
-}
-
-func (x *TurnContext) GetSourceIds() []string {
-	if x != nil {
-		return x.SourceIds
 	}
 	return nil
 }
@@ -393,9 +384,7 @@ type Tool struct {
 	// builtin, plugin, mcp, ... as stored in message_plugins.type.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	// server, device or client.
-	Executor string `protobuf:"bytes,4,opt,name=executor,proto3" json:"executor,omitempty"`
-	// Changes only when the grant of this very tool changes.
-	GrantRevision string `protobuf:"bytes,5,opt,name=grant_revision,json=grantRevision,proto3" json:"grant_revision,omitempty"`
+	Executor      string `protobuf:"bytes,4,opt,name=executor,proto3" json:"executor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -458,19 +447,11 @@ func (x *Tool) GetExecutor() string {
 	return ""
 }
 
-func (x *Tool) GetGrantRevision() string {
-	if x != nil {
-		return x.GrantRevision
-	}
-	return ""
-}
-
 type Device struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	OwnerId          string                 `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
-	WorkingDirectory string                 `protobuf:"bytes,3,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
-	InfoJson         string                 `protobuf:"bytes,4,opt,name=info_json,json=infoJson,proto3" json:"info_json,omitempty"`
+	WorkingDirectory string                 `protobuf:"bytes,2,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
+	InfoJson         string                 `protobuf:"bytes,3,opt,name=info_json,json=infoJson,proto3" json:"info_json,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -508,13 +489,6 @@ func (*Device) Descriptor() ([]byte, []int) {
 func (x *Device) GetId() string {
 	if x != nil {
 		return x.Id
-	}
-	return ""
-}
-
-func (x *Device) GetOwnerId() string {
-	if x != nil {
-		return x.OwnerId
 	}
 	return ""
 }
@@ -611,18 +585,16 @@ type ModelRoute struct {
 	ApiType string `protobuf:"bytes,3,opt,name=api_type,json=apiType,proto3" json:"api_type,omitempty"`
 	// base URL, default headers and adapter switches. No credentials.
 	OptionsJson string `protobuf:"bytes,4,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
-	// Sampling and reasoning settings of the request.
-	ParamsJson string `protobuf:"bytes,5,opt,name=params_json,json=paramsJson,proto3" json:"params_json,omitempty"`
 	// Model card: window, output limit, abilities, pricing.
-	CardJson   string      `protobuf:"bytes,6,opt,name=card_json,json=cardJson,proto3" json:"card_json,omitempty"`
-	Credential *Credential `protobuf:"bytes,7,opt,name=credential,proto3" json:"credential,omitempty"`
+	CardJson   string      `protobuf:"bytes,5,opt,name=card_json,json=cardJson,proto3" json:"card_json,omitempty"`
+	Credential *Credential `protobuf:"bytes,6,opt,name=credential,proto3" json:"credential,omitempty"`
 	// The deployment pays. The call goes through its model gateway.
-	Billed       bool   `protobuf:"varint,8,opt,name=billed,proto3" json:"billed,omitempty"`
-	RewritesJson string `protobuf:"bytes,9,opt,name=rewrites_json,json=rewritesJson,proto3" json:"rewrites_json,omitempty"`
+	Billed       bool   `protobuf:"varint,7,opt,name=billed,proto3" json:"billed,omitempty"`
+	RewritesJson string `protobuf:"bytes,8,opt,name=rewrites_json,json=rewritesJson,proto3" json:"rewrites_json,omitempty"`
 	// Digest of everything here that changes the request body.
-	Revision      string `protobuf:"bytes,10,opt,name=revision,proto3" json:"revision,omitempty"`
-	RouterId      string `protobuf:"bytes,11,opt,name=router_id,json=routerId,proto3" json:"router_id,omitempty"`
-	ChannelId     string `protobuf:"bytes,12,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
+	Revision      string `protobuf:"bytes,9,opt,name=revision,proto3" json:"revision,omitempty"`
+	RouterId      string `protobuf:"bytes,10,opt,name=router_id,json=routerId,proto3" json:"router_id,omitempty"`
+	ChannelId     string `protobuf:"bytes,11,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -681,13 +653,6 @@ func (x *ModelRoute) GetApiType() string {
 func (x *ModelRoute) GetOptionsJson() string {
 	if x != nil {
 		return x.OptionsJson
-	}
-	return ""
-}
-
-func (x *ModelRoute) GetParamsJson() string {
-	if x != nil {
-		return x.ParamsJson
 	}
 	return ""
 }
@@ -932,8 +897,7 @@ type TracePolicy struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Record         bool                   `protobuf:"varint,1,opt,name=record,proto3" json:"record,omitempty"`
 	Prefix         string                 `protobuf:"bytes,2,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	RetentionDays  uint32                 `protobuf:"varint,3,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
-	CaptureSignals bool                   `protobuf:"varint,4,opt,name=capture_signals,json=captureSignals,proto3" json:"capture_signals,omitempty"`
+	CaptureSignals bool                   `protobuf:"varint,3,opt,name=capture_signals,json=captureSignals,proto3" json:"capture_signals,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -982,13 +946,6 @@ func (x *TracePolicy) GetPrefix() string {
 	return ""
 }
 
-func (x *TracePolicy) GetRetentionDays() uint32 {
-	if x != nil {
-		return x.RetentionDays
-	}
-	return 0
-}
-
 func (x *TracePolicy) GetCaptureSignals() bool {
 	if x != nil {
 		return x.CaptureSignals
@@ -1028,13 +985,11 @@ const file_lobehub_loop_v1_input_proto_rawDesc = "" +
 	"\aVisitor\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x19\n" +
 	"\bshare_id\x18\x02 \x01(\tR\ashareId\x12$\n" +
-	"\x0ecan_use_device\x18\x03 \x01(\bR\fcanUseDevice\"\x9d\x02\n" +
+	"\x0ecan_use_device\x18\x03 \x01(\bR\fcanUseDevice\"\xfe\x01\n" +
 	"\vTurnContext\x12.\n" +
 	"\x13first_messages_json\x18\x01 \x01(\tR\x11firstMessagesJson\x12%\n" +
 	"\x0ematerials_json\x18\x02 \x01(\tR\rmaterialsJson\x12V\n" +
-	"\x0esnapshots_json\x18\x03 \x03(\v2/.lobehub.loop.v1.TurnContext.SnapshotsJsonEntryR\rsnapshotsJson\x12\x1d\n" +
-	"\n" +
-	"source_ids\x18\x04 \x03(\tR\tsourceIds\x1a@\n" +
+	"\x0esnapshots_json\x18\x03 \x03(\v2/.lobehub.loop.v1.TurnContext.SnapshotsJsonEntryR\rsnapshotsJson\x1a@\n" +
 	"\x12SnapshotsJsonEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf9\x01\n" +
@@ -1045,20 +1000,18 @@ const file_lobehub_loop_v1_input_proto_rawDesc = "" +
 	"\x10definitions_json\x18\x04 \x01(\tR\x0fdefinitionsJson\x12\x1f\n" +
 	"\venabled_ids\x18\x05 \x03(\tR\n" +
 	"enabledIds\x12/\n" +
-	"\x06device\x18\x06 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\xa6\x01\n" +
+	"\x06device\x18\x06 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\x7f\n" +
 	"\x04Tool\x12\x1e\n" +
 	"\n" +
 	"identifier\x18\x01 \x01(\tR\n" +
 	"identifier\x12#\n" +
 	"\rmanifest_json\x18\x02 \x01(\tR\fmanifestJson\x12\x16\n" +
 	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1a\n" +
-	"\bexecutor\x18\x04 \x01(\tR\bexecutor\x12%\n" +
-	"\x0egrant_revision\x18\x05 \x01(\tR\rgrantRevision\"}\n" +
+	"\bexecutor\x18\x04 \x01(\tR\bexecutor\"b\n" +
 	"\x06Device\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
-	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12+\n" +
-	"\x11working_directory\x18\x03 \x01(\tR\x10workingDirectory\x12\x1b\n" +
-	"\tinfo_json\x18\x04 \x01(\tR\binfoJson\"\x9c\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
+	"\x11working_directory\x18\x02 \x01(\tR\x10workingDirectory\x12\x1b\n" +
+	"\tinfo_json\x18\x03 \x01(\tR\binfoJson\"\x9c\x01\n" +
 	"\bApproval\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x1d\n" +
 	"\n" +
@@ -1067,26 +1020,24 @@ const file_lobehub_loop_v1_input_proto_rawDesc = "" +
 	"unattended\x18\x03 \x01(\bR\n" +
 	"unattended\x12*\n" +
 	"\x0eblacklist_json\x18\x04 \x01(\tH\x00R\rblacklistJson\x88\x01\x01B\x11\n" +
-	"\x0f_blacklist_json\"\x8c\x03\n" +
+	"\x0f_blacklist_json\"\xeb\x02\n" +
 	"\n" +
 	"ModelRoute\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x19\n" +
 	"\bapi_type\x18\x03 \x01(\tR\aapiType\x12!\n" +
-	"\foptions_json\x18\x04 \x01(\tR\voptionsJson\x12\x1f\n" +
-	"\vparams_json\x18\x05 \x01(\tR\n" +
-	"paramsJson\x12\x1b\n" +
-	"\tcard_json\x18\x06 \x01(\tR\bcardJson\x12;\n" +
+	"\foptions_json\x18\x04 \x01(\tR\voptionsJson\x12\x1b\n" +
+	"\tcard_json\x18\x05 \x01(\tR\bcardJson\x12;\n" +
 	"\n" +
-	"credential\x18\a \x01(\v2\x1b.lobehub.loop.v1.CredentialR\n" +
+	"credential\x18\x06 \x01(\v2\x1b.lobehub.loop.v1.CredentialR\n" +
 	"credential\x12\x16\n" +
-	"\x06billed\x18\b \x01(\bR\x06billed\x12#\n" +
-	"\rrewrites_json\x18\t \x01(\tR\frewritesJson\x12\x1a\n" +
-	"\brevision\x18\n" +
-	" \x01(\tR\brevision\x12\x1b\n" +
-	"\trouter_id\x18\v \x01(\tR\brouterId\x12\x1d\n" +
+	"\x06billed\x18\a \x01(\bR\x06billed\x12#\n" +
+	"\rrewrites_json\x18\b \x01(\tR\frewritesJson\x12\x1a\n" +
+	"\brevision\x18\t \x01(\tR\brevision\x12\x1b\n" +
+	"\trouter_id\x18\n" +
+	" \x01(\tR\brouterId\x12\x1d\n" +
 	"\n" +
-	"channel_id\x18\f \x01(\tR\tchannelId\"L\n" +
+	"channel_id\x18\v \x01(\tR\tchannelId\"L\n" +
 	"\n" +
 	"Credential\x12\x16\n" +
 	"\x06sealed\x18\x01 \x01(\fR\x06sealed\x12&\n" +
@@ -1101,12 +1052,11 @@ const file_lobehub_loop_v1_input_proto_rawDesc = "" +
 	"\vdeadline_ms\x18\x03 \x01(\x03R\n" +
 	"deadlineMs\x12*\n" +
 	"\x11result_max_length\x18\x04 \x01(\rR\x0fresultMaxLength\x12\x17\n" +
-	"\astop_ms\x18\x05 \x01(\x03R\x06stopMs\"\x8d\x01\n" +
+	"\astop_ms\x18\x05 \x01(\x03R\x06stopMs\"f\n" +
 	"\vTracePolicy\x12\x16\n" +
 	"\x06record\x18\x01 \x01(\bR\x06record\x12\x16\n" +
-	"\x06prefix\x18\x02 \x01(\tR\x06prefix\x12%\n" +
-	"\x0eretention_days\x18\x03 \x01(\rR\rretentionDays\x12'\n" +
-	"\x0fcapture_signals\x18\x04 \x01(\bR\x0ecaptureSignalsB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
+	"\x06prefix\x18\x02 \x01(\tR\x06prefix\x12'\n" +
+	"\x0fcapture_signals\x18\x03 \x01(\bR\x0ecaptureSignalsB:Z8github.com/lobehub/lobehub-go/gen/lobehub/loop/v1;loopv1b\x06proto3"
 
 var (
 	file_lobehub_loop_v1_input_proto_rawDescOnce sync.Once
