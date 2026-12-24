@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -69,6 +70,14 @@ local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
 `
 
+// known is how long a device is remembered after its last connection or call. The
+// epoch must not start again while a record of an older session exists: those
+// stay for 24 hours after a deadline that is at most 24 hours away.
+const known = 72 * time.Hour
+
+// remember needs the key of the device.
+var remember = "redis.call('PEXPIRE', KEYS[1], " + strconv.FormatInt(known.Milliseconds(), 10) + ")\n"
+
 // Session identity survives both an empty replay cache and a change of peers.
 // Fence takeover only while a physical write is in progress, with an upper
 // bound so a crashed socket never prevents a reconnect.
@@ -80,6 +89,7 @@ redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
 if redis.call('ZCARD', KEYS[2]) > 0 then return 0 end
 local epoch = redis.call('HINCRBY', KEYS[1], 'epoch', 1)
 redis.call('HSET', KEYS[1], 'route', ARGV[1])
+` + remember + `
 redis.call('SET', KEYS[3], epoch, 'PX', ARGV[2])
 return epoch
 `)
@@ -104,7 +114,10 @@ if redis.call('HGET', KEYS[1], 'route') ~= ARGV[1] or
 `
 
 var checkSession = redis.NewScript(currentEpoch + `
-if ARGV[3] ~= '0' then redis.call('PEXPIRE', KEYS[2], ARGV[3]) end
+if ARGV[3] ~= '0' then
+  redis.call('PEXPIRE', KEYS[2], ARGV[3])
+  ` + remember + `
+end
 return 1
 `)
 
@@ -146,6 +159,7 @@ if deadline <= now or deadline > now + 86400000 then return {0} end
 local prior = redis.call('GET', KEYS[3])
 if prior then return {2, prior} end
 if redis.call('EXISTS', KEYS[4]) == 1 then return {0} end
+` + remember + `
 local expires = deadline + 86400000
 redis.call('ZADD', KEYS[5], expires, KEYS[3])
 if redis.call('PTTL', KEYS[5]) < expires - now then redis.call('PEXPIREAT', KEYS[5], expires) end
@@ -235,6 +249,9 @@ elseif ARGV[4] == 'ack' then
   redis.call('HDEL', KEYS[3], KEYS[1])
   redis.call('HDEL', KEYS[5], KEYS[1])
   redis.call('ZREM', KEYS[4], KEYS[1])
+  -- Whoever delivered it may not live long enough to give the lease back.
+  redis.call('HDEL', KEYS[6], KEYS[1])
+  redis.call('HDEL', KEYS[7], KEYS[1])
 end
 redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
 return 1
@@ -276,7 +293,7 @@ func (h *Hub) update(t Target, id string, change func(*record) error) error {
 				delay = handshakeTimeout.Milliseconds()
 			}
 		}
-		status, err := saveRecord.Run(h.ctx, h.db, []string{key, k.base + ":pending", k.partition + "callbacks", k.partition + "due", k.partition + "retries"}, before, after, done, mode, delay).Int()
+		status, err := saveRecord.Run(h.ctx, h.db, []string{key, k.base + ":pending", k.partition + "callbacks", k.partition + "due", k.partition + "retries", k.partition + "leased", k.partition + "leases"}, before, after, done, mode, delay).Int()
 		if err != nil {
 			return err
 		}

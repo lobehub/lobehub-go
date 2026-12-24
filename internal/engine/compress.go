@@ -187,8 +187,9 @@ func (t *turn) summarize(ctx context.Context, plan *rules.SummaryPlan, way rules
 		asked := append(append([]any{}, list(p.payload.Get("messages"))...), js.Obj("content", plan.Instruction(), "role", "user"))
 		request.Payload = p.payload.With("messages", asked, "stream", true)
 	} else {
+		served := t.plan.route.GetModel()
 		if way.Model != t.model() {
-			request.Route = t.plan.start.GetCompression().GetSummaryRoute()
+			request.Route, served = t.plan.start.GetCompression().GetSummaryRoute(), way.Model.ID
 		}
 		existing := []string{}
 		var rows []any
@@ -199,7 +200,7 @@ func (t *turn) summarize(ctx context.Context, plan *rules.SummaryPlan, way rules
 				existing = append(existing, text)
 			}
 		}
-		payload := js.Obj("messages", plan.Request(rows, strings.Join(existing, "\n\n")), "model", way.Model.ID, "stream", true)
+		payload := js.Obj("messages", plan.Request(rows, strings.Join(existing, "\n\n")), "model", served, "stream", true)
 		if name := t.deploymentName(way.Model); name != "" {
 			payload.Set("deploymentName", name)
 		}

@@ -14,11 +14,9 @@ import (
 	"github.com/lobehub/lobehub-go/internal/trace/s3test"
 )
 
-// The finished trace of a turn is in the bucket of LobeHub, at the path that
-// the database names, also when the worker leaves right after the turn.
-func TestTheTraceOfATurn(t *testing.T) {
-	l := newLobehub(t)
-	recordings, finished := s3test.New(t, "recordings"), s3test.New(t, "files")
+// buckets are where the worker records turns and stores finished traces.
+func (l *lobehub) buckets() (recordings, finished *s3test.Server) {
+	recordings, finished = s3test.New(l.t, "recordings"), s3test.New(l.t, "files")
 	finished.R2 = true
 	env, rest := map[string]string{}, l.config.Env
 	for prefix, bucket := range map[string]*s3test.Server{"LOOP_TRACE_S3_": recordings, "LOOP_TRACE_R2_": finished} {
@@ -31,14 +29,26 @@ func TestTheTraceOfATurn(t *testing.T) {
 		}
 		return rest(name)
 	}
+	return recordings, finished
+}
+
+func recorded() *loopv1.TracePolicy {
+	turn := sha256.Sum256([]byte("op_go_1"))
+	return &loopv1.TracePolicy{Record: true, Prefix: "agent-traces/v1/" + strings.Repeat("a", 64) + "/" + hex.EncodeToString(turn[:]) + "/"}
+}
+
+// The finished trace of a turn is in the bucket of LobeHub, at the path that
+// the database names, also when the worker leaves right after the turn.
+func TestTheTraceOfATurn(t *testing.T) {
+	l := newLobehub(t)
+	recordings, finished := l.buckets()
 	l.provider = func(w http.ResponseWriter, _ *http.Request) {
 		send(w, `"delta":{"content":"Hello."}`, `"delta":{},"finish_reason":"stop"`)
 		finish(w)
 	}
 	w := l.worker()
 	request := l.request()
-	turn := sha256.Sum256([]byte("op_go_1"))
-	request.Trace = &loopv1.TracePolicy{Record: true, Prefix: "agent-traces/v1/" + strings.Repeat("a", 64) + "/" + hex.EncodeToString(turn[:]) + "/"}
+	request.Trace = recorded()
 	_, err := w.client.Start(t.Context(), connect.NewRequest(request))
 	ok(t, err)
 	l.finished()
@@ -65,8 +75,8 @@ func TestTheTraceOfATurn(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the worker did not leave")
 	}
-	if len(recordings.Keys(request.Trace.Prefix)) == 0 {
-		t.Fatal(recordings.Keys(""))
+	if recordings.Count("Put", request.Trace.Prefix) == 0 {
+		t.Fatal("nothing was recorded while it ran")
 	}
 }
 

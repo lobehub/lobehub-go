@@ -5,14 +5,14 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 func TestOwnerRevokeLeavesOtherSubscriptionsLive(t *testing.T) {
@@ -57,17 +57,10 @@ func revokePeer(t *testing.T, url, token, id, user string) {
 }
 
 func TestLocalPeerRevoke(t *testing.T) {
-	root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-	if root == "" {
-		t.Skip("set LOOP_GATEWAY_FIXTURES for a local integration test")
-	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testpeer.Fixtures(t)
 	key := rand.Text() + rand.Text()
-	peer := startPeer(t, root, "agent", `{"keys":[]}`, key)
-	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: key, AgentBridge: peer}
+	peer := testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: key})
+	cfg := Config{ServiceToken: rand.Text() + rand.Text(), JWTSecret: key, AgentBridge: &peer.Config}
 	gw, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

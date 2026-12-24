@@ -69,3 +69,39 @@ func TestReceiptRetryBacksOff(t *testing.T) {
 		})
 	}
 }
+
+// The one who delivered a result dies before it gives the lease back.
+func TestADeliveredResultLeavesNoLease(t *testing.T) {
+	f := start(t, setup(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
+	ws, r := f.device(t)
+	done := make(chan Result, 1)
+	go func() { res, _ := f.Dispatch(f.ctx, r); done <- res }()
+	f.read(t, ws, "tool_call_request")
+	_ = send(f.ctx, ws, envelope{Type: "tool_call_response", RequestID: r.DispatchID, Result: json.RawMessage(`{"content":"started","success":true,"state":{"completionWatch":true}}`)})
+	<-done
+	_ = send(f.ctx, ws, envelope{Type: "tool_call_completion", OperationID: r.OperationID, ToolCallID: r.ToolCallID, Result: json.RawMessage(`{"success":true,"content":"done"}`)})
+	f.read(t, ws, "tool_call_completion_ack")
+	rec, err := f.find(r.Target, r.DispatchID, r.OperationID, r.ToolCallID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 7 {
+		f.deliverNow(rec)
+	}
+	for tries, want := range map[int]int{8: 1, 9: 0} {
+		if waiting, refused, err := Undelivered(f.ctx, f.db, f.cfg.DeploymentID, tries); err != nil || waiting != 1 || refused != want {
+			t.Fatal(tries, waiting, refused, err)
+		}
+	}
+	k := f.keys(r.Target)
+	keys := []string{k.partition + "callbacks", k.partition + "due", k.partition + "leased", k.partition + "leases", k.partition + "retries"}
+	if res, err := leaseReceipt.Run(f.ctx, f.db, keys, k.dispatch(r.DispatchID), "token", 60000).Slice(); err != nil || len(res) != 2 {
+		t.Fatal(res, err)
+	}
+	if err := f.update(r.Target, r.DispatchID, func(r *record) error { r.Receipt = "delivered"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.db.Exists(f.ctx, keys...).Val(); n != 0 {
+		t.Fatal("left delivery state behind", n)
+	}
+}

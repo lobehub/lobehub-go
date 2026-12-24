@@ -42,6 +42,8 @@ type ToolOffer struct {
 	// Manifests has every tool a call may name; Prompt those the model reads
 	// about, with only the APIs it is offered.
 	Manifests, Prompt *js.Object
+	// Sources says where the tools come from, by identifier.
+	Sources *js.Object
 	// Discovery lists the tools the model can still activate, or is nil.
 	Discovery *js.Object
 }
@@ -87,7 +89,7 @@ func (t ToolNames) Offer(c ToolChoice) *ToolOffer {
 
 func (t ToolNames) offer(c ToolChoice, allowed []string) *ToolOffer {
 	manifests, deferred := js.AsObject(c.Set.Get("manifestMap")), js.AsObject(c.Set.Get("deferredManifestMap"))
-	offer := &ToolOffer{Manifests: js.Obj(), Prompt: js.Obj(), Enabled: slices.Clone(array(c.Set.Get("enabledToolIds")))}
+	offer := &ToolOffer{Manifests: js.Obj(), Prompt: js.Obj(), Enabled: slices.Clone(array(c.Set.Get("enabledToolIds"))), Sources: js.AsObject(c.Set.Get("sourceMap")).Clone()}
 	tools := slices.Clone(array(c.Set.Get("tools")))
 	for _, id := range offer.Enabled {
 		if manifest := manifests.Get(js.String(id)); js.Truthy(manifest) {
@@ -97,7 +99,7 @@ func (t ToolNames) offer(c ToolChoice, allowed []string) *ToolOffer {
 	activated := c.Activated
 	local := js.AsObject(manifests.Get(localSystemTool))
 	if c.Device && local != nil && !include(offer.Enabled, local.Get("identifier")) {
-		activated = append(slices.Clone(activated), js.Obj("id", local.Get("identifier"), "manifest", local))
+		activated = append(slices.Clone(activated), js.Obj("id", local.Get("identifier"), "manifest", local, "source", "device"))
 	}
 	for _, activation := range activated {
 		id := js.String(get(activation, "id"))
@@ -115,6 +117,9 @@ func (t ToolNames) offer(c ToolChoice, allowed []string) *ToolOffer {
 		offer.Manifests.Set(id, manifest)
 		offer.Enabled = append(offer.Enabled, id)
 		tools = append(tools, t.functions(manifest)...)
+		if js.Truthy(get(activation, "source")) && !js.Truthy(offer.Sources.Get(id)) {
+			offer.Sources.Set(id, "builtin")
+		}
 	}
 
 	offer.Prompt = offer.Manifests

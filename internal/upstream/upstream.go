@@ -48,6 +48,7 @@ type Upstream struct {
 	// place in a list of keys, who renews the tokens of a provider.
 	copilots *lru[*provider.CopilotTokens]
 	vertex   *lru[*vertexToken]
+	google   *lru[*googleAccount]
 	turns    *lru[*counter]
 	renewals *lru[*sync.Mutex]
 	// moved are the routes a gateway chose, by turn and the route it had.
@@ -56,6 +57,9 @@ type Upstream struct {
 	plans  plans
 	sleep  func(context.Context, time.Duration) error
 	random func() float64
+	// googleClient gets tokens for the deployment. It may reach the metadata
+	// server of the machine, which connections to users' addresses may not.
+	googleClient *http.Client
 }
 
 var _ engine.Models = (*Upstream)(nil)
@@ -87,8 +91,9 @@ func New(c Config) (*Upstream, error) {
 	}
 	u := &Upstream{
 		Config: c, vault: vault, web: newWeb(c.Env, c.Hosted), sleep: pause, random: rand.Float64,
-		copilots: newLRU[*provider.CopilotTokens](accounts), vertex: newLRU[*vertexToken](accounts), turns: newLRU[*counter](accounts),
+		copilots: newLRU[*provider.CopilotTokens](accounts), vertex: newLRU[*vertexToken](accounts), google: newLRU[*googleAccount](accounts), turns: newLRU[*counter](accounts),
 		renewals: newLRU[*sync.Mutex](accounts), moved: newLRU[*loopv1.ModelRoute](accounts),
+		googleClient: &http.Client{Timeout: 30 * time.Second},
 	}
 	u.media = &media{
 		web: u.web, agent: "lobehub/" + c.Version, files: newLRU[*provider.Media](mediaKept), heads: newLRU[*provider.Head](headsKept),

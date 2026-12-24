@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/redis/go-redis/v9"
 
@@ -42,7 +41,6 @@ var (
 	heldScript    = script("held")
 	writeScript   = script("write")
 	renewScript   = script("renew")
-	indexScript   = script("index")
 	finishScript  = script("finish")
 	attachScript  = script("attach")
 	retireScript  = script("retire")
@@ -121,7 +119,7 @@ func (s *Service) ship(ctx context.Context, turn string) error {
 	if raw[0] == "publish" {
 		err = s.publish(work, turn, token, raw[1:])
 	} else {
-		err = s.clean(work, turn, token, raw[0], raw[1], raw[2])
+		err = s.clean(work, turn, token, raw[0], raw[1])
 	}
 	if err != nil && !errors.Is(err, errLost) {
 		s.retry(ctx, turn, token, "upload", err)
@@ -214,24 +212,18 @@ func (s *Service) revise(ctx context.Context, objects *segments, u *update) (*pu
 	return next, announce(ctx, objects, next)
 }
 
-func (s *Service) clean(ctx context.Context, turn, token, action, raw, hours string) error {
+func (s *Service) clean(ctx context.Context, turn, token, action, raw string) error {
 	var a about
 	if err := json.Unmarshal([]byte(raw), &a); err != nil {
 		return err
-	}
-	for hour := range strings.SplitSeq(hours, ",") {
-		if hour != "" {
-			if err := s.recordings.DeleteIndex(ctx, indexKey(hour, turn)); err != nil {
-				return err
-			}
-		}
 	}
 	if err := s.recordings.Delete(ctx, a.Root); err != nil {
 		return err
 	}
 	call, cancel := short(ctx)
 	defer cancel()
-	if ok, err := s.run(call, cleanedScript, turn, token, action).Int(); err != nil {
+	place, _ := json.Marshal(place{a.Root, a.Path})
+	if ok, err := s.run(call, cleanedScript, turn, token, action, place, s.recheck.Milliseconds()).Int(); err != nil {
 		return err
 	} else if ok != 1 {
 		return errLost

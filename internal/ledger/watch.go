@@ -19,6 +19,7 @@ const LostPart = "lost"
 var (
 	restoreScript = script("restore")
 	checkScript   = script("check")
+	wakeScript    = script("wake")
 )
 
 // Health is what somebody who looks after the turns learns about one.
@@ -68,6 +69,56 @@ func (l *Ledger) Check(ctx context.Context, partition int, cursor uint64, page i
 		all[i] = Health{Turn: ids[i], Repaired: number(r[1]) == 1, Crashes: int(number(r[2])), Free: number(r[3]) == 1}
 	}
 	return all, next, nil
+}
+
+// Unfinished is a turn as Walk found it.
+type Unfinished struct {
+	Turn string
+	// Parked is set while it waits and no worker has it.
+	Parked bool
+	// Catalog is the hash of the catalog that it refers to, or empty.
+	Catalog    string
+	epoch, rev string
+}
+
+// Walk reads a page of the unfinished turns of one partition, like Check, and
+// changes nothing.
+func (l *Ledger) Walk(ctx context.Context, partition int, cursor uint64, page int64) ([]Unfinished, uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, durable.Timeout)
+	defer cancel()
+	found, next, err := l.db.HScan(ctx, l.index(partition, "turns"), cursor, "", page).Result()
+	if err != nil {
+		return nil, cursor, err
+	}
+	heads := make([]*redis.SliceCmd, len(found)/2)
+	if _, err = l.db.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i := range heads {
+			heads[i] = p.HMGet(ctx, l.key(found[2*i], "head"), "phase", "epoch", "rev", "token", "catalog")
+		}
+		return nil
+	}); err != nil {
+		return nil, cursor, err
+	}
+	all := make([]Unfinished, len(heads))
+	for i, head := range heads {
+		row := head.Val()
+		all[i] = Unfinished{Turn: found[2*i], Parked: text(row[0]) == string(Parked) && text(row[3]) == "", epoch: text(row[1]), rev: text(row[2]), Catalog: text(row[4])}
+	}
+	return all, next, nil
+}
+
+// Wake has a worker look at a parked turn. It returns false when the turn went
+// on since it was read, or is due already.
+func (l *Ledger) Wake(ctx context.Context, u Unfinished) (bool, error) {
+	status, _, err := l.run(ctx, wakeScript, u.Turn, u.epoch, u.rev, l.channel())
+	if err != nil {
+		return false, err
+	}
+	switch status {
+	case "ok", "busy":
+		return status == "ok", nil
+	}
+	return false, unexpected(status)
 }
 
 // Overdue counts the turns that nobody claimed for this long, and says how long

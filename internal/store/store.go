@@ -53,8 +53,11 @@ func parked(status string) bool {
 	return status == "waiting_for_human" || status == "waiting_for_async_tool" || status == "waiting_for_client"
 }
 
+func unfinished(status string) bool { return status == "running" || parked(status) }
+
 // Claim records the epoch on the operation and sets it running. It is the only
-// write that accepts a larger epoch than the stored one.
+// write that accepts a larger epoch than the stored one. With ErrGone it still
+// returns an operation that lost its conversation, so that it can be finished.
 func (s *Store) Claim(ctx context.Context, id string, epoch int64) (Turn, error) {
 	q := db.New(s.pool)
 	row, err := q.ClaimOperation(ctx, db.ClaimOperationParams{ID: id, Epoch: epoch})
@@ -65,7 +68,7 @@ func (s *Store) Claim(ctx context.Context, id string, epoch int64) (Turn, error)
 			return Turn{}, ErrGone
 		case err != nil:
 			return Turn{}, err
-		case held.Status != "running" && !parked(held.Status):
+		case !unfinished(held.Status):
 			return Turn{}, &EndedError{Status: held.Status, CommitID: held.CommitID}
 		}
 		return Turn{}, ErrFenced
@@ -73,18 +76,18 @@ func (s *Store) Claim(ctx context.Context, id string, epoch int64) (Turn, error)
 	if err != nil {
 		return Turn{}, err
 	}
-	if row.TopicID == nil {
-		return Turn{}, ErrGone
+	t := Turn{
+		ID: row.ID, UserID: row.UserID, WorkspaceID: row.WorkspaceID, AgentID: row.AgentID, ThreadID: row.ThreadID, GroupID: row.ChatGroupID,
+		ParentID: row.ParentOperationID, StartedAt: row.CreatedAt, Epoch: epoch,
 	}
-	started := row.CreatedAt
 	if row.StartedAt != nil {
-		started = *row.StartedAt
+		t.StartedAt = *row.StartedAt
 	}
-	return Turn{
-		ID: row.ID, UserID: row.UserID, WorkspaceID: row.WorkspaceID, AgentID: row.AgentID,
-		TopicID: *row.TopicID, ThreadID: row.ThreadID, GroupID: row.ChatGroupID,
-		ParentID: row.ParentOperationID, StartedAt: started, Epoch: epoch,
-	}, nil
+	if row.TopicID == nil {
+		return t, ErrGone
+	}
+	t.TopicID = *row.TopicID
+	return t, nil
 }
 
 // Heartbeat keeps the operation visibly alive during a long step.
@@ -127,7 +130,7 @@ func (s *Store) write(ctx context.Context, t Turn, sc scope, fn func(*db.Queries
 			if held.Epoch != t.Epoch {
 				return ErrFenced
 			}
-			if held.Status != "running" && !parked(held.Status) {
+			if !unfinished(held.Status) {
 				return &EndedError{Status: held.Status, CommitID: held.CommitID}
 			}
 			return fn(q)

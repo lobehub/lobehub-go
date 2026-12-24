@@ -75,6 +75,7 @@ func (e *Engine) Estimate(ctx context.Context, start *loopv1.StartRequest) (*loo
 	if err := t.replan(ctx); err != nil {
 		return nil, err
 	}
+	t.activate()
 	t.Step = 1
 	if _, _, err := t.build(ctx, list(t.plan.input().Get("messages")), false); err != nil {
 		return nil, err

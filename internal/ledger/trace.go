@@ -42,6 +42,18 @@ func TraceIndex(deployment string, partition int) []string {
 	return []string{prefix + "stats", prefix + "due", prefix + "expiry", prefix + "open", prefix + "ended", prefix + "final"}
 }
 
+// FixedKeys are all keys of a deployment that neither expire nor go with a turn
+// or a call. Each holds a few numbers. Everything else in Redis belongs to work
+// that goes on, or has a lifetime.
+func FixedKeys(deployment string) []string {
+	keys := make([]string, durable.Partitions)
+	for i := range keys {
+		// How much the traces of the partition take, and how often one had a gap.
+		keys[i] = TraceIndex(deployment, i)[0]
+	}
+	return keys
+}
+
 func (t *Trace) args() []any {
 	if t == nil {
 		return []any{0}

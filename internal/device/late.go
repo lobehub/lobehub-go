@@ -130,3 +130,30 @@ func (h *Hub) deliverLate() {
 		}
 	}
 }
+
+// Undelivered counts the late results that wait for LobeHub, and those among
+// them that it refused at least that often.
+func Undelivered(ctx context.Context, db *redis.Client, deployment string, tries int) (waiting, refused int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, durable.Timeout)
+	defer cancel()
+	var counts [durable.Partitions]*redis.IntCmd
+	var retries [durable.Partitions]*redis.StringSliceCmd
+	if _, err = db.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i := range durable.Partitions {
+			prefix := durable.Prefix(deployment, i) + "device:"
+			counts[i], retries[i] = p.HLen(ctx, prefix+"callbacks"), p.HVals(ctx, prefix+"retries")
+		}
+		return nil
+	}); err != nil {
+		return 0, 0, err
+	}
+	for i := range durable.Partitions {
+		waiting += int(counts[i].Val())
+		for _, failures := range retries[i].Val() {
+			if n, _ := strconv.Atoi(failures); n >= tries {
+				refused++
+			}
+		}
+	}
+	return waiting, refused, nil
+}

@@ -336,8 +336,9 @@ func idsOf(results []result) []string {
 }
 
 // amend copies a finished snapshot and adds the results that it does not have.
-// It reports whether there were any.
-func amend(in io.Reader, results []result, out io.Writer) (bool, error) {
+// It reports whether there were any. The revision is the one that has them, or 0
+// when the recording is gone.
+func amend(in io.Reader, results []result, revision uint64, out io.Writer) (bool, error) {
 	reader, err := zstd.NewReader(in, zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return false, errCorrupt
@@ -418,6 +419,9 @@ func amend(in io.Reader, results []result, out io.Writer) (bool, error) {
 		}
 	}
 	loop.set("attachedEvents", encode(append(known, idsOf(results)...)))
+	if revision > 0 {
+		loop.set("version", encode(revision))
+	}
 	doc.set("loop", loop.bytes())
 	if _, err = w.Write(append([]byte("],"), doc.bytes()[1:]...)); err != nil {
 		return false, err

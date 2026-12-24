@@ -19,14 +19,15 @@ local function lease(...)
 end
 -- The recording goes only after the snapshot is written.
 if (score(expiry) or now + 1) <= now then
-  if has("purging") or complete() and (has("retired") or number("expires") <= now) then
+  if has("purging") or complete() then
     local sweep = has("recheckAt")
     redis.call("ZADD", expiry, lease(), id)
     redis.call("ZREM", due, id)
     set("purging", 1)
-    return {sweep and "sweep" or "delete", get("about"), get("indexed") or ""}
+    return {sweep and "sweep" or "delete", get("about")}
   end
-  if number("expires") > now then redis.call("ZADD", expiry, get("expires"), id) else redis.call("ZREM", expiry, id) end
+  -- The next write says so again.
+  redis.call("ZREM", expiry, id)
 end
 if (score(due) or now + 1) > now then return {} end
 if has("purging") then

@@ -148,6 +148,44 @@ func (q *Queries) ReadRemains(ctx context.Context, id string) (ReadRemainsRow, e
 	return i, err
 }
 
+const readStanding = `-- name: ReadStanding :many
+SELECT id, status, topic_id, trace_s3_key FROM agent_operations WHERE id = ANY($1::text[])
+`
+
+type ReadStandingRow struct {
+	ID         string
+	Status     string
+	TopicID    *string
+	TraceS3Key *string
+}
+
+// What became of the operations of some turns. A conversation that is deleted
+// leaves the operation without its topic.
+func (q *Queries) ReadStanding(ctx context.Context, ids []string) ([]ReadStandingRow, error) {
+	rows, err := q.db.Query(ctx, readStanding, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadStandingRow
+	for rows.Next() {
+		var i ReadStandingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.TopicID,
+			&i.TraceS3Key,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const unfinishedOperations = `-- name: UnfinishedOperations :many
 SELECT id, created_at, coalesce((metadata #>> '{loop,epoch}')::bigint, 0)::bigint AS epoch
 FROM agent_operations

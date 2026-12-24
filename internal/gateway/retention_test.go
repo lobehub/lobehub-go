@@ -5,13 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/lobehub/lobehub-go/internal/testpeer"
 )
 
 func TestPublisherReplacementReleasesSilentWriter(t *testing.T) {
@@ -27,15 +27,8 @@ func TestPublisherReplacementReleasesSilentWriter(t *testing.T) {
 		testSilentWriter(t, replica(t, cfg), replica(t, cfg), true)
 	})
 	t.Run("edge", func(t *testing.T) {
-		root := os.Getenv("LOOP_GATEWAY_FIXTURES")
-		if root == "" {
-			t.Skip("set LOOP_GATEWAY_FIXTURES for a local agent peer")
-		}
-		dir, err := filepath.Abs(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg.AgentBridge = startPeer(t, dir, "agent", `{"keys":[]}`, cfg.JWTSecret)
+		testpeer.Fixtures(t)
+		cfg.AgentBridge = &testpeer.Start(t, testpeer.Options{Role: "agent", TicketSecret: cfg.JWTSecret}).Config
 		s := replica(t, cfg)
 		testSilentWriter(t, s, s, true)
 	})

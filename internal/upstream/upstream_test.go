@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -453,5 +455,56 @@ func TestRuntimeNames(t *testing.T) {
 		if err != nil || ch.call.Route.Provider != test[2] || ch.call.Options.SessionID == "" || ch.call.Options.TopicID != "tpc_1" {
 			t.Errorf("%v: %v %+v", test, err, ch)
 		}
+	}
+}
+
+// Google credentials of the deployment may be of any type, or the ones around
+// the process. Those of a user are service accounts.
+func TestVertexCredentials(t *testing.T) {
+	const person = `{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"fresh"}`
+	file := filepath.Join(t.TempDir(), "google.json")
+	if err := os.WriteFile(file, []byte(person), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", file)
+	for name, c := range map[string]struct{ key, options, refused string }{
+		"the deployment's own":     {key: person, options: `{"project":"p","deploymentCredential":true}`},
+		"around the process":       {options: `{"project":"p","deploymentCredential":true}`},
+		"a user without a key":     {options: `{"project":"p"}`, refused: "InvalidProviderAPIKey"},
+		"a user with another type": {key: person, options: `{"project":"p"}`, refused: "InvalidVertexCredentials"},
+		"an unsafe region":         {options: `{"project":"p","location":"evil.example/","deploymentCredential":true}`, refused: "InvalidVertexCredentials"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, w, _ := lonely(t, nil, func(out http.ResponseWriter, r *http.Request) {
+				if r.URL.Host == "oauth2.googleapis.com" {
+					out.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(out, `{"access_token":"ya29","expires_in":3600,"token_type":"Bearer"}`)
+					return
+				}
+				out.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(out, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}}`+"\n\n")
+			})
+			u.googleClient = &http.Client{Transport: w}
+			route := u.route("vertexai", c.options, js.Obj("apiKey", c.key))
+			for range 2 {
+				completion, err := u.Call(context.Background(), ask(route), none)
+				if c.refused != "" {
+					if got := refusalOf(t, err).Type; got != c.refused || len(w.said) > 0 {
+						t.Fatal(got, w.hosts())
+					}
+					return
+				}
+				if err != nil || completion.Content != "hello" {
+					t.Fatal(completion, err)
+				}
+			}
+			// The token is kept.
+			if w.hosts() != "oauth2.googleapis.com aiplatform.googleapis.com aiplatform.googleapis.com" {
+				t.Fatal(w.hosts())
+			}
+			if got := w.said[1].header.Get("Authorization"); got != "Bearer ya29" {
+				t.Fatal(got)
+			}
+		})
 	}
 }

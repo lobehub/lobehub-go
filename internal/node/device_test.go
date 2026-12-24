@@ -135,7 +135,7 @@ func (l *lobehub) deviceRequest() *loopv1.StartRequest {
 			ManifestJson: `{"identifier":"lobe-local-system","meta":{"title":"Local System"},"type":"builtin","api":[{"name":"runCommand","description":"Runs","parameters":{"type":"object","properties":{}}}]}`,
 		}},
 		DefinitionsJson: `[{"function":{"description":"Runs","name":"lobe-local-system____runCommand____builtin","parameters":{"type":"object","properties":{}}},"type":"function"}]`,
-		EnabledIds:      []string{"lobe-local-system"}, Device: &loopv1.Device{Id: "laptop", OwnerId: "u", WorkingDirectory: "/work"},
+		EnabledIds:      []string{"lobe-local-system"}, Device: &loopv1.Device{Id: "laptop", WorkingDirectory: "/work"},
 	}
 	r.Context.MaterialsJson = strings.Replace(r.Context.MaterialsJson, "{", `{"deviceRun":{"sandbox":false,"hosted":false,"binding":{"agentDeviceId":null,"executionTarget":null,"topicDeviceId":null}},`, 1)
 	return r

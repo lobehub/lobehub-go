@@ -177,9 +177,9 @@ func (q *Queries) OpenToolPlugins(ctx context.Context, arg OpenToolPluginsParams
 
 const openUserMessage = `-- name: OpenUserMessage :exec
 INSERT INTO messages (id, role, content, parent_id, user_id, workspace_id, agent_id, group_id,
-  topic_id, thread_id, metadata, created_at)
+  topic_id, thread_id, metadata, editor_data, created_at)
 VALUES ($1, 'user', $2, $3, $4, $5, $6, $7,
-  $8, $9, $10, $11)
+  $8, $9, $10, $11, $12)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -194,6 +194,7 @@ type OpenUserMessageParams struct {
 	TopicID     *string
 	ThreadID    *string
 	Metadata    []byte
+	EditorData  []byte
 	CreatedAt   time.Time
 }
 
@@ -209,6 +210,7 @@ func (q *Queries) OpenUserMessage(ctx context.Context, arg OpenUserMessageParams
 		arg.TopicID,
 		arg.ThreadID,
 		arg.Metadata,
+		arg.EditorData,
 		arg.CreatedAt,
 	)
 	return err
