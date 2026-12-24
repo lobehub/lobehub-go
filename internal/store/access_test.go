@@ -166,3 +166,23 @@ func TestAVisitorNeedsTheDeviceGrant(t *testing.T) {
 		}
 	}
 }
+
+// Mentioning another agent runs it in a thread of the topic it was mentioned in.
+func TestAMentionedAgentWorksInItsOwnThread(t *testing.T) {
+	s := open(t)
+	s.exec(t, `INSERT INTO users (id) VALUES ('me')`)
+	s.exec(t, `INSERT INTO agents (id, user_id) VALUES ('host', 'me'), ('guest', 'me'), ('other', 'me')`)
+	s.exec(t, `INSERT INTO topics (id, user_id, agent_id) VALUES ('t', 'me', 'host')`)
+	s.exec(t, `INSERT INTO threads (id, user_id, topic_id, agent_id, type) VALUES ('th', 'me', 't', 'guest', 'isolation')`)
+	for _, c := range []struct {
+		agent, thread string
+		allowed       bool
+	}{{"host", "", true}, {"guest", "th", true}, {"guest", "", false}, {"other", "th", false}} {
+		scope := &loopv1.TurnScope{AgentId: c.agent, ThreadId: given(c.thread), TopicId: "t", UserId: "me"}
+		reason, err := s.Allowed(t.Context(), &loopv1.StartRequest{Scope: scope})
+		check(t, err)
+		if (reason == "") != c.allowed {
+			t.Errorf("%s in thread %q: %q", c.agent, c.thread, reason)
+		}
+	}
+}
