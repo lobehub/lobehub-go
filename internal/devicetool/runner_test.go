@@ -1017,13 +1017,19 @@ func TestHostCalls(t *testing.T) {
 
 func TestLongArguments(t *testing.T) {
 	w := newWorld(t)
-	l := w.connect()
+	w.connect()
 	expect(t, w.run(request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("x", 32<<20)))))), gatewayFailure(413, "").Get("content").(string), false, "DEVICE_GATEWAY_REJECTED (HTTP 413)")
 	w.sent(0)
-	done := w.start(t.Context(), request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", strings.Repeat("\"x\"\n", 400_000))))))
-	call := l.next("tool_call_request")
-	l.answer(call.RequestID, `{"content":"written","success":true}`)
-	expect(t, <-done, "written", true, "")
+	for name, content := range map[string]string{"text": strings.Repeat("\"x\"\n", 400_000), "HTML": strings.Repeat("<", 6<<20)} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			l := w.connect()
+			done := w.start(t.Context(), request(localSystem, "writeFile", string(js.Stringify(js.Obj("path", "a", "content", content)))))
+			call := l.next("tool_call_request")
+			l.answer(call.RequestID, `{"content":"written","success":true}`)
+			expect(t, <-done, "written", true, "")
+		})
+	}
 }
 
 // shaky is a gateway whose replies get lost.

@@ -28,7 +28,11 @@ type envelope struct {
 func send(ctx context.Context, ws *websocket.Conn, msg any) error {
 	timeout, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	return wsjson.Write(timeout, ws, msg)
+	raw, err := bridge.Encode(msg)
+	if err != nil {
+		return err
+	}
+	return ws.Write(timeout, websocket.MessageText, raw)
 }
 
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
