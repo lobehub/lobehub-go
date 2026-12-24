@@ -155,10 +155,12 @@ type conversion struct {
 }
 
 func (c *conversion) lack(format string, args ...any) {
-	if input := fmt.Sprintf(format, args...); !slices.Contains(c.missing, input) {
+	if input := fmt.Sprintf(format, args...); !c.lacks(input) {
 		c.missing = append(c.missing, input)
 	}
 }
+
+func (c *conversion) lacks(input string) bool { return slices.Contains(c.missing, input) }
 
 func (c *conversion) env(name string) (string, bool) {
 	var value *string
