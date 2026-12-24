@@ -2,6 +2,7 @@ package replay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/lobehub/lobehub-go/internal/provider"
 	"github.com/lobehub/lobehub-go/internal/rules"
 	"github.com/lobehub/lobehub-go/internal/service"
+	"github.com/lobehub/lobehub-go/internal/store"
 )
 
 // stallTime is how long a turn may do nothing. Nothing in here waits for
@@ -63,8 +65,17 @@ type player struct {
 }
 
 func newPlayer(in *input, line int) *player {
+	rows := &memory{}
+	if id := in.start.GetAssistantMessageId(); id != "" {
+		// LobeHub adds the first answer together with the question.
+		own, _ := json.Marshal(map[string]string{"operationId": in.start.GetTurnId()})
+		rows.open(store.NewAnswer{ID: id, ParentID: in.start.GetUserMessageId(), Metadata: own, Model: in.start.GetRoute().GetModel(), Provider: in.start.GetRoute().GetProvider()})
+		rows.row(id).Set("content", store.FirstAnswer)
+	}
+	input, _ := js.Parse(in.start.GetContext().GetMaterialsJson())
+	rows.summed(obj(obj(input).Get("input")).Get("messages"))
 	return &player{
-		in: in, line: line, rows: &memory{turn: in.op, texts: map[string]string{}}, counts: map[string]int{}, open: map[string]*result{},
+		in: in, line: line, rows: rows, counts: map[string]int{}, open: map[string]*result{},
 		gates: map[string]chan struct{}{}, stored: map[string]object{}, clock: time.UnixMilli(max(in.iterations[0].time, 1)),
 	}
 }
@@ -271,7 +282,7 @@ func (p *player) rowID(row engine.Row) string {
 	case "assistant":
 		for i := p.at; i < len(p.in.iterations); i++ {
 			one := p.in.iterations[i]
-			if one.kind == summaryKind || len(one.calls) == 0 || one.used > 0 {
+			if one.kind == summaryKind || len(one.calls) == 0 && one.answer == "" || one.used > 0 {
 				continue
 			}
 			if one.answer == "" {
@@ -307,8 +318,12 @@ func (p *player) rowID(row engine.Row) string {
 		}
 		p.unmatched = append(p.unmatched, "toolResults: no entry for "+row.Call)
 	case "user":
-		if now := p.current(); now != nil && now.user != "" {
-			return now.user
+		// It joins before the step that shows it.
+		for _, one := range p.in.iterations[p.at:] {
+			if id := one.user; id != "" {
+				one.user = ""
+				return id
+			}
 		}
 	case "compressedGroup":
 		if now := p.current(); now != nil && now.group != "" {
@@ -537,7 +552,11 @@ func (p *player) later(r *result) *result {
 func (p *player) internal(request *loopv1.ExecuteToolRequest) (object, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if request.GetApiName() != "check_context_sources" {
+	switch request.GetApiName() {
+	case "check_context_sources":
+	case "refresh_materials":
+		return p.merged()
+	default:
 		p.unsupported = "the engine asks the host for " + request.GetApiName()
 		p.stop()
 		return nil, context.Canceled
@@ -551,6 +570,23 @@ func (p *player) internal(request *loopv1.ExecuteToolRequest) (object, error) {
 		}
 	}
 	return js.Obj("revoked", revoked), nil
+}
+
+// merged is what the changes of the last calls came to.
+func (p *player) merged() (object, error) {
+	for i := len(p.in.iterations) - 1; i >= 0; i-- {
+		if one := p.in.iterations[i]; one.used == 0 {
+			continue
+		} else if one.changes != nil {
+			return js.Obj("materialsPatch", one.changes), nil
+		} else {
+			p.lack(one.at + ".contextChanges")
+			return nil, context.Canceled
+		}
+	}
+	p.unsupported = "several results of earlier calls change the context"
+	p.stop()
+	return nil, context.Canceled
 }
 
 func (p *player) OnTurnEvent(context.Context, *loopv1.TurnEvent) error { return nil }
@@ -642,7 +678,7 @@ func (p *player) finish(waits bool) {
 		all = append(all, one.results...)
 	}
 	for _, r := range all {
-		text, written := p.rows.texts[r.row]
+		text, written := p.rows.text(r.row)
 		switch {
 		case r.ran:
 		case !r.opened && !written:

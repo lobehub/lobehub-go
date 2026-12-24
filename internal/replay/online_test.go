@@ -167,7 +167,7 @@ func (o *online) Commit(_ context.Context, _, id string, snapshot *js.Object) (*
 
 func TestAReplayMakesTheRequestsOfTheRecordedTurn(t *testing.T) {
 	o := &online{
-		t: t, memory: memory{texts: map[string]string{}}, clock: time.UnixMilli(1767323045000), wrote: make(chan struct{}),
+		t: t, clock: time.UnixMilli(1767323045000), wrote: make(chan struct{}),
 		done: make(chan *loopv1.Finished, 1), snapshots: map[string]*js.Object{},
 		replies: []string{busy, says("two at once", read, `write c2 {"path":"b"}`), says("may I?", `remove c3 {}`), says("done")},
 	}

@@ -117,7 +117,7 @@ func (t *turn) load(ctx context.Context) error {
 		t.activate()
 		t.Next, t.Parent = asking, start.GetUserMessageId()
 		if start.GetAssistantMessageId() != "" {
-			t.Answers, t.Answer = 1, start.GetAssistantMessageId()
+			t.Answers, t.Answer, t.Fresh = 1, start.GetAssistantMessageId(), true
 		}
 		if start.GetCause() != nil {
 			return t.beginWithCause(start.GetCause())
@@ -289,6 +289,9 @@ func (t *turn) abandon() {
 
 func (t *turn) step(ctx context.Context) error {
 	if t.Stop != nil && t.Next != ending {
+		if err := t.lastDecisions(ctx); err != nil {
+			return err
+		}
 		t.interrupt()
 		return nil
 	}

@@ -63,27 +63,3 @@ func PendingRows(messages []any) []any {
 	}
 	return nil
 }
-
-// PendingAtAbort returns every call that still waits for an approval, whatever
-// turn it is from, and the row of each call that has one.
-func PendingAtAbort(messages []any) (calls []any, rows map[string]string) {
-	rows = map[string]string{}
-	for _, message := range messages {
-		var found []any
-		if isFolded(message) {
-			found = pendingInGroup(message)
-		} else if isPending(message) {
-			found = []any{message}
-		}
-		for _, row := range found {
-			plugin := get(row, "plugin")
-			if js.Truthy(plugin) {
-				calls = append(calls, plugin)
-			}
-			if id, call := get(row, "id"), get(plugin, "id"); js.Truthy(id) && js.Truthy(call) {
-				rows[js.String(call)] = js.String(id)
-			}
-		}
-	}
-	return calls, rows
-}

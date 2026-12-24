@@ -48,15 +48,17 @@ type input struct {
 
 // iteration is one step that asks the model, with what followed from it.
 type iteration struct {
-	at          string
-	step        int
-	kind        string
-	answer      string
-	time        int64
-	before      []*loopv1.SignalRequest
-	calls       []*call
-	results     []*result
-	revoked     map[string]bool
+	at      string
+	step    int
+	kind    string
+	answer  string
+	time    int64
+	before  []*loopv1.SignalRequest
+	calls   []*call
+	results []*result
+	revoked map[string]bool
+	// changes are those of several results as the host merged them.
+	changes     object
 	user, group string
 	lacks       []string
 
@@ -150,8 +152,8 @@ func parseInput(line, blobs string) (*input, error) {
 		if err != nil {
 			return in, err
 		}
-		if len(one.calls) == 0 && i < len(iterations)-1 {
-			return in, fmt.Errorf("%s has no calls; only the last one may, put its signals into the next", one.at)
+		if len(one.calls) == 0 && len(one.before) == 0 && i < len(iterations)-1 {
+			return in, fmt.Errorf("%s has neither calls nor signals", one.at)
 		}
 		in.iterations = append(in.iterations, one)
 	}
@@ -203,7 +205,7 @@ func (r reader) iteration(value any, at string) (*iteration, error) {
 	if from == nil {
 		return nil, fmt.Errorf("%s is not an object", at)
 	}
-	if err := known(from, "step", "kind", "assistantMessageId", "at", "before", "calls", "toolResults", "revokedSources", "userMessageId", "messageGroupId"); err != nil {
+	if err := known(from, "step", "kind", "assistantMessageId", "at", "before", "calls", "toolResults", "contextChanges", "revokedSources", "userMessageId", "messageGroupId"); err != nil {
 		return nil, fmt.Errorf("%s: %w", at, err)
 	}
 	out := &iteration{
@@ -249,6 +251,11 @@ func (r reader) iteration(value any, at string) (*iteration, error) {
 	if out.results, err = r.results(from.Get("toolResults"), at+".toolResults"); err != nil {
 		return nil, err
 	}
+	if changes := from.Get("contextChanges"); !js.Nullish(changes) {
+		if out.changes = obj(r.unfold(changes, at+".contextChanges", &out.lacks)); out.changes == nil {
+			return nil, fmt.Errorf("%s.contextChanges is not an object", at)
+		}
+	}
 	if sources, ok := js.AsArray(from.Get("revokedSources")); ok {
 		out.revoked = map[string]bool{}
 		for _, source := range sources {
@@ -277,6 +284,10 @@ func (r reader) call(value any, at string) (*call, error) {
 		}
 	}
 	if answer == nil {
+		if failure.Has("name") {
+			// An error with a name was thrown while the reply was read.
+			out.completion = &provider.Completion{ReportedCost: js.Undefined}
+		}
 		return out, nil
 	}
 	if err := known(answer, "content", "reasoning", "toolCalls", "finishReason", "usage", "thinking", "contentParts", "reasoningParts", "speed", "grounding", "cacheTtlSeconds", "answerFromThinking"); err != nil {

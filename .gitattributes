@@ -1,2 +1,3 @@
 internal/offline/testdata/*.jsonl linguist-generated -diff
 internal/provider/testdata/*.jsonl linguist-generated -diff
+internal/replay/testdata/** linguist-generated -diff

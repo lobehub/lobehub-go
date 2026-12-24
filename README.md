@@ -319,21 +319,23 @@ An iteration:
 | Field | Required | Content |
 | --- | --- | --- |
 | `at` | yes | Time at which the context was built, in milliseconds |
-| `calls` | yes, the last one may have none | Requests of this step in order, each with `answer` or `error` |
-| `assistantMessageId` | unless it is a summary | ID of the answer |
+| `calls` | yes, unless `before` brings signals that no request followed | Requests of this step in order, each with `answer` or `error` |
+| `assistantMessageId` | with `calls`, unless it is a summary | ID of the answer. Without `calls` it is that of an answer nobody wrote, because the user stopped after a compression |
 | `kind` | for a summary | `summary`; `turn` and `closing` are only checked |
 | `step` | no | Compared with the engine's; a difference is a warning |
 | `before` | no | Signals (`SignalRequest`) that arrived after the previous step, in order. `turnId`, `signalId` and `sentAtMs` may be left out, `steer.sentAtMs` not |
 | `toolResults` | for calls that ran | Results in the order in which the calls ended |
+| `contextChanges` | when several results of the step have it | The changes as the host merged them |
 | `revokedSources` | no | Context sources that could not be read any more; none when it is absent |
-| `userMessageId`, `messageGroupId` | no | IDs of the message made from steers, and of the summary |
+| `userMessageId`, `messageGroupId` | no | IDs of the message made from steers that this request is the first to show, and of the summary |
 
 - `calls[].answer` needs `content`, `reasoning`, `toolCalls`, `finishReason` and
   `usage`; `null` is fine. `toolCalls` are the ones the model sent: `id`, `type`,
   `function.name`, `function.arguments`. Optional: `thinking`, `contentParts`,
   `reasoningParts`, `speed`, `grounding`, `cacheTtlSeconds`, `answerFromThinking`.
 - `calls[].error` is the value the model runtime threw. Without `errorType` it
-  needs `name`. With an `answer` beside it, the reply broke off.
+  needs `name`. Only an `Error` that was thrown while the reply was read has a
+  `name`. With an `answer` beside it, the reply broke off.
 - `calls[].route` is the channel in the format of `render-request`, by default
   the one in `start.route` or the last `switchModel`. `calls[].sessionId` is
   passed on.
@@ -352,7 +354,9 @@ An iteration:
 The output has a line with `"record": "request"` for each request, and then one
 with `"record": "turn"`. Requests hold `seq`, `step`, `call`, `kind`, `messages`
 and `tools`. Their `status` is `built` without a capture service, otherwise one
-of `render-request`. The turn's is:
+of `render-request`. The turn also holds what it left in the database: `rows`
+are the messages it wrote or changed, with the columns of the call under
+`plugin`, and `groups` the summaries. Its `status` is:
 
 | `status` | Meaning |
 | --- | --- |
@@ -364,6 +368,21 @@ of `render-request`. The turn's is:
 
 The exit code is 1 when a turn or request is `mismatch`, `unsupported` or
 `failed`, otherwise 2 when one is `missing`, otherwise 0.
+
+The tests of `internal/replay` compare turns that LobeHub's own runtime ran with
+made-up models and tools: every request byte for byte, and the rows. A larger
+random set is recorded and compared with
+
+```sh
+REDIS_URL=redis://127.0.0.1:6379/9 scripts/record-turns.sh <LobeHub checkout> /tmp/turns 101 20
+LOOP_TURNS_DIR=/tmp/turns go test -tags nodynamic -run TurnsMatch ./internal/replay
+```
+
+for 20 conversations with the seed 101. With 0 conversations it records the list
+of scenarios. The Redis only keeps the runtime's own state. The recordings in
+`internal/replay/testdata` are the scenarios (`1 0`) and two random sets
+(`520 40` and `603 40`), packed with `zstd -19 --long=25`, with the blobs they
+name. The test reads packed and plain files.
 
 How responses are read is compared the same way, with recorded answers instead
 of a network. After a change of the OSS revision, record the references and

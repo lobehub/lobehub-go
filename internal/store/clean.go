@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lobehub/lobehub-go/internal/js"
 )
 
 // PostgreSQL stores no U+0000. A NUL followed by two hex digits is a character
@@ -26,6 +28,35 @@ func clean(s string) string {
 		return string(rune(n))
 	})
 	return strings.ReplaceAll(s, "\x00", "")
+}
+
+// Kept is a value as the database gives it back. Raw is the JSON of it.
+func Kept(value any, raw []byte) any {
+	if !bytes.Contains(raw, []byte(`\u0000`)) && !loneSurrogate(raw) {
+		return value
+	}
+	return kept(value)
+}
+
+func kept(value any) any {
+	if items, ok := js.AsArray(value); ok {
+		out := make([]any, len(items))
+		for i, item := range items {
+			out[i] = kept(item)
+		}
+		return out
+	}
+	switch value := value.(type) {
+	case string:
+		return clean(value)
+	case *js.Object:
+		out := js.Obj()
+		for key, field := range value.All() {
+			out.Set(clean(key), kept(field))
+		}
+		return out
+	}
+	return value
 }
 
 func cleanJSON(raw json.RawMessage) ([]byte, error) {

@@ -101,21 +101,6 @@ func TestDecisions(t *testing.T) {
 			return instructions, nil
 		},
 		"pendingRows": func(in *js.Object) (any, error) { return list(PendingRows(messagesOf(in))), nil },
-		"abort": func(in *js.Object) (any, error) {
-			calls, rows := PendingAtAbort(array(in.Get("messages")))
-			if len(calls) == 0 {
-				return nil, nil
-			}
-			ids := []any{}
-			for _, call := range calls {
-				if row, ok := rows[js.AsString(get(call, "id"))]; ok {
-					ids = append(ids, row)
-				} else {
-					ids = append(ids, nil)
-				}
-			}
-			return js.Obj("rows", ids, "toolsCalling", calls), nil
-		},
 	})
 }
 

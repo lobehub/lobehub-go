@@ -5,6 +5,7 @@
 package transcript
 
 import (
+	"cmp"
 	"iter"
 	"slices"
 
@@ -104,6 +105,17 @@ func (t *Transcript) Settle(rowID string, change *js.Object) {
 	}
 }
 
+// byStart orders messages by when they were begun. Those of one conversation
+// all have the same form of time.
+func byStart(a, b any) int {
+	x, y := obj(a).Get("createdAt"), obj(b).Get("createdAt")
+	if m, ok := x.(float64); ok {
+		n, _ := y.(float64)
+		return cmp.Compare(m, n)
+	}
+	return cmp.Compare(js.AsString(x), js.AsString(y))
+}
+
 // Messages is the whole conversation, answers with tools grouped.
 func (t *Transcript) Messages() []any {
 	out := slices.Clone(t.Base)
@@ -126,6 +138,7 @@ func (t *Transcript) Messages() []any {
 				chain = append(chain, r)
 			}
 		}
+		slices.SortStableFunc(others, byStart)
 		if len(chain) == 0 {
 			out = append(out, others...)
 			from = to

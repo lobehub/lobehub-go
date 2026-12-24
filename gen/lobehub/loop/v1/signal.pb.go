@@ -1007,7 +1007,6 @@ type PlanUpdate struct {
 	MaterialsPatchJson string   `protobuf:"bytes,1,opt,name=materials_patch_json,json=materialsPatchJson,proto3" json:"materials_patch_json,omitempty"`
 	Tools              []*Tool  `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
 	RemovedToolIds     []string `protobuf:"bytes,3,rep,name=removed_tool_ids,json=removedToolIds,proto3" json:"removed_tool_ids,omitempty"`
-	Device             *Device  `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1059,13 +1058,6 @@ func (x *PlanUpdate) GetTools() []*Tool {
 func (x *PlanUpdate) GetRemovedToolIds() []string {
 	if x != nil {
 		return x.RemovedToolIds
-	}
-	return nil
-}
-
-func (x *PlanUpdate) GetDevice() *Device {
-	if x != nil {
-		return x.Device
 	}
 	return nil
 }
@@ -1292,13 +1284,12 @@ const file_lobehub_loop_v1_signal_proto_rawDesc = "" +
 	"\x0fClaimClientTool\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
 	"dispatchId\x12\x1b\n" +
-	"\tclient_id\x18\x02 \x01(\tR\bclientId\"\xc6\x01\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\"\x95\x01\n" +
 	"\n" +
 	"PlanUpdate\x120\n" +
 	"\x14materials_patch_json\x18\x01 \x01(\tR\x12materialsPatchJson\x12+\n" +
 	"\x05tools\x18\x02 \x03(\v2\x15.lobehub.loop.v1.ToolR\x05tools\x12(\n" +
-	"\x10removed_tool_ids\x18\x03 \x03(\tR\x0eremovedToolIds\x12/\n" +
-	"\x06device\x18\x04 \x01(\v2\x17.lobehub.loop.v1.DeviceR\x06device\"\x8f\x03\n" +
+	"\x10removed_tool_ids\x18\x03 \x03(\tR\x0eremovedToolIds\"\x8f\x03\n" +
 	"\n" +
 	"ToolResult\x12\x1f\n" +
 	"\vdispatch_id\x18\x01 \x01(\tR\n" +
@@ -1357,7 +1348,6 @@ var file_lobehub_loop_v1_signal_proto_goTypes = []any{
 	(*ModelRoute)(nil),      // 14: lobehub.loop.v1.ModelRoute
 	(*Approval)(nil),        // 15: lobehub.loop.v1.Approval
 	(*Tool)(nil),            // 16: lobehub.loop.v1.Tool
-	(*Device)(nil),          // 17: lobehub.loop.v1.Device
 }
 var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	3,  // 0: lobehub.loop.v1.SignalRequest.stop:type_name -> lobehub.loop.v1.Stop
@@ -1375,12 +1365,11 @@ var file_lobehub_loop_v1_signal_proto_depIdxs = []int32{
 	9,  // 12: lobehub.loop.v1.Decision.answer:type_name -> lobehub.loop.v1.ToolAnswer
 	15, // 13: lobehub.loop.v1.Decision.approval:type_name -> lobehub.loop.v1.Approval
 	16, // 14: lobehub.loop.v1.PlanUpdate.tools:type_name -> lobehub.loop.v1.Tool
-	17, // 15: lobehub.loop.v1.PlanUpdate.device:type_name -> lobehub.loop.v1.Device
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_lobehub_loop_v1_signal_proto_init() }

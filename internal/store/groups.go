@@ -11,6 +11,9 @@ import (
 	"github.com/lobehub/lobehub-go/internal/store/db"
 )
 
+// pendingSummary is the content of a group whose summary is not written yet.
+const pendingSummary = "..."
+
 // Group is a summary that takes the place of older messages. The messages
 // stay, and belong to the group.
 type Group struct {
@@ -58,7 +61,7 @@ func (s *Store) OpenGroup(ctx context.Context, t Turn, g Group) error {
 		if found != len(g.MessageIDs) || newest.IsZero() {
 			return fmt.Errorf("%w: messages to summarize", ErrGone)
 		}
-		content := Placeholder
+		content := pendingSummary
 		if err := q.OpenGroup(ctx, db.OpenGroupParams{
 			ID: g.ID, TopicID: &t.TopicID, UserID: t.UserID, WorkspaceID: t.WorkspaceID, Content: &content,
 			Description: opt(details), Metadata: metadata, CreatedAt: newest,

@@ -104,53 +104,41 @@ func (t *turn) withdraw() {
 		t.Round.Planned = true
 		t.Round.Steps = []step{{Kind: rules.StepRun, Calls: t.Round.Calls}}
 	}
-	closed := map[string]bool{}
-	if t.Round != nil {
-		for i := range t.Round.Steps {
-			s := &t.Round.Steps[i]
-			if s.Done || s.Kind == rules.StepFinish {
-				continue
-			}
-			switch {
-			case s.Kind == rules.StepReject:
-				t.refuse(s)
-			case s.Runs != nil:
-				t.cancelled(s)
-				for j, r := range s.Runs {
-					if r.Status != settled {
-						closed[r.Row] = true
-						t.closeRow(r.Row, obj(s.Calls[j]))
-					}
-					for id, done := range r.Anchors {
-						if !done {
-							closed[id] = true
-							t.closeRow(id, obj(t.rowOf(id).Get("plugin")))
-						}
-					}
-				}
-			case s.Cards != nil:
-				for j, c := range s.Cards {
-					closed[c.Row] = true
-					t.closeRow(c.Row, obj(s.Calls[j]))
-				}
-			default:
-				var rows []store.NewTool
-				for _, call := range s.Calls {
-					rows = append(rows, t.openRow(t.newPlace(obj(call)), obj(call), rules.AbortedRow(obj(call)).Without("role", "plugin", "tool_call_id")))
-				}
-				t.write(write{Tools: rows, Parent: t.Round.Answer})
-			}
-			s.Done = true
-		}
-	}
-	if t.Stop == nil {
+	if t.Round == nil {
 		return
 	}
-	calls, rows := rules.PendingAtAbort(t.talk.Messages())
-	for _, call := range calls {
-		if row := rows[js.String(obj(call).Get("id"))]; row != "" && !closed[row] {
-			t.closeRow(row, obj(call))
+	for i := range t.Round.Steps {
+		s := &t.Round.Steps[i]
+		if s.Done || s.Kind == rules.StepFinish {
+			continue
 		}
+		switch {
+		case s.Kind == rules.StepReject:
+			t.refuse(s)
+		case s.Runs != nil:
+			t.cancelled(s)
+			for j, r := range s.Runs {
+				if r.Status != settled {
+					t.closeRow(r.Row, obj(s.Calls[j]))
+				}
+				for id, done := range r.Anchors {
+					if !done {
+						t.closeRow(id, obj(t.rowOf(id).Get("plugin")))
+					}
+				}
+			}
+		case s.Cards != nil:
+			for j, c := range s.Cards {
+				t.closeRow(c.Row, obj(s.Calls[j]))
+			}
+		default:
+			var rows []store.NewTool
+			for _, call := range s.Calls {
+				rows = append(rows, t.openRow(t.newPlace(obj(call)), obj(call), rules.AbortedRow(obj(call)).Without("role", "plugin", "tool_call_id")))
+			}
+			t.write(write{Tools: rows, Parent: t.Round.Answer})
+		}
+		s.Done = true
 	}
 }
 
