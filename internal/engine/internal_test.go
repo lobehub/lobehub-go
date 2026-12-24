@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	loopv1 "github.com/lobehub/lobehub-go/gen/lobehub/loop/v1"
+	"github.com/lobehub/lobehub-go/internal/js"
 	"github.com/lobehub/lobehub-go/internal/provider"
+	"github.com/lobehub/lobehub-go/internal/rules"
 )
 
 func TestImagesOfAReplyBecomeFiles(t *testing.T) {
@@ -46,5 +48,21 @@ func TestTheAgentsOwnDirectoryCounts(t *testing.T) {
 		if got := p.policy().WorkingDirectory; got != want {
 			t.Fatalf("%s: %q, want %q", materials, got, want)
 		}
+	}
+}
+
+func TestAnApprovalOutlivesTheNameOfATool(t *testing.T) {
+	p, err := newPlan(&loopv1.StartRequest{
+		Approval: &loopv1.Approval{Mode: "manual", AllowList: []string{"lobe-webhook/create"}},
+		Context:  &loopv1.TurnContext{MaterialsJson: `{"input":{"renamedTools":{"lobe-webhook":"builtin-webhook"}}}`},
+		Toolset:  &loopv1.Toolset{},
+	}, nil, &amendment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := js.Obj("identifier", "builtin-webhook", "apiName", "create", "arguments", "{}")
+	manifests := js.Obj("builtin-webhook", js.Obj("humanIntervention", "required"))
+	if got, err := rules.CheckApproval(call, manifests, p.policy()); err != nil || got.Verdict != rules.Run {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
