@@ -6,10 +6,10 @@ import (
 )
 
 // Scaling with the numbers of libvips, which is behind sharp: Lanczos weights
-// in fixed point for 64 positions between two samples, first down, then across.
+// in fixed point, first down, then across.
 
 const (
-	phases     = 64
+	phases     = 64 // places between two samples that have weights of their own
 	weightBits = 12
 )
 
@@ -83,12 +83,18 @@ func (p *pixels) turned(how int) *pixels {
 }
 
 // axis is how one direction becomes smaller: runs of box samples become their
-// mean, and the weights do the rest.
+// mean, and weights do the rest.
 type axis struct {
 	in, out, box int
-	points       int // 0 without weights
-	step, offset float64
-	weights      [phases + 1][]int32
+	reach        int    // samples with a weight on each side of the middle one
+	spans        []span // for every sample of the result, nil without weights
+}
+
+// span is what a sample of the result is made of. The first sample to weigh may
+// lie outside of the image.
+type span struct {
+	first   int
+	weights []int32
 }
 
 // shrinkOf is by how much both sides become smaller.
@@ -99,69 +105,76 @@ func shrinkOf(width, height, edge int) (across, down float64) {
 
 func newSize(n int, shrink float64) int { return int(float64(n)/shrink + 0.5) }
 
-func newAxis(n int, shrink float64) *axis {
-	// The reciprocal is what libvips is given.
-	shrink = 1 / max(1/shrink, 1/float64(n))
+// newAxis plans one direction. The middles of the results are a ratio apart.
+func newAxis(n int, shrink float64, run int) *axis {
+	shrink = 1 / (1 / shrink) // libvips is given the reciprocal.
 	a := &axis{in: n, out: n, box: 1}
 	if shrink <= 1 {
 		return a
 	}
 	a.out = newSize(n, shrink)
-	a.box = max(1, int(float64(n)/float64(a.out)/2))
-	a.step = shrink / float64(a.box)
-	if a.step == 1 {
+	a.box = max(1, n/(2*a.out)) // leaves at least a factor of two to the weights
+	ratio := shrink / float64(a.box)
+	if ratio == 1 {
 		return a
 	}
-	extra := multiplyAdd(float64(a.out), shrink, -float64(n)) / float64(a.box)
-	a.points = 2*int(math.RoundToEven(3*a.step)) + 1
-	a.offset = (1+extra)/2 - 1
-	table := make([]int32, (phases+1)*a.points)
-	values := make([]float64, a.points)
-	for phase := range a.weights {
-		half := float64(phase)/phases + float64(a.points)/2 - 1
-		sum := 0.0
-		for i := range values {
-			values[i] = lanczos((float64(i) - half) / a.step)
-			sum += values[i]
+	a.reach = int(math.RoundToEven(3 * ratio))
+	a.spans = make([]span, a.out)
+	// The size was rounded, so the results cover a little more or less than there
+	// is. Both ends share the difference.
+	surplus := (float64(float64(a.out)*shrink) - float64(n)) / float64(a.box)
+	// In exact numbers a middle is (i+0.5)*ratio - surplus/2. When that lies on the
+	// border of two samples or phases, the rounding decides. So the steps are those
+	// of libvips on x86-64, which LobeHub runs on: this order, one product for each
+	// run of results and sums within it, and products that are converted, which
+	// keeps arm64 from rounding once instead of twice.
+	origin := (1+surplus)/2 - 1
+	var table [phases + 1][]int32
+	middle := 0.0
+	for i := range a.spans {
+		if i%run == 0 {
+			middle = float64((float64(i)+0.5)*ratio) - 0.5 - origin
+		} else {
+			middle += ratio
 		}
-		a.weights[phase] = table[phase*a.points:][:a.points]
-		for i, v := range values {
-			a.weights[phase][i] = int32(v / sum * (1 << weightBits))
+		whole, part := math.Modf(middle)
+		phase := int(math.Round(part * phases))
+		if table[phase] == nil {
+			table[phase] = kernel(float64(phase)/phases, ratio, a.reach)
 		}
+		a.spans[i] = span{int(whole) - a.reach, table[phase]}
 	}
 	return a
 }
 
-// multiplyAdd rounds twice, like libvips on x86-64, which LobeHub runs on. The
-// conversion keeps the compiler from rounding once on arm64. That would move a
-// sample that lies exactly between two phases.
-func multiplyAdd(a, b, c float64) float64 { return float64(a*b) + c }
+// kernel gives the weights of the samples around a point, which lies at a part
+// of the middle one. The middle of a sample is at its half.
+func kernel(part, ratio float64, reach int) []int32 {
+	heights, total := make([]float64, 2*reach+1), 0.0
+	for k := range heights {
+		heights[k] = lanczos((float64(k-reach) + 0.5 - part) / ratio)
+		total += heights[k]
+	}
+	weights := make([]int32, len(heights))
+	for k, height := range heights {
+		weights[k] = int32(height * (1 << weightBits) / total)
+	}
+	return weights
+}
 
-// lanczos is sharp's default kernel.
+// lanczos is sharp's default filter: sin(a)/a for a = πx, times the same for a
+// third of it, up to a distance of three.
 func lanczos(x float64) float64 {
-	if x < -3 || x > 3 {
+	if math.Abs(x) > 3 {
 		return 0
 	}
-	return sinc(x) * sinc(x/3)
-}
-
-func sinc(x float64) float64 {
-	if x == 0 {
-		return 1
+	height := 1.0
+	for _, a := range [...]float64{x * math.Pi, x / 3 * math.Pi} {
+		if a != 0 {
+			height *= math.Sin(a) / a
+		}
 	}
-	x *= math.Pi
-	return math.Sin(x) / x
-}
-
-// start is the position of a sample in the source.
-func (a *axis) start(i int) float64 {
-	return multiplyAdd(float64(i)+0.5, a.step, -0.5) - a.offset
-}
-
-// at gives the first sample to weigh, which may be outside, and the weights.
-func (a *axis) at(position float64) (first int, weights []int32) {
-	phase := int(position*phases*2) & (phases*2 - 1)
-	return int(position) - a.points/2, a.weights[(phase+1)>>1]
+	return height
 }
 
 // boxed is the number of samples after the means.
@@ -180,8 +193,7 @@ func clip[T sample](sum int32) T {
 	return T(min(max((sum+1<<(weightBits-1))>>weightBits, 0), int32(^T(0))))
 }
 
-// strip is how many rows libvips makes at once. It adds up the positions of
-// the rows inside of one.
+// strip is how many rows libvips makes at once.
 const strip = 10
 
 // resample makes the rows of a smaller image, from top to bottom.
@@ -191,17 +203,12 @@ func resample[T sample](source raster[T], down, across *axis, use func(y int, ro
 	line, sums := make([]T, stride), make([]int32, stride)
 	out := make([]T, across.out*source.bands)
 	narrow := newNarrower[T](across, source.bands)
-	position := 0.0
 	for y := range down.out {
 		row := line
-		if down.points == 0 {
+		if down.spans == nil {
 			row = lines.get(y)
 		} else {
-			if y%strip == 0 {
-				position = down.start(y)
-			}
-			first, weights := down.at(position)
-			position += down.step
+			first, weights := down.spans[y].first, down.spans[y].weights
 			clear(sums)
 			for i := 0; i < len(weights); i += 4 {
 				weigh(sums, weights[i:min(i+4, len(weights))], lines, first+i)
@@ -210,7 +217,7 @@ func resample[T sample](source raster[T], down, across *axis, use func(y int, ro
 				row[i] = clip[T](sum)
 			}
 		}
-		if across.step != 0 {
+		if across.box > 1 || across.spans != nil {
 			narrow.row(row, out)
 			row = out
 		}
@@ -249,7 +256,7 @@ type lines[T sample] struct {
 func newLines[T sample](source raster[T], a *axis) *lines[T] {
 	l := &lines[T]{source: source, axis: a, size: a.boxed()}
 	// A power of two makes the place of a row cheap to find.
-	count := 1 << bits.Len(uint(max(a.points, 1)))
+	count := 1 << bits.Len(uint(2*a.reach+1))
 	l.kept, l.number = make([][]T, count), make([]int, count)
 	stride := source.width * source.bands
 	all := make([]T, count*stride)
@@ -292,27 +299,14 @@ func (l *lines[T]) get(y int) []T {
 // narrower makes rows shorter.
 type narrower[T sample] struct {
 	*axis
-	bands   int
-	first   []int
-	weights [][]int32
-	padded  []T // the row with the samples that are missing at its ends
-	lead    int
+	bands  int
+	lead   int // samples before the first one of the row
+	padded []T // the row with the samples that are missing at its ends
 }
 
 func newNarrower[T sample](a *axis, bands int) *narrower[T] {
-	n := &narrower[T]{axis: a, bands: bands, lead: a.points}
-	n.padded = make([]T, (a.boxed()+2*n.lead)*bands)
-	if a.points == 0 {
-		return n
-	}
-	n.first, n.weights = make([]int, a.out), make([][]int32, a.out)
-	position := a.start(0)
-	for x := range a.out {
-		first, weights := a.at(position)
-		n.first[x], n.weights[x] = (first+n.lead)*bands, weights
-		position += a.step
-	}
-	return n
+	lead := 2*a.reach + 1
+	return &narrower[T]{axis: a, bands: bands, lead: lead, padded: make([]T, (a.boxed()+2*lead)*bands)}
 }
 
 func (n *narrower[T]) row(in, out []T) {
@@ -331,7 +325,7 @@ func (n *narrower[T]) row(in, out []T) {
 			}
 		}
 	}
-	if n.points == 0 {
+	if n.spans == nil {
 		copy(out, inside)
 		return
 	}
@@ -342,11 +336,10 @@ func (n *narrower[T]) row(in, out []T) {
 	}
 	switch bands {
 	case 3:
-		for x, first := range n.first {
+		for x, span := range n.spans {
 			var a, b, c int32
-			weights := n.weights[x]
-			samples := n.padded[first:][:3*len(weights)]
-			for _, w := range weights {
+			samples := n.padded[(span.first+n.lead)*3:][:3*len(span.weights)]
+			for _, w := range span.weights {
 				a += w * int32(samples[0])
 				b += w * int32(samples[1])
 				c += w * int32(samples[2])
@@ -356,11 +349,10 @@ func (n *narrower[T]) row(in, out []T) {
 			to[0], to[1], to[2] = clip[T](a), clip[T](b), clip[T](c)
 		}
 	case 4:
-		for x, first := range n.first {
+		for x, span := range n.spans {
 			var a, b, c, d int32
-			weights := n.weights[x]
-			samples := n.padded[first:][:4*len(weights)]
-			for _, w := range weights {
+			samples := n.padded[(span.first+n.lead)*4:][:4*len(span.weights)]
+			for _, w := range span.weights {
 				a += w * int32(samples[0])
 				b += w * int32(samples[1])
 				c += w * int32(samples[2])
@@ -371,11 +363,11 @@ func (n *narrower[T]) row(in, out []T) {
 			to[0], to[1], to[2], to[3] = clip[T](a), clip[T](b), clip[T](c), clip[T](d)
 		}
 	default:
-		for x, first := range n.first {
+		for x, span := range n.spans {
 			for band := range bands {
 				sum := int32(0)
-				for i, w := range n.weights[x] {
-					sum += w * int32(n.padded[first+i*bands+band])
+				for i, w := range span.weights {
+					sum += w * int32(n.padded[(span.first+n.lead+i)*bands+band])
 				}
 				out[x*bands+band] = clip[T](sum)
 			}
@@ -385,17 +377,12 @@ func (n *narrower[T]) row(in, out []T) {
 
 // premultiplied makes clear pixels weigh less. The last band is the alpha.
 func premultiplied[T sample](source raster[T]) raster[T] {
-	full, row, bands := float64(^T(0)), source.row, source.bands
+	row, bands := source.row, source.bands
 	source.row = func(y int, out []T) {
 		row(y, out)
-		for ; len(out) >= bands; out = out[bands:] {
-			alpha := out[bands-1]
-			if alpha == ^T(0) {
-				continue
-			}
-			factor := float32(float64(alpha) / full)
-			for i, v := range out[:bands-1] {
-				out[i] = T(float32(v) * factor)
+		for i := bands - 1; i < len(out); i += bands {
+			if alpha := out[i]; alpha != ^T(0) {
+				brighten(out[i+1-bands:i], float32(float64(alpha)/float64(^T(0))))
 			}
 		}
 	}
@@ -404,18 +391,20 @@ func premultiplied[T sample](source raster[T]) raster[T] {
 
 // divide undoes premultiplied for a row.
 func divide[T sample](row []T, bands int) {
-	full := float64(^T(0))
-	for ; len(row) >= bands; row = row[bands:] {
-		alpha := row[bands-1]
-		if alpha == ^T(0) {
-			continue
+	for i := bands - 1; i < len(row); i += bands {
+		switch colors, alpha := row[i+1-bands:i], row[i]; alpha {
+		case 0:
+			clear(colors)
+		case ^T(0):
+		default:
+			brighten(colors, float32(float64(^T(0))/float64(alpha)))
 		}
-		factor := float32(0)
-		if alpha != 0 {
-			factor = float32(full / float64(alpha))
-		}
-		for i, v := range row[:bands-1] {
-			row[i] = T(min(factor*float32(v), float32(^T(0))))
-		}
+	}
+}
+
+// brighten multiplies the colors of a pixel and rounds down.
+func brighten[T sample](colors []T, by float32) {
+	for i, v := range colors {
+		colors[i] = T(min(float32(v)*by, float32(^T(0))))
 	}
 }
